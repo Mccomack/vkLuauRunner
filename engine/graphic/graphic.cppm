@@ -21,6 +21,7 @@ export import :text;
 
 import projinfo;
 import osinfo;
+import content;
 import logger;
 
 import window;
@@ -492,7 +493,7 @@ void graphic::app::initVulkan() {
             commandPool,
             graphicsQueue,
             swapChainSurfaceFormat.format,
-            os::appPath / "asset" / "font" / "Inter.ttf"
+            content::root() / "asset" / "font" / "Inter.ttf"
         );
     } catch (const std::exception& e) {
         Logger::Debug(std::format("text rendering disabled: {}", e.what()));

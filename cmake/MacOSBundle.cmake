@@ -28,6 +28,7 @@ function(macos_bundle_app TARGET)
     # MoltenVK같은 경우에는 otool -L으로 뜨지 않기 때문에 따로 의존성 처리
     install(CODE "
         file(COPY \"${CMAKE_SOURCE_DIR}/asset\" DESTINATION \"${resources_dir}\")
+        file(COPY \"${CMAKE_SOURCE_DIR}/app.json\" DESTINATION \"${resources_dir}\")
         file(COPY \"${CMAKE_SOURCE_DIR}/build/shaders\" DESTINATION \"${resources_dir}\")
         include(BundleUtilities)
         fixup_bundle(\"${bundle_dir}\" \"\" \"/opt/homebrew/opt/llvm/lib/unwind;/opt/homebrew/opt/llvm/lib/c++;/opt/homebrew/opt/llvm/lib\")

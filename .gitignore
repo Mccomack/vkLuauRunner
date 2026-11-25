@@ -2,6 +2,7 @@
 
 /build
 /runtest
+/shaders
 /logs
 config.json
 *.log

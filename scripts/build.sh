@@ -43,8 +43,11 @@ ln -sfn "$buildType" "build/current"
 mkdir -p logs
 mkdir -p runtest
 
-ln -sfn ../build/shaders runtest/shaders
-ln -sfn ../asset runtest/asset
 ln -sfn ../logs runtest/logs
+
+# 콘텐츠 루트는 저장소 루트다(app.json, asset/). VFS는 루트 밖을 가리키는 링크를
+# 거부하므로 runtest에 링크하지 않는다. 셰이더는 VFS를 거치지 않지만 루트 안에 있어야
+# 찾으므로 빌드 결과를 가리키는 링크를 둔다
+ln -sfn build/shaders shaders
 
 ln -sfn "$(pwd)/runtest" "$target"

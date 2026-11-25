@@ -4,7 +4,7 @@ module;
 
 export module graphic:pipeline;
 import :common;
-import osinfo;
+import content;
 
 import std;
 
@@ -65,7 +65,7 @@ vk::raii::ShaderModule graphic::pipeline::createShaderModule(
 std::tuple<vk::raii::ShaderModule, vk::raii::ShaderModule> graphic::pipeline::getShaderModule(
     const vk::raii::Device& device
 ) {
-    std::filesystem::path shaderPath = os::appPath / "shaders";
+    std::filesystem::path shaderPath = content::root() / "shaders";
 
     std::vector<char> shaderCode = readFile(shaderPath / "shader.slang.spv");
 

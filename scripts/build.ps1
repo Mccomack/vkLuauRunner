@@ -42,10 +42,13 @@ New-Item -ItemType Directory -Force -Path "runtest" | Out-Null
 # too high (e.g. "..\asset" from repo root resolves outside the repo).
 $repoRoot = (Get-Location).Path
 
+# The content root is the repo root (app.json, asset\). The VFS rejects links that
+# point outside its root, so nothing is linked into runtest except logs.
+# Shaders are not read through the VFS but must be inside the root, so link the
+# build output there.
 foreach ($link in @(
-    @{ Path = "runtest\shaders"; Target = "$repoRoot\build\shaders" },
-    @{ Path = "runtest\asset";   Target = "$repoRoot\asset" },
-    @{ Path = "runtest\logs";    Target = "$repoRoot\logs" }
+    @{ Path = "runtest\logs"; Target = "$repoRoot\logs" },
+    @{ Path = "shaders";      Target = "$repoRoot\build\shaders" }
 )) {
     cmd /c "rmdir `"$($link.Path)`"" 2>$null | Out-Null
     cmd /c "mklink /J `"$($link.Path)`" `"$($link.Target)`"" | Out-Null

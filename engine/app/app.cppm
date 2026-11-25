@@ -6,6 +6,7 @@ module;
 export module app;
 import window;
 import vfs;
+import content;
 import graphic;
 import frameDriver;
 import input;
@@ -44,7 +45,7 @@ class app::app {
     void drawOne();
 
    public:
-    app()
+    explicit app(const content::Manifest& manifest)
         : renderer(mainWindow),
           inputHandler(mainWindow) {
         frameDriver.setFpsLimit(Config::getInstance().Get<int>("fpsLimit", 60));
@@ -57,26 +58,24 @@ class app::app {
         luau::object::registerDefaultObjects(*luaState);
         luau::sandbox(luaState);
 
-        scripts.reserve(2);
-        luau::Environment& script1 = scripts.emplace_back(luaState);
-        luau::sandbox(script1);
-        luau::Environment& script2 = scripts.emplace_back(luaState);
-        luau::sandbox(script2);
+        scripts.reserve(1);
+        luau::Environment& script = scripts.emplace_back(luaState);
+        luau::sandbox(script);
 
         try {
-            // appdata 안에서만 require할 수 있고, 스크립트가 있는 폴더가 기준이다
-            VFS vfs(os::appPath);
-            vfs.moveTo("asset/script");
-            script1.envData->vfs = std::make_shared<VFS>(vfs);
-            script2.envData->vfs = std::make_shared<VFS>(vfs);
+            VFS vfs(content::root());
 
-            luau::run::runLuauFile(
-                *script1, os::appPath / "asset" / "script" / "main.luau"
+            const std::string mainPath = vfs.resolve(manifest.main).value();
+            vfs.moveTo(
+                std::filesystem::path(mainPath).parent_path().generic_string()
             );
-            Logger::Log("---");
-            luau::run::runLuauFile(
-                *script2, os::appPath / "asset" / "script" / "2ndrankedppl.luau"
-            );
+            script.envData->vfs = std::make_shared<VFS>(vfs);
+
+            auto source = vfs.readFile(mainPath);
+            if (!source)
+                throw std::runtime_error("cannot read " + mainPath);
+
+            luau::run::runLuau(*script, *source, "@" + mainPath.substr(1));
         } catch (const std::exception& e) {
             Logger::Log(e.what(), "Error");
         }

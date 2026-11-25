@@ -9,13 +9,15 @@ import projinfo;
 import Config;
 import logger;
 import app;
+import content;
+import vfs;
 import luau;
 
 namespace {
     Config& config = Config::getInstance();
 }
 
-int main() {
+int main(int argc, char** argv) {
     std::ios_base::sync_with_stdio(false);
 
     config.New();
@@ -33,7 +35,15 @@ int main() {
     Logger::Logf("appData folder path: {}", os::appPath.generic_string());
 
     try {
-        app::app app;
+        content::init(argc, argv);
+        Logger::Logf("content folder path: {}", content::root().generic_string());
+
+        const content::Manifest manifest =
+            content::loadManifest(VFS(content::root()));
+        if (!manifest.name.empty())
+            Logger::Logf("content: {} {}", manifest.name, manifest.version);
+
+        app::app app(manifest);
         app.run();
     } catch (const std::exception& e) {
         Logger::Log(e.what(), "Error");

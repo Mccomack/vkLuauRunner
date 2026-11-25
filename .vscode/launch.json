@@ -6,7 +6,7 @@
             "type": "lldb",
             "request": "launch",
             "program": "${workspaceFolder}/build/current/src/program",
-            "args": [],
+            "args": ["--content", "${workspaceFolder}"],
             "cwd": "${workspaceFolder}/runtest",
             "preLaunchTask": "cmake-build-debug"
         }

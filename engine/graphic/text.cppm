@@ -12,7 +12,7 @@ export module graphic:text;
 import :common;
 import :buffer;
 import :pipeline;
-import osinfo;
+import content;
 
 import std;
 
@@ -544,7 +544,7 @@ void graphic::text::Renderer::createPipeline(vk::Format colorFormat) {
     pipelineLayout = vk::raii::PipelineLayout(device, layoutInfo);
 
     std::vector<char> shaderCode = readShaderFile(
-        os::appPath / "shaders" / "text.slang.spv"
+        content::root() / "shaders" / "text.slang.spv"
     );
     vk::raii::ShaderModule shaderModule =
         graphic::pipeline::createShaderModule(device, shaderCode);
