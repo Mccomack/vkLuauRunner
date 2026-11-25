@@ -28,5 +28,8 @@ declare test: {
 
 declare task: {
     spawn: <T...>(f: ((T...) -> ()) | thread, T...) -> thread;
+    defer: <T...>(f: ((T...) -> ()) | thread, T...) -> thread;
+    delay: <T...>(seconds: number, f: ((T...) -> ()) | thread, T...) -> thread;
+    cancel: (thread: thread) -> ();
     wait: (seconds: number?) -> number;
 }

@@ -206,3 +206,154 @@ TEST(Task, InheritsSecurityLevelAfterWait) {
         ))
     );
 }
+
+TEST(Task, DeferRunsAfterCurrentCode) {
+    Fixture f;
+
+    testing::internal::CaptureStdout();
+    luau::run::runLuau(
+        **f.env,
+        "task.defer(function() print('deferred') end) print('current')"
+    );
+    std::string before = testing::internal::GetCapturedStdout();
+    EXPECT_THAT(before, testing::HasSubstr("current"));
+    EXPECT_THAT(before, testing::Not(testing::HasSubstr("deferred")));
+
+    testing::internal::CaptureStdout();
+    f.pump();
+    std::string after = testing::internal::GetCapturedStdout();
+    EXPECT_THAT(after, testing::HasSubstr("deferred"));
+}
+
+TEST(Task, DeferPassesArguments) {
+    Fixture f;
+
+    luau::run::runLuau(
+        **f.env, "task.defer(function(a, b) print(a .. b) end, 'xx', 'yy')"
+    );
+
+    testing::internal::CaptureStdout();
+    f.pump();
+    std::string out = testing::internal::GetCapturedStdout();
+    EXPECT_THAT(out, testing::HasSubstr("xxyy"));
+}
+
+TEST(Task, DelayRunsAfterTime) {
+    Fixture f;
+
+    luau::run::runLuau(
+        **f.env,
+        "task.delay(0.03, function(v) print('delayed' .. v) end, 7)"
+    );
+
+    testing::internal::CaptureStdout();
+    luau::TaskScheduler::getInstance().drain();
+    std::string early = testing::internal::GetCapturedStdout();
+    EXPECT_THAT(early, testing::Not(testing::HasSubstr("delayed")));
+
+    testing::internal::CaptureStdout();
+    f.pump();
+    std::string out = testing::internal::GetCapturedStdout();
+    EXPECT_THAT(out, testing::HasSubstr("delayed7"));
+}
+
+TEST(Task, DelayRunsInDueOrder) {
+    Fixture f;
+
+    luau::run::runLuau(
+        **f.env,
+        "task.delay(0.04, function() print('second') end) "
+        "task.delay(0.01, function() print('first') end)"
+    );
+
+    testing::internal::CaptureStdout();
+    f.pump();
+    std::string out = testing::internal::GetCapturedStdout();
+
+    auto first = out.find("first");
+    auto second = out.find("second");
+    ASSERT_NE(first, std::string::npos);
+    ASSERT_NE(second, std::string::npos);
+    EXPECT_LT(first, second);
+}
+
+TEST(Task, CancelDeferredPreventsRun) {
+    Fixture f;
+
+    luau::run::runLuau(
+        **f.env,
+        "local t = task.defer(function() print('shouldnotrun') end) "
+        "task.cancel(t)"
+    );
+
+    testing::internal::CaptureStdout();
+    f.pump();
+    std::string out = testing::internal::GetCapturedStdout();
+    EXPECT_THAT(out, testing::Not(testing::HasSubstr("shouldnotrun")));
+}
+
+TEST(Task, CancelDelayPreventsRun) {
+    Fixture f;
+
+    luau::run::runLuau(
+        **f.env,
+        "local t = task.delay(0.01, function() print('shouldnotrun') end) "
+        "task.cancel(t)"
+    );
+
+    testing::internal::CaptureStdout();
+    f.pump();
+    std::string out = testing::internal::GetCapturedStdout();
+    EXPECT_THAT(out, testing::Not(testing::HasSubstr("shouldnotrun")));
+}
+
+TEST(Task, CancelWaitingThreadStopsIt) {
+    Fixture f;
+
+    luau::run::runLuau(
+        **f.env,
+        "local t = task.spawn(function() task.wait(0.01) print('shouldnotrun') end) "
+        "task.cancel(t)"
+    );
+
+    testing::internal::CaptureStdout();
+    f.pump();
+    std::string out = testing::internal::GetCapturedStdout();
+    EXPECT_THAT(out, testing::Not(testing::HasSubstr("shouldnotrun")));
+}
+
+TEST(Task, CancelFinishedThreadIsNoop) {
+    Fixture f;
+
+    EXPECT_NO_THROW(luau::run::runLuau(
+        **f.env, "local t = task.spawn(function() end) task.cancel(t)"
+    ));
+}
+
+TEST(Task, CancelRunningThreadErrors) {
+    Fixture f;
+
+    testing::internal::CaptureStdout();
+    luau::run::runLuau(
+        **f.env,
+        "task.spawn(function() "
+        "print(pcall(task.cancel, coroutine.running())) end)"
+    );
+    std::string out = testing::internal::GetCapturedStdout();
+    EXPECT_THAT(out, testing::HasSubstr("false"));
+}
+
+TEST(Task, DeferRejectsBadArgument) {
+    Fixture f;
+
+    EXPECT_THROW(luau::run::runLuau(**f.env, "task.defer(1)"), std::runtime_error);
+}
+
+TEST(Task, DelayRejectsMissingTime) {
+    Fixture f;
+
+    EXPECT_THROW(
+        luau::run::runLuau(**f.env, "task.delay(function() end)"),
+        std::runtime_error
+    );
+}
