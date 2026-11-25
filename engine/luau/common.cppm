@@ -40,6 +40,8 @@ namespace luau {
         SecurityType readLevel = SecurityType::eDefault;
         SecurityType writeLevel = SecurityType::eDefault;
         Property<T>* value = nullptr;
+
+        bool readOnly = false;
     };
 
     export using anyProp = std::variant<
@@ -81,6 +83,16 @@ namespace luau {
     environmentContext* internContext(lua_State* L);
 
     void resumeThread(lua_State* th, int nargs);
+
+    // resumeThread 경유만 감시. GC되면 호출 안 됨(unwatchThread로 정리)
+    using ThreadDone = std::function<void(lua_State* th, int status)>;
+    void watchThread(lua_State* th, ThreadDone done);
+    void unwatchThread(lua_State* th);
+
+    using StateCloseHook = std::function<void(lua_State* main)>;
+    void addStateCloseHook(const void* key, StateCloseHook hook);
+    void removeStateCloseHook(const void* key);
+    void runStateCloseHooks(lua_State* main);
 
     void markMutableGlobal(std::string_view name);
     std::vector<std::string> mutableGlobalNames();
@@ -173,16 +185,91 @@ std::vector<std::string> luau::mutableGlobalNames() {
     return {g.names.begin(), g.names.end()};
 }
 
+namespace {
+    struct ThreadWatchers {
+        std::mutex mutex;
+        std::unordered_map<lua_State*, luau::ThreadDone> map;
+    };
+
+    ThreadWatchers& threadWatchers() {
+        static ThreadWatchers w;
+        return w;
+    }
+
+    struct CloseHooks {
+        std::mutex mutex;
+        std::vector<std::pair<const void*, luau::StateCloseHook>> hooks;
+    };
+
+    CloseHooks& closeHooks() {
+        static CloseHooks h;
+        return h;
+    }
+}
+
+void luau::watchThread(lua_State* th, ThreadDone done) {
+    ThreadWatchers& w = threadWatchers();
+    std::scoped_lock lock(w.mutex);
+    w.map[th] = std::move(done);
+}
+
+void luau::unwatchThread(lua_State* th) {
+    ThreadWatchers& w = threadWatchers();
+    std::scoped_lock lock(w.mutex);
+    w.map.erase(th);
+}
+
+void luau::addStateCloseHook(const void* key, StateCloseHook hook) {
+    CloseHooks& h = closeHooks();
+    std::scoped_lock lock(h.mutex);
+    h.hooks.emplace_back(key, std::move(hook));
+}
+
+void luau::removeStateCloseHook(const void* key) {
+    CloseHooks& h = closeHooks();
+    std::scoped_lock lock(h.mutex);
+    std::erase_if(h.hooks, [&](const auto& e) { return e.first == key; });
+}
+
+void luau::runStateCloseHooks(lua_State* main) {
+    std::vector<StateCloseHook> copy;
+    {
+        CloseHooks& h = closeHooks();
+        std::scoped_lock lock(h.mutex);
+        for (const auto& e : h.hooks)
+            copy.push_back(e.second);
+    }
+
+    for (const StateCloseHook& hook : copy)
+        hook(main);
+}
+
 void luau::resumeThread(lua_State* th, int nargs) {
     int status = lua_resume(th, nullptr, nargs);
-    if (status == LUA_OK || status == LUA_YIELD || status == LUA_BREAK)
+
+    if (status == LUA_YIELD || status == LUA_BREAK)
         return;
 
-    const char* msg = lua_tostring(th, -1);
-    std::string err = msg ? msg : "unknown error";
-    const char* trace = lua_debugtrace(th);
+    if (status != LUA_OK) {
+        const char* msg = lua_tostring(th, -1);
+        std::string err = msg ? msg : "unknown error";
+        const char* trace = lua_debugtrace(th);
 
-    Logger::Log(err + "\n" + (trace ? trace : ""), "Error");
+        Logger::Log(err + "\n" + (trace ? trace : ""), "Error");
+    }
+
+    ThreadDone done;
+    {
+        ThreadWatchers& w = threadWatchers();
+        std::scoped_lock lock(w.mutex);
+        auto it = w.map.find(th);
+        if (it != w.map.end()) {
+            done = std::move(it->second);
+            w.map.erase(it);
+        }
+    }
+    if (done)
+        done(th, status);
 }
 
 namespace {

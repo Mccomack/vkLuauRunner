@@ -150,6 +150,8 @@ namespace {
         std::string_view key(k, len);
 
         bool isProp = withProperty(*h.info, key, [&](const auto& p) {
+            if (p.readOnly)
+                luaL_error(L, "property '%s' is read-only", k);
             requireLevel(L, p.writeLevel, "write property", k);
             if (!p.value)
                 luaL_error(L, "property '%s' is not bound", k);

@@ -9,6 +9,7 @@ import vfs;
 import content;
 import graphic;
 import frameDriver;
+import luauWindowImpl;
 import input;
 import luau;
 
@@ -24,7 +25,7 @@ export namespace app {
 
 class app::app {
    private:
-    bool quit;
+    bool quit = false;
     static void beforeRender(app& obj);
     static void afterRender(app& obj);
 
@@ -34,6 +35,11 @@ class app::app {
 
     FrameDriver frameDriver{[this] { drawOne(); }};
 
+    LuauWindowImpl luauWindow{mainWindow};
+    // luaState보다 먼저 선언 (종료 훅)
+    luau::object::WindowObject windowObject{luauWindow};
+
+    // scripts 먼저, luaState 나중에 해제
     luau::State luaState{luau::SecurityType::eDefault};
     std::vector<luau::Environment> scripts;
 
@@ -56,6 +62,9 @@ class app::app {
         luau::global::registerDefaultFunctions(*luaState);
         luau::library::registerDefaultLibraries(*luaState);
         luau::object::registerDefaultObjects(*luaState);
+
+        windowObject.setOnClose([this] { quit = true; });
+        luau::registerObject(*luaState, windowObject.info());
         luau::sandbox(luaState);
 
         scripts.reserve(1);
@@ -166,7 +175,6 @@ bool app::app::resizingEventWatcher(void* userdata, SDL_Event* e) {
 }
 
 void app::app::run() {
-    bool quit = false;
     SDL_Event e;
 
     while (!quit) {
@@ -176,11 +184,23 @@ void app::app::run() {
 
         while (SDL_PollEvent(&e)) {
             switch (e.type) {
+                // SDL 자동 종료 대신 직접 처리 (BindOnClose 취소용)
                 case SDL_EVENT_QUIT:
-                    quit = true;
+                case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+                    windowObject.requestClose();
                     break;
                 case SDL_EVENT_WINDOW_RESIZED:
                     mainWindow.setFinalSize(e.window.data1, e.window.data2);
+                    windowObject.notifyResized(e.window.data1, e.window.data2);
+                    break;
+                case SDL_EVENT_WINDOW_MOVED:
+                    windowObject.notifyMoved(e.window.data1, e.window.data2);
+                    break;
+                case SDL_EVENT_WINDOW_FOCUS_GAINED:
+                    windowObject.notifyFocusChanged(true);
+                    break;
+                case SDL_EVENT_WINDOW_FOCUS_LOST:
+                    windowObject.notifyFocusChanged(false);
                     break;
                 case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                     mainWindow.setPixelSize(e.window.data1, e.window.data2);
@@ -206,4 +226,6 @@ void app::app::run() {
 
         frameDriver.markLoopTick();
     }
+
+    luau::TaskScheduler::getInstance().drain();
 }

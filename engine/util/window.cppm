@@ -20,8 +20,6 @@ export class Window {
     // free windows 🤑🤑🤑
     SDL_Window* window;
 
-    std::atomic<uint64_t> position;
-
     // 각각 hdr 적용 전 화면 사이즈, hdr 적용 후 화면 사이즈, 화면 사이즈 변경
     // 여부.
     std::atomic<uint64_t> pixelSize;
@@ -45,7 +43,13 @@ export class Window {
     void initSDL(uint32_t width, uint32_t height);
     void cleanup();
 
+   bool hasFlag(SDL_WindowFlags flag) const {
+        return (SDL_GetWindowFlags(window) & flag) != 0;
+    }
+
    public:
+    enum class Mode { eWindowed, eFullscreen, eBorderless };
+
     Window(uint32_t width = 800, uint32_t height = 600) {
         initSDL(width, height);
     }
@@ -90,9 +94,72 @@ export class Window {
     void setMinimizedFlag(bool flag) {
         minimized.store(flag, std::memory_order_relaxed);
     }
+
+    // 아래는 SDL을 직접 조회하거나 바꿈: 메인 스레드 전용
+    std::string title() const { return SDL_GetWindowTitle(window); }
+    void setTitle(const std::string& title) {
+        SDL_SetWindowTitle(window, title.c_str());
+    }
+
+    // 논리 크기 (HiDPI 전)
+    std::pair<int, int> size() const {
+        int w = 0, h = 0;
+        SDL_GetWindowSize(window, &w, &h);
+        return {w, h};
+    }
+    void setSize(int width, int height) {
+        SDL_SetWindowSize(window, width, height);
+    }
+
+    std::pair<int, int> queryPixelSize() const {
+        int w = 0, h = 0;
+        SDL_GetWindowSizeInPixels(window, &w, &h);
+        return {w, h};
+    }
+
+    std::pair<int, int> position() const {
+        int x = 0, y = 0;
+        SDL_GetWindowPosition(window, &x, &y);
+        return {x, y};
+    }
+    void setPosition(int x, int y) { SDL_SetWindowPosition(window, x, y); }
+
+    bool resizable() const { return hasFlag(SDL_WINDOW_RESIZABLE); }
+    void setResizable(bool value) { SDL_SetWindowResizable(window, value); }
+
+    Mode mode() const {
+        if (hasFlag(SDL_WINDOW_FULLSCREEN))
+            return Mode::eFullscreen;
+        if (hasFlag(SDL_WINDOW_BORDERLESS))
+            return Mode::eBorderless;
+        return Mode::eWindowed;
+    }
+    void setMode(Mode value) {
+        SDL_SetWindowFullscreen(window, value == Mode::eFullscreen);
+        if (value != Mode::eFullscreen)
+            SDL_SetWindowBordered(window, value == Mode::eWindowed);
+    }
+
+    bool visible() const { return !hasFlag(SDL_WINDOW_HIDDEN); }
+    void setVisible(bool value) {
+        if (value)
+            SDL_ShowWindow(window);
+        else
+            SDL_HideWindow(window);
+    }
+
+    bool isMinimized() const { return hasFlag(SDL_WINDOW_MINIMIZED); }
+    bool isFocused() const { return hasFlag(SDL_WINDOW_INPUT_FOCUS); }
+
+    void maximize() { SDL_MaximizeWindow(window); }
+    void restore() { SDL_RestoreWindow(window); }
+    void minimize() { SDL_MinimizeWindow(window); }
+    void focus() { SDL_RaiseWindow(window); }
 };
 
 void Window::initSDL(uint32_t width, uint32_t height) {
+    SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
+
     SDL_Init(SDL_INIT_VIDEO);
 
     window = SDL_CreateWindow(

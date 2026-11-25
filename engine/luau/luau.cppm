@@ -26,9 +26,11 @@ class luau::State {
    private:
     lua_State* L = nullptr;
 
+    // 닫기 전 작업, 핸들러 제거: 해제된 State 참조 방지
     static void shutdown(lua_State* L) {
         TaskScheduler::getInstance().cancelOwner(L);
         releaseEventsFor(L);
+        runStateCloseHooks(L);
         lua_close(L);
     }
 

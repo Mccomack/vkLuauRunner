@@ -4,6 +4,7 @@ module;
 export module luau:object;
 export import :object.base;
 export import :object.registry;
+export import :object.window;
 import :common;
 
 export namespace luau::object {
