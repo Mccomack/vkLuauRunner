@@ -13,7 +13,6 @@ import luau;
 
 namespace {
     Config& config = Config::getInstance();
-    Logger logger("main");
 }
 
 int main() {
@@ -22,22 +21,22 @@ int main() {
     config.New();
     config.Load();
 
-    logger.Logf("{} v{}", project::name, project::version);
-    logger.Logf("Git hash: {}", project::gitHash);
+    Logger::Logf("{} v{}", project::name, project::version);
+    Logger::Logf("Git hash: {}", project::gitHash);
 
-    logger.Logf("Current OS: {}", os::name);
+    Logger::Logf("Current OS: {}", os::name);
 
-    logger.Logf(
+    Logger::Logf(
         "Current build type: {}", (project::isDebugBuild ? "Debug" : "Release")
     );
 
-    logger.Logf("appData folder path: {}", os::appPath.generic_string());
+    Logger::Logf("appData folder path: {}", os::appPath.generic_string());
 
     try {
         app::app app;
         app.run();
     } catch (const std::exception& e) {
-        logger.Log(e.what(), "Error");
+        Logger::Log(e.what(), "Error");
 
         return EXIT_FAILURE;
     }
