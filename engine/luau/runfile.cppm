@@ -11,6 +11,14 @@ import std;
 
 export namespace luau::run {
     std::string readFile(const std::filesystem::path& path);
+
+    // 컴파일만, 실행 안 함. 실패 시 false + err
+    bool loadLuau(
+        lua_State* L,
+        const std::string& source,
+        const std::string& chunkName,
+        std::string& err
+    );
     void runLuau(
         lua_State* L,
         const std::string source,
@@ -29,10 +37,11 @@ std::string luau::run::readFile(const std::filesystem::path& path) {
     return ss.str();
 }
 
-void luau::run::runLuau(
+bool luau::run::loadLuau(
     lua_State* L,
-    const std::string source,
-    const std::string chunkName
+    const std::string& source,
+    const std::string& chunkName,
+    std::string& err
 ) {
     // 1. 컴파일 (optimizationLevel 2 권장 (codegen과 함께 쓸 때) )
     Luau::CompileOptions opts{.optimizationLevel = 2};
@@ -43,12 +52,11 @@ void luau::run::runLuau(
     if (luau_load(L, chunkName.c_str(), bytecode.data(), bytecode.size(), 0) !=
         LUA_OK) {
         const char* msg = lua_tostring(L, -1);
-        const std::string err = msg ? msg : "unknown error";
+        err = msg ? msg : "unknown error";
         lua_pop(L, 1);
-        throw std::runtime_error("luau_load failed: " + err);
+        return false;
     }
 
-    // 3. CodeGen 적용 (luau_load 직후, pcall 전에)
     if (Luau::CodeGen::isSupported()) {
         Luau::CodeGen::CompilationOptions nativeOpts{};
         // CodeGen_OnlyNativeModules: --!native 또는 @native 붙은 함수만
@@ -60,6 +68,18 @@ void luau::run::runLuau(
             Luau::CodeGen::compile(L, -1, nativeOpts);
         // 실패해도 fatal은 아님. 그냥 인터프리터로 실행됨
     }
+
+    return true;
+}
+
+void luau::run::runLuau(
+    lua_State* L,
+    const std::string source,
+    const std::string chunkName
+) {
+    std::string loadErr;
+    if (!loadLuau(L, source, chunkName, loadErr))
+        throw std::runtime_error("luau_load failed: " + loadErr);
 
     // pcall 대신 resume: yield 가능해야 함 (L은 코루틴)
     int status = lua_resume(L, nullptr, 0);

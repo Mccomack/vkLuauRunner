@@ -6,6 +6,7 @@ export import :global.testadd;
 export import :global.print;
 export import :global.testsecurity;
 export import :global.printSecurityLevel;
+export import :global.require;
 import :common;
 
 export namespace luau::global {
@@ -21,7 +22,10 @@ export namespace luau::global {
         .func = luau::global::laddTest},
         {.name = "security",
         .reqLevel = luau::SecurityType::eDefault,
-        .func = luau::global::lsecurity}
+        .func = luau::global::lsecurity},
+        {.name = "require",
+        .reqLevel = luau::SecurityType::eDefault,
+        .func = luau::global::lrequire}
     };
 
     constexpr void registerDefaultFunctions(lua_State* L);

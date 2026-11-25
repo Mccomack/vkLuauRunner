@@ -5,6 +5,7 @@ module;
 
 export module app;
 import window;
+import vfs;
 import graphic;
 import frameDriver;
 import input;
@@ -63,6 +64,12 @@ class app::app {
         luau::sandbox(script2);
 
         try {
+            // appdata 안에서만 require할 수 있고, 스크립트가 있는 폴더가 기준이다
+            VFS vfs(os::appPath);
+            vfs.moveTo("asset/script");
+            script1.envData->vfs = std::make_shared<VFS>(vfs);
+            script2.envData->vfs = std::make_shared<VFS>(vfs);
+
             luau::run::runLuauFile(
                 *script1, os::appPath / "asset" / "script" / "main.luau"
             );

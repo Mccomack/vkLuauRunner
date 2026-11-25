@@ -12,6 +12,7 @@ module;
 export module luau:common;
 import property;
 import logger;
+import vfs;
 
 import std;
 
@@ -23,6 +24,8 @@ namespace luau {
 
     struct environmentContext {
         SecurityType secType = SecurityType::eNone;
+
+        std::shared_ptr<VFS> vfs;
     };
 
     struct funcRegInfo {
