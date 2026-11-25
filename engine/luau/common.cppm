@@ -28,13 +28,13 @@ namespace luau {
         std::shared_ptr<VFS> vfs;
     };
 
-    struct funcRegInfo {
+    export struct funcRegInfo {
         std::string_view name;
         SecurityType reqLevel = SecurityType::eDefault;
         lua_CFunction func;
     };
 
-    template <typename T>
+    export template <typename T>
     struct prop {
         std::string name;
         SecurityType readLevel = SecurityType::eDefault;
@@ -57,14 +57,19 @@ namespace luau {
         std::span<const funcRegInfo> methods;
     };
 
-    struct objRegInfo {
+    export struct objRegInfo {
         std::string name;
+
+        void* instance = nullptr;
 
         std::vector<funcRegInfo> methods;
         std::vector<anyProp> properties;
     };
 
     std::vector<objRegInfo*>& getDefaultObjects();
+
+    void markMutableGlobal(std::string_view name);
+    std::vector<std::string> mutableGlobalNames();
 
     int securityWrapper(lua_State* L);
     void registerFunction(
@@ -74,8 +79,9 @@ namespace luau {
         SecurityType requiredLevel
     );
     void registerLibrary(lua_State* L, const libRegInfo& regInfo);
+
     // objInfo는 State 수명 동안 유지
-    void registerObject(lua_State* L, const objRegInfo& objInfo);
+    export void registerObject(lua_State* L, const objRegInfo& objInfo);
 }
 
 std::vector<luau::objRegInfo*>& luau::getDefaultObjects() {
@@ -128,6 +134,27 @@ void luau::registerLibrary(lua_State* L, const libRegInfo& libInfo) {
     lua_setglobal(L, libInfo.name.data());
 }
 
-void luau::registerObject(lua_State* L, const objRegInfo& objInfo) {
-    //
+namespace {
+    struct MutableGlobals {
+        std::mutex mutex;
+        std::set<std::string, std::less<>> names;
+    };
+
+    MutableGlobals& mutableGlobals() {
+        static MutableGlobals g;
+        return g;
+    }
+}
+
+void luau::markMutableGlobal(std::string_view name) {
+    MutableGlobals& g = mutableGlobals();
+    std::scoped_lock lock(g.mutex);
+    if (!g.names.contains(name))
+        g.names.emplace(name);
+}
+
+std::vector<std::string> luau::mutableGlobalNames() {
+    MutableGlobals& g = mutableGlobals();
+    std::scoped_lock lock(g.mutex);
+    return {g.names.begin(), g.names.end()};
 }

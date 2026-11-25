@@ -7,6 +7,8 @@ module;
 #include <lualib.h>
 
 export module luau:runfile;
+import :common;
+
 import std;
 
 export namespace luau::run {
@@ -45,6 +47,14 @@ bool luau::run::loadLuau(
 ) {
     // 1. 컴파일 (optimizationLevel 2 권장 (codegen과 함께 쓸 때) )
     Luau::CompileOptions opts{.optimizationLevel = 2};
+
+    // 값이 바뀌는 객체는 import 최적화 제외 (로드 때 값 고정 방지)
+    std::vector<std::string> mutableNames = luau::mutableGlobalNames();
+    std::vector<const char*> mutablePtrs;
+    for (const std::string& n : mutableNames)
+        mutablePtrs.push_back(n.c_str());
+    mutablePtrs.push_back(nullptr);
+    opts.mutableGlobals = mutablePtrs.data();
 
     const std::string bytecode = Luau::compile(source, opts);
 

@@ -1,0 +1,225 @@
+module;
+#include <lua.h>
+#include <lualib.h>
+
+export module luau:object.registry;
+import :common;
+import property;
+
+import std;
+
+export namespace luau {
+    void* checkObjectInstance(lua_State* L, int idx);
+}
+
+namespace {
+    constexpr int kObjectTag = 91;
+
+    struct ObjectHandle {
+        const luau::objRegInfo* info;
+    };
+
+    ObjectHandle& checkHandle(lua_State* L, int idx) {
+        auto* h = static_cast<ObjectHandle*>(
+            lua_touserdatatagged(L, idx, kObjectTag)
+        );
+        if (!h)
+            luaL_typeerror(L, idx, "object");
+        return *h;
+    }
+
+    int currentLevel(lua_State* L) {
+        auto* env =
+            static_cast<luau::environmentContext*>(lua_getthreaddata(L));
+        return env ? static_cast<int>(env->secType) : 0;
+    }
+
+    void requireLevel(
+        lua_State* L,
+        luau::SecurityType required,
+        const char* what,
+        const char* key
+    ) {
+        int cur = currentLevel(L);
+        if (cur < static_cast<int>(required))
+            luaL_error(
+                L,
+                "Cannot %s '%s'. required level: %d, current level: %d. ",
+                what,
+                key,
+                static_cast<int>(required),
+                cur
+            );
+    }
+
+    template <typename T>
+    void pushValue(lua_State* L, const T& v) {
+        if constexpr (std::is_same_v<T, std::string>)
+            lua_pushlstring(L, v.data(), v.size());
+        else if constexpr (std::is_same_v<T, bool>)
+            lua_pushboolean(L, v);
+        else
+            lua_pushnumber(L, static_cast<double>(v));
+    }
+
+    template <typename T>
+    T checkValue(lua_State* L, int idx) {
+        if constexpr (std::is_same_v<T, std::string>) {
+            std::size_t len;
+            const char* s = luaL_checklstring(L, idx, &len);
+            return std::string(s, len);
+        } else if constexpr (std::is_same_v<T, bool>) {
+            luaL_checktype(L, idx, LUA_TBOOLEAN);
+            return lua_toboolean(L, idx) != 0;
+        } else {
+            double d = luaL_checknumber(L, idx);
+
+            if constexpr (std::is_integral_v<T>) {
+                if (d != std::trunc(d))
+                    luaL_error(L, "expected an integer, got %f", d);
+
+                // 부호 있는 정수 범위: [min, -min)
+                double lo = static_cast<double>(std::numeric_limits<T>::min());
+                if (!(d >= lo && d < -lo))
+                    luaL_error(L, "integer out of range: %f", d);
+            }
+
+            return static_cast<T>(d);
+        }
+    }
+
+    template <typename F>
+    bool withProperty(const luau::objRegInfo& info, std::string_view key, F&& f) {
+        for (const luau::anyProp& any : info.properties) {
+            bool found = std::visit(
+                [&](const auto& p) {
+                    if (p.name != key)
+                        return false;
+                    f(p);
+                    return true;
+                },
+                any
+            );
+            if (found)
+                return true;
+        }
+        return false;
+    }
+
+    // upvalue 1: 메서드 테이블
+    int objectIndex(lua_State* L) {
+        ObjectHandle& h = checkHandle(L, 1);
+
+        std::size_t len;
+        const char* k = lua_tolstring(L, 2, &len);
+        if (!k)
+            luaL_error(L, "%s: member name must be a string", h.info->name.c_str());
+        std::string_view key(k, len);
+
+        bool isProp = withProperty(*h.info, key, [&](const auto& p) {
+            requireLevel(L, p.readLevel, "read property", k);
+            if (!p.value)
+                luaL_error(L, "property '%s' is not bound", k);
+
+            using T = std::remove_cvref_t<decltype(p.value->rawGet())>;
+            pushValue<T>(L, static_cast<T>(*p.value));
+        });
+        if (isProp)
+            return 1;
+
+        lua_pushvalue(L, lua_upvalueindex(1));
+        lua_pushlstring(L, k, len);
+        lua_rawget(L, -2);
+        if (lua_isnil(L, -1))
+            luaL_error(
+                L, "'%s' is not a valid member of %s", k, h.info->name.c_str()
+            );
+
+        return 1;
+    }
+
+    // 메서드 테이블은 이름 재조회로 구분
+    int objectNewIndex(lua_State* L) {
+        ObjectHandle& h = checkHandle(L, 1);
+
+        std::size_t len;
+        const char* k = lua_tolstring(L, 2, &len);
+        if (!k)
+            luaL_error(L, "%s: member name must be a string", h.info->name.c_str());
+        std::string_view key(k, len);
+
+        bool isProp = withProperty(*h.info, key, [&](const auto& p) {
+            requireLevel(L, p.writeLevel, "write property", k);
+            if (!p.value)
+                luaL_error(L, "property '%s' is not bound", k);
+
+            using T = std::remove_cvref_t<decltype(p.value->rawGet())>;
+            *p.value = checkValue<T>(L, 3);
+        });
+        if (isProp)
+            return 0;
+
+        for (const luau::funcRegInfo& f : h.info->methods)
+            if (f.name == key)
+                luaL_error(L, "cannot assign to method '%s'", k);
+
+        luaL_error(
+            L, "'%s' is not a valid member of %s", k, h.info->name.c_str()
+        );
+        return 0;
+    }
+
+    int objectToString(lua_State* L) {
+        ObjectHandle& h = checkHandle(L, 1);
+        lua_pushlstring(L, h.info->name.data(), h.info->name.size());
+        return 1;
+    }
+}
+
+void* luau::checkObjectInstance(lua_State* L, int idx) {
+    return checkHandle(L, idx).info->instance;
+}
+
+void luau::registerObject(lua_State* L, const luau::objRegInfo& info) {
+    const std::string mtName = "luau.object." + info.name;
+
+    luau::markMutableGlobal(info.name);
+
+    if (luaL_newmetatable(L, mtName.c_str())) {
+        lua_newtable(L);
+        for (const luau::funcRegInfo& f : info.methods) {
+            lua_pushinteger(L, static_cast<int>(f.reqLevel));
+            lua_pushcfunction(L, f.func, f.name.data());
+            lua_pushcclosure(L, &luau::securityWrapper, f.name.data(), 2);
+            lua_setfield(L, -2, f.name.data());
+        }
+        lua_setreadonly(L, -1, true);
+        lua_pushcclosure(L, objectIndex, "__index", 1);
+        lua_setfield(L, -2, "__index");
+
+        lua_pushcfunction(L, objectNewIndex, "__newindex");
+        lua_setfield(L, -2, "__newindex");
+
+        lua_pushcfunction(L, objectToString, "__tostring");
+        lua_setfield(L, -2, "__tostring");
+
+        lua_pushlstring(L, info.name.data(), info.name.size());
+        lua_setfield(L, -2, "__type");
+
+        lua_pushstring(L, "The metatable is locked");
+        lua_setfield(L, -2, "__metatable");
+
+        lua_setreadonly(L, -1, true);
+    }
+
+    auto* h = static_cast<ObjectHandle*>(
+        lua_newuserdatatagged(L, sizeof(ObjectHandle), kObjectTag)
+    );
+    h->info = &info;
+
+    lua_pushvalue(L, -2);
+    lua_setmetatable(L, -2);
+    lua_setglobal(L, info.name.c_str());
+
+    lua_pop(L, 1);
+}
