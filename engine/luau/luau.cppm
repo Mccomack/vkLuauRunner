@@ -30,6 +30,11 @@ class luau::State {
     State() {
         L = luaL_newstate();
         luaL_openlibs(L);
+
+        lua_callbacks(L)->userthread = [](lua_State* parent, lua_State* child) {
+            if (parent)
+                lua_setthreaddata(child, lua_getthreaddata(parent));
+        };
     }
 
     State(SecurityType secType)
@@ -42,8 +47,10 @@ class luau::State {
     State(const State&) = delete;
 
     State(State&& other) noexcept
-        : L(other.L) {
+        : L(other.L),
+          __sharedEnvData(other.__sharedEnvData) {
         other.L = nullptr;
+        other.__sharedEnvData = nullptr;
     }
 
     State& operator=(const State&) = delete;
@@ -52,9 +59,12 @@ class luau::State {
         if (this != &other) {
             if (L)
                 lua_close(L);
+            delete __sharedEnvData;
 
             L = other.L;
+            __sharedEnvData = other.__sharedEnvData;
             other.L = nullptr;
+            other.__sharedEnvData = nullptr;
         }
 
         return *this;
@@ -81,7 +91,7 @@ class luau::State {
 
 class luau::Environment {
    private:
-    State& host;
+    State* host;
     lua_State* thread = nullptr;
 
    public:
@@ -89,8 +99,8 @@ class luau::Environment {
 
     Environment() = delete;
     Environment(State& _host)
-        : host(_host),
-          thread(lua_newthread(*host)) {
+        : host(&_host),
+          thread(lua_newthread(*_host)) {
         if (_host.__sharedEnvData) {
             envData = new struct environmentContext {
                 .secType = _host.__sharedEnvData->secType
@@ -120,7 +130,9 @@ class luau::Environment {
     Environment& operator=(const Environment&) = delete;
     Environment& operator=(Environment&& other) noexcept {
         if (this != &other) {
-            host = std::move(other.host);
+            delete envData;
+
+            host = other.host;
             thread = other.thread;
             envData = other.envData;
 

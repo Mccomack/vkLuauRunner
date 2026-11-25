@@ -7,9 +7,6 @@ import :common;
 import logger;
 // import std;
 
-namespace {
-    Logger logger("luau/global/print");
-}
 
 export namespace luau::global {
     int lprint(lua_State* L) {
@@ -26,7 +23,7 @@ export namespace luau::global {
             lua_pop(L, 1);
         }
 
-        logger.Log(tmp);
+        Logger::Log(tmp);
 
         return 0;
     }

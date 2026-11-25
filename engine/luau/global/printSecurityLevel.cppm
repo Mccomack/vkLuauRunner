@@ -7,9 +7,6 @@ import :common;
 import logger;
 import std;
 
-namespace {
-    Logger logger("luau/global/printSecurityLevel");
-}
 
 namespace luau::global {
     int lprintSecurityLevel(lua_State* L) {
@@ -17,7 +14,7 @@ namespace luau::global {
             static_cast<struct luau::environmentContext*>(lua_getthreaddata(L));
         int currentLevel = envData ? static_cast<int>(envData->secType) : 0;
 
-        logger.Logf("Current level: {}", currentLevel);
+        Logger::Logf("Current level: {}", currentLevel);
 
         return 0;
     }

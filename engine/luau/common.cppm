@@ -15,9 +15,6 @@ import logger;
 
 import std;
 
-namespace {
-    Logger logger("luau");
-}
 
 namespace luau {
 #define X(name) name,
