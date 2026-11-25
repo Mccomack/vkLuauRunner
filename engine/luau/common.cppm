@@ -57,6 +57,14 @@ namespace luau {
         std::span<const funcRegInfo> methods;
     };
 
+    export class Event;
+
+    export struct eventProp {
+        std::string name;
+        SecurityType connectLevel = SecurityType::eDefault;
+        Event* event = nullptr;
+    };
+
     export struct objRegInfo {
         std::string name;
 
@@ -64,9 +72,15 @@ namespace luau {
 
         std::vector<funcRegInfo> methods;
         std::vector<anyProp> properties;
+        std::vector<eventProp> events;
     };
 
     std::vector<objRegInfo*>& getDefaultObjects();
+
+    // State 수명 복사본. 같은 내용이면 같은 포인터, 없으면 nullptr
+    environmentContext* internContext(lua_State* L);
+
+    void resumeThread(lua_State* th, int nargs);
 
     void markMutableGlobal(std::string_view name);
     std::vector<std::string> mutableGlobalNames();
@@ -157,4 +171,66 @@ std::vector<std::string> luau::mutableGlobalNames() {
     MutableGlobals& g = mutableGlobals();
     std::scoped_lock lock(g.mutex);
     return {g.names.begin(), g.names.end()};
+}
+
+void luau::resumeThread(lua_State* th, int nargs) {
+    int status = lua_resume(th, nullptr, nargs);
+    if (status == LUA_OK || status == LUA_YIELD || status == LUA_BREAK)
+        return;
+
+    const char* msg = lua_tostring(th, -1);
+    std::string err = msg ? msg : "unknown error";
+    const char* trace = lua_debugtrace(th);
+
+    Logger::Log(err + "\n" + (trace ? trace : ""), "Error");
+}
+
+namespace {
+    constexpr const char* kContextPoolKey = "__vkluau_context_pool";
+    constexpr int kContextPoolTag = 94;
+
+    void destroyPooledContext(lua_State*, void* p) {
+        std::destroy_at(static_cast<luau::environmentContext*>(p));
+    }
+}
+
+luau::environmentContext* luau::internContext(lua_State* L) {
+    auto* cur = static_cast<environmentContext*>(lua_getthreaddata(L));
+    if (!cur)
+        return nullptr;
+
+    lua_getfield(L, LUA_REGISTRYINDEX, kContextPoolKey);
+    if (lua_isnil(L, -1)) {
+        lua_pop(L, 1);
+        lua_newtable(L);
+        lua_pushvalue(L, -1);
+        lua_setfield(L, LUA_REGISTRYINDEX, kContextPoolKey);
+    }
+    const int pool = lua_gettop(L);
+
+    const int n = lua_objlen(L, pool);
+    for (int i = 1; i <= n; i++) {
+        lua_rawgeti(L, pool, i);
+        auto* c = static_cast<environmentContext*>(
+            lua_touserdatatagged(L, -1, kContextPoolTag)
+        );
+        lua_pop(L, 1);
+
+        if (c && c->secType == cur->secType && c->vfs == cur->vfs) {
+            lua_pop(L, 1);
+            return c;
+        }
+    }
+
+    lua_setuserdatadtor(L, kContextPoolTag, destroyPooledContext);
+    auto* copy = std::construct_at(
+        static_cast<environmentContext*>(lua_newuserdatatagged(
+            L, sizeof(environmentContext), kContextPoolTag
+        )),
+        *cur
+    );
+    lua_rawseti(L, pool, n + 1);
+    lua_pop(L, 1);
+
+    return copy;
 }

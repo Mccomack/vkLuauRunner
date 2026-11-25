@@ -12,9 +12,15 @@ export namespace luau {
         using Clock = std::chrono::steady_clock;
 
        private:
+        struct Entry {
+            const void* owner;
+            Task fn;
+        };
+
         struct Delayed {
             Clock::time_point due;
             std::uint64_t seq;
+            const void* owner;
             Task fn;
         };
 
@@ -24,11 +30,12 @@ export namespace luau {
         }
 
         mutable std::mutex mutex;
-        std::vector<Task> queue;
+        std::vector<Entry> queue;
         std::vector<Delayed> timers;
         std::uint64_t nextSeq = 0;
 
         static void run(Task& fn);
+
 
        public:
         TaskScheduler() = default;
@@ -39,11 +46,12 @@ export namespace luau {
 
         static TaskScheduler& getInstance();
 
-        // 다음 drain에서 실행한다. 스레드 안전
-        void post(Task fn);
+        void post(Task fn, const void* owner = nullptr);
 
-        // delay 뒤의 첫 drain에서 실행한다. 스레드 안전
-        void postDelayed(Clock::duration delay, Task fn);
+        void postDelayed(Clock::duration delay, Task fn, const void* owner = nullptr);
+
+        // 이미 실행 중인 drain 안의 작업은 못 막음
+        std::size_t cancelOwner(const void* owner);
 
         std::size_t drain();
 
@@ -69,23 +77,43 @@ void luau::TaskScheduler::run(Task& fn) {
     }
 }
 
-void luau::TaskScheduler::post(Task fn) {
+void luau::TaskScheduler::post(Task fn, const void* owner) {
     std::scoped_lock lock(mutex);
-    queue.push_back(std::move(fn));
+    queue.push_back({owner, std::move(fn)});
 }
 
-void luau::TaskScheduler::postDelayed(Clock::duration delay, Task fn) {
+void luau::TaskScheduler::postDelayed(
+    Clock::duration delay,
+    Task fn,
+    const void* owner
+) {
     std::scoped_lock lock(mutex);
-    timers.push_back({Clock::now() + delay, nextSeq++, std::move(fn)});
+    timers.push_back({Clock::now() + delay, nextSeq++, owner, std::move(fn)});
     std::push_heap(timers.begin(), timers.end(), later);
+}
+
+std::size_t luau::TaskScheduler::cancelOwner(const void* owner) {
+    if (!owner)
+        return 0;
+
+    std::scoped_lock lock(mutex);
+    std::size_t before = queue.size() + timers.size();
+
+    std::erase_if(queue, [&](const Entry& e) { return e.owner == owner; });
+    std::erase_if(timers, [&](const Delayed& d) { return d.owner == owner; });
+    std::make_heap(timers.begin(), timers.end(), later);
+
+    return before - queue.size() - timers.size();
 }
 
 std::size_t luau::TaskScheduler::drain() {
     std::vector<Task> ready;
     {
         std::scoped_lock lock(mutex);
-        ready.swap(queue);
-        // 시간이 된 지연 작업은 뒤에 이어 붙인다
+        ready.reserve(queue.size());
+        for (Entry& e : queue)
+            ready.push_back(std::move(e.fn));
+        queue.clear();
         auto now = Clock::now();
         while (!timers.empty() && timers.front().due <= now) {
             std::pop_heap(timers.begin(), timers.end(), later);

@@ -4,6 +4,7 @@ module;
 
 export module luau:object.registry;
 import :common;
+import :object.event;
 import property;
 
 import std;
@@ -162,6 +163,9 @@ namespace {
         for (const luau::funcRegInfo& f : h.info->methods)
             if (f.name == key)
                 luaL_error(L, "cannot assign to method '%s'", k);
+        for (const luau::eventProp& ev : h.info->events)
+            if (ev.name == key)
+                luaL_error(L, "cannot assign to event '%s'", k);
 
         luaL_error(
             L, "'%s' is not a valid member of %s", k, h.info->name.c_str()
@@ -192,6 +196,12 @@ void luau::registerObject(lua_State* L, const luau::objRegInfo& info) {
             lua_pushcfunction(L, f.func, f.name.data());
             lua_pushcclosure(L, &luau::securityWrapper, f.name.data(), 2);
             lua_setfield(L, -2, f.name.data());
+        }
+        for (const luau::eventProp& ev : info.events) {
+            if (!ev.event)
+                continue;
+            ev.event->pushLuau(L, ev.name, ev.connectLevel);
+            lua_setfield(L, -2, ev.name.c_str());
         }
         lua_setreadonly(L, -1, true);
         lua_pushcclosure(L, objectIndex, "__index", 1);

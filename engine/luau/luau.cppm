@@ -9,6 +9,7 @@ export import :library;
 export import :object;
 export import :runfile;
 export import :taskScheduler;
+export import :object.event;
 export import :common;
 
 import std;
@@ -24,6 +25,12 @@ export namespace luau {
 class luau::State {
    private:
     lua_State* L = nullptr;
+
+    static void shutdown(lua_State* L) {
+        TaskScheduler::getInstance().cancelOwner(L);
+        releaseEventsFor(L);
+        lua_close(L);
+    }
 
    public:
     struct environmentContext* __sharedEnvData = nullptr;  // optional
@@ -59,7 +66,7 @@ class luau::State {
     State& operator=(State&& other) noexcept {
         if (this != &other) {
             if (L)
-                lua_close(L);
+                shutdown(L);
             delete __sharedEnvData;
 
             L = other.L;
@@ -84,7 +91,7 @@ class luau::State {
 
     ~State() {
         if (L)
-            lua_close(L);
+            shutdown(L);
         if (__sharedEnvData)
             delete __sharedEnvData;
     }

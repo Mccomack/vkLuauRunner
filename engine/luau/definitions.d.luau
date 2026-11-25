@@ -34,3 +34,14 @@ declare task: {
     cancel: (thread: thread) -> ();
     wait: (seconds: number?) -> number;
 }
+
+export type Connection = {
+    Connected: boolean,
+    Disconnect: (self: Connection) -> (),
+}
+
+export type Event<T...> = {
+    Connect: (self: Event<T...>, handler: (T...) -> ()) -> Connection,
+    Once: (self: Event<T...>, handler: (T...) -> ()) -> Connection,
+    Wait: (self: Event<T...>) -> T...,
+}

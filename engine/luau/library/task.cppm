@@ -10,17 +10,8 @@ import logger;
 import std;
 
 namespace luau::library {
-    // 스레드를 이어서 실행한다. 오류는 앱을 죽이지 않고 로그로 남긴다
     void task_resume(lua_State* th, int nargs) {
-        int status = lua_resume(th, nullptr, nargs);
-        if (status == LUA_OK || status == LUA_YIELD || status == LUA_BREAK)
-            return;
-
-        const char* msg = lua_tostring(th, -1);
-        std::string err = msg ? msg : "unknown error";
-        const char* trace = lua_debugtrace(th);
-
-        Logger::Log(err + "\n" + (trace ? trace : ""), "Error");
+        luau::resumeThread(th, nargs);
     }
 
     // 스레드는 L 맨 위에 남음
@@ -67,7 +58,8 @@ namespace luau::library {
                     task_resume(th, nargs);
 
                 lua_unref(th, ref);
-            }
+            },
+            lua_mainthread(L)
         );
     }
 
@@ -144,7 +136,8 @@ namespace luau::library {
                 }
 
                 lua_unref(L, ref);
-            }
+            },
+            lua_mainthread(L)
         );
 
         return lua_yield(L, 0);

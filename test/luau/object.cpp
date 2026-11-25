@@ -162,7 +162,6 @@ TEST(Object, ReadsSeeLaterChangesNotACachedValue) {
 TEST(Object, ReadsSeeChangesMadeByNativeCode) {
     Fixture f;
 
-    f.run("task.delay(0, function() end)");  // 스크립트가 먼저 한 번 읽는다
     f.run("print('first=' .. Thing.count)");
     f.thing.count = 99;
 

@@ -108,3 +108,49 @@ TEST(TaskScheduler, PostFromOtherThreads) {
     EXPECT_EQ(ran, static_cast<std::size_t>(kThreads * kPerThread));
     EXPECT_EQ(count, kThreads * kPerThread);
 }
+
+TEST(TaskScheduler, CancelOwnerRemovesOnlyThatOwnersTasks) {
+    luau::TaskScheduler s;
+    int a = 0, b = 0, none = 0;
+    int ownerA = 0, ownerB = 0;
+
+    s.post([&] { a++; }, &ownerA);
+    s.postDelayed(1h, [&] { a++; }, &ownerA);
+    s.post([&] { b++; }, &ownerB);
+    s.post([&] { none++; });
+
+    EXPECT_EQ(s.cancelOwner(&ownerA), 2u);
+
+    s.drain();
+    EXPECT_EQ(a, 0);
+    EXPECT_EQ(b, 1);
+    EXPECT_EQ(none, 1);
+    EXPECT_FALSE(s.hasPending());
+}
+
+TEST(TaskScheduler, CancelOwnerKeepsTimerOrder) {
+    luau::TaskScheduler s;
+    std::vector<int> order;
+    int owner = 0;
+
+    s.postDelayed(30ms, [&] { order.push_back(2); });
+    s.postDelayed(5ms, [&] { order.push_back(1); }, &owner);
+    s.postDelayed(10ms, [&] { order.push_back(3); });
+    s.postDelayed(1ms, [&] { order.push_back(0); }, &owner);
+
+    s.cancelOwner(&owner);
+    std::this_thread::sleep_for(60ms);
+    s.drain();
+
+    EXPECT_EQ(order, (std::vector<int>{3, 2}));
+}
+
+TEST(TaskScheduler, CancelNullOwnerDoesNothing) {
+    luau::TaskScheduler s;
+    int n = 0;
+    s.post([&] { n++; });
+
+    EXPECT_EQ(s.cancelOwner(nullptr), 0u);
+    s.drain();
+    EXPECT_EQ(n, 1);
+}
