@@ -114,7 +114,7 @@ TEST(VFS, NormalizesDotsAndSlashes) {
 
     auto r = vfs.resolve("a//./b/../b/file.txt");
     ASSERT_TRUE(r);
-    EXPECT_EQ(r->virt, "/a/b/file.txt");
+    EXPECT_EQ(*r, "/a/b/file.txt");
 }
 
 TEST(VFS, CannotEscapeWithDotDot) {
@@ -226,4 +226,98 @@ TEST(VFS, CopyKeepsIndependentCwd) {
 
     EXPECT_EQ(a.currentPath(), "/a");
     EXPECT_EQ(b.currentPath(), "/a/b");
+}
+
+namespace {
+    // 메모리 백엔드, "/secret" 차단
+    class MemoryBackend final : public VFSBackend {
+       public:
+        std::map<std::string, std::string> files;
+        std::set<std::string> dirs{"/"};
+
+        bool contains(const std::string& v) const override {
+            return !v.starts_with("/secret");
+        }
+        bool exists(const std::string& v) const override {
+            return contains(v) && (files.contains(v) || dirs.contains(v));
+        }
+        bool isFile(const std::string& v) const override {
+            return contains(v) && files.contains(v);
+        }
+        bool isDirectory(const std::string& v) const override {
+            return contains(v) && dirs.contains(v);
+        }
+        std::optional<std::string> readFile(const std::string& v
+        ) const override {
+            if (!isFile(v))
+                return std::nullopt;
+            return files.at(v);
+        }
+    };
+
+    std::shared_ptr<MemoryBackend> makeMemory() {
+        auto m = std::make_shared<MemoryBackend>();
+        m->dirs.insert("/a");
+        m->dirs.insert("/a/b");
+        m->files["/a/b/file.txt"] = "hello";
+        m->files["/secret/key"] = "nope";
+        return m;
+    }
+}
+
+TEST(VFSBackend, CustomBackendIsUsed) {
+    VFS vfs(makeMemory());
+
+    EXPECT_TRUE(vfs.moveTo("a/b"));
+    EXPECT_EQ(vfs.currentPath(), "/a/b");
+    EXPECT_EQ(vfs.readFile("file.txt"), "hello");
+    EXPECT_EQ(vfs.readFile("../b/file.txt"), "hello");
+    EXPECT_TRUE(vfs.isDirectory("/a"));
+    EXPECT_FALSE(vfs.isFile("/a"));
+    EXPECT_FALSE(vfs.exists("/missing"));
+}
+
+TEST(VFSBackend, BackendCanRefusePaths) {
+    VFS vfs(makeMemory());
+
+    EXPECT_FALSE(vfs.resolve("/secret/key").has_value());
+    EXPECT_FALSE(vfs.readFile("/secret/key").has_value());
+}
+
+TEST(VFSBackend, VfsStillBlocksEscapeBeforeBackend) {
+    VFS vfs(makeMemory());
+
+    EXPECT_FALSE(vfs.resolve("..").has_value());
+    EXPECT_FALSE(vfs.resolve("/a/../../x").has_value());
+}
+
+TEST(VFSBackend, CopiesShareBackendButNotCwd) {
+    auto mem = makeMemory();
+    VFS a(mem);
+    a.moveTo("a");
+    VFS b = a;
+    b.moveTo("b");
+
+    EXPECT_EQ(a.currentPath(), "/a");
+    EXPECT_EQ(b.currentPath(), "/a/b");
+
+    mem->files["/a/new.txt"] = "late";
+    EXPECT_EQ(a.readFile("new.txt"), "late");
+    EXPECT_EQ(b.readFile("../new.txt"), "late");
+}
+
+TEST(VFSBackend, NullBackendThrows) {
+    EXPECT_THROW(VFS(std::shared_ptr<const VFSBackend>{}), std::invalid_argument);
+}
+
+TEST(VFSBackend, DirBackendCanBeSharedAcrossVfs) {
+    Tree t;
+    auto dir = std::make_shared<DirBackend>(t.root());
+    VFS a(dir);
+    VFS b(dir);
+    b.moveTo("a");
+
+    EXPECT_EQ(a.readFile("top.txt"), "top");
+    EXPECT_EQ(b.readFile("b/file.txt"), "hello");
+    EXPECT_EQ(dir->rootPath(), fs::canonical(t.root()));
 }

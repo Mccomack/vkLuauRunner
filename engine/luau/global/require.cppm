@@ -42,12 +42,12 @@ namespace {
 
         VFS& vfs = *ctx->vfs;
 
-        std::optional<VFS::Resolved> found;
+        std::optional<std::string> found;
         if (!name.empty()) {
             for (const char* suffix :
                  {".luau", ".lua", "/init.luau", "/init.lua"}) {
                 auto r = vfs.resolve(name + suffix);
-                if (r && vfs.isFile(r->virt)) {
+                if (r && vfs.isFile(*r)) {
                     found = std::move(r);
                     break;
                 }
@@ -58,7 +58,7 @@ namespace {
             return false;
         }
 
-        const std::string key = found->real.generic_string();
+        const std::string key = *found;
 
         pushRegistryTable(L, kModulesKey);
         const int mods = lua_gettop(L);
@@ -104,7 +104,7 @@ namespace {
         mctx->secType = ctx->secType;
         mctx->vfs = std::make_shared<VFS>(vfs);
         mctx->vfs->moveTo(
-            std::filesystem::path(found->virt).parent_path().generic_string()
+            std::filesystem::path(*found).parent_path().generic_string()
         );
         lua_pushlstring(L, key.data(), key.size());
         lua_pushvalue(L, -2);
@@ -112,13 +112,13 @@ namespace {
         lua_pop(L, 1);
         lua_setthreaddata(th, mctx);
 
-        auto source = vfs.readFile(found->virt);
+        auto source = vfs.readFile(*found);
         if (!source)
             return fail("cannot read module '" + name + "'");
 
         std::string loadErr;
         if (!luau::run::loadLuau(
-                th, *source, "@" + found->virt.substr(1), loadErr
+                th, *source, "@" + found->substr(1), loadErr
             ))
             return fail("cannot load module '" + name + "': " + loadErr);
 

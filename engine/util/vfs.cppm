@@ -4,29 +4,62 @@ export module vfs;
 
 import std;
 
-export class VFS {
+// 정규화된 경로만 받음. 스레드 안전해야 함 (복사본끼리 백엔드 공유)
+export class VFSBackend {
    public:
-    struct Resolved {
-        std::string virt;           // 정규화된 가상 경로. 예: "/asset/script/main.luau"
-        std::filesystem::path real;  // 실제 경로
-    };
+    virtual ~VFSBackend() = default;
 
+    // 파일이 없어도 접근 허용이면 true (심볼릭 링크가 루트 밖이면 false)
+    virtual bool contains(const std::string& virt) const = 0;
+
+    virtual bool exists(const std::string& virt) const = 0;
+    virtual bool isFile(const std::string& virt) const = 0;
+    virtual bool isDirectory(const std::string& virt) const = 0;
+
+    virtual std::optional<std::string> readFile(const std::string& virt
+    ) const = 0;
+};
+
+export class DirBackend final : public VFSBackend {
    private:
     std::filesystem::path root;
+
+    std::filesystem::path toReal(const std::string& virt) const;
+
+    bool contained(const std::filesystem::path& real) const;
+
+    std::optional<std::filesystem::path> locate(const std::string& virt) const;
+
+   public:
+    // 루트가 폴더가 아니면 std::runtime_error
+    explicit DirBackend(const std::filesystem::path& rootDir);
+
+    const std::filesystem::path& rootPath() const { return root; }
+
+    bool contains(const std::string& virt) const override;
+    bool exists(const std::string& virt) const override;
+    bool isFile(const std::string& virt) const override;
+    bool isDirectory(const std::string& virt) const override;
+    std::optional<std::string> readFile(const std::string& virt) const override;
+};
+
+export class VFS {
+   private:
+    std::shared_ptr<const VFSBackend> backend;
     std::vector<std::string> cwd;
 
     std::optional<std::vector<std::string>> normalize(
         std::string_view path
     ) const;
 
-    bool contained(const std::filesystem::path& real) const;
-
     static std::string join(const std::vector<std::string>& parts);
 
    public:
+    // 폴더 없으면 std::runtime_error
     explicit VFS(const std::filesystem::path& rootDir);
 
-    const std::filesystem::path& rootPath() const { return root; }
+    // nullptr이면 std::invalid_argument
+    explicit VFS(std::shared_ptr<const VFSBackend> backend);
 
     std::string currentPath() const { return join(cwd); }
 
@@ -36,9 +69,7 @@ export class VFS {
 
     bool moveTo(std::string_view path);
 
-    // 가상 경로를 실제 경로로 바꾼다. 루트 밖이면 nullopt.
-    // 파일이 없어도 루트 안이면 성공한다
-    std::optional<Resolved> resolve(std::string_view path) const;
+    std::optional<std::string> resolve(std::string_view path) const;
 
     bool exists(std::string_view path) const;
     bool isFile(std::string_view path) const;
@@ -47,7 +78,7 @@ export class VFS {
     std::optional<std::string> readFile(std::string_view path) const;
 };
 
-VFS::VFS(const std::filesystem::path& rootDir) {
+DirBackend::DirBackend(const std::filesystem::path& rootDir) {
     std::error_code ec;
     root = std::filesystem::canonical(rootDir, ec);
 
@@ -55,6 +86,79 @@ VFS::VFS(const std::filesystem::path& rootDir) {
         throw std::runtime_error(
             "vfs root is not a directory: " + rootDir.string()
         );
+}
+
+std::filesystem::path DirBackend::toReal(const std::string& virt) const {
+    if (virt.size() <= 1)
+        return root;
+    return root / std::filesystem::path(virt.substr(1));
+}
+
+bool DirBackend::contained(const std::filesystem::path& real) const {
+    std::error_code ec;
+    std::filesystem::path canon = std::filesystem::weakly_canonical(real, ec);
+    if (ec)
+        return false;
+
+    std::filesystem::path rel = canon.lexically_relative(root);
+    if (rel.empty())
+        return false;
+
+    return *rel.begin() != "..";
+}
+
+std::optional<std::filesystem::path> DirBackend::locate(
+    const std::string& virt
+) const {
+    std::filesystem::path real = toReal(virt);
+    if (!contained(real))
+        return std::nullopt;
+    return real;
+}
+
+bool DirBackend::contains(const std::string& virt) const {
+    return locate(virt).has_value();
+}
+
+bool DirBackend::exists(const std::string& virt) const {
+    auto real = locate(virt);
+    std::error_code ec;
+    return real && std::filesystem::exists(*real, ec);
+}
+
+bool DirBackend::isFile(const std::string& virt) const {
+    auto real = locate(virt);
+    std::error_code ec;
+    return real && std::filesystem::is_regular_file(*real, ec);
+}
+
+bool DirBackend::isDirectory(const std::string& virt) const {
+    auto real = locate(virt);
+    std::error_code ec;
+    return real && std::filesystem::is_directory(*real, ec);
+}
+
+std::optional<std::string> DirBackend::readFile(const std::string& virt) const {
+    auto real = locate(virt);
+    std::error_code ec;
+    if (!real || !std::filesystem::is_regular_file(*real, ec))
+        return std::nullopt;
+
+    std::ifstream file(*real, std::ios::binary);
+    if (!file.is_open())
+        return std::nullopt;
+
+    std::ostringstream ss;
+    ss << file.rdbuf();
+    return ss.str();
+}
+
+VFS::VFS(const std::filesystem::path& rootDir)
+    : backend(std::make_shared<DirBackend>(rootDir)) {}
+
+VFS::VFS(std::shared_ptr<const VFSBackend> b) : backend(std::move(b)) {
+    if (!backend)
+        throw std::invalid_argument("vfs backend is null");
 }
 
 std::optional<std::vector<std::string>> VFS::normalize(
@@ -95,19 +199,6 @@ std::optional<std::vector<std::string>> VFS::normalize(
     return parts;
 }
 
-bool VFS::contained(const std::filesystem::path& real) const {
-    std::error_code ec;
-    std::filesystem::path canon = std::filesystem::weakly_canonical(real, ec);
-    if (ec)
-        return false;
-
-    std::filesystem::path rel = canon.lexically_relative(root);
-    if (rel.empty())
-        return false;
-
-    return *rel.begin() != "..";
-}
-
 std::string VFS::join(const std::vector<std::string>& parts) {
     if (parts.empty())
         return "/";
@@ -129,62 +220,45 @@ bool VFS::moveToParent() {
 }
 
 bool VFS::moveTo(std::string_view path) {
-    auto resolved = resolve(path);
-    if (!resolved)
+    auto virt = resolve(path);
+    if (!virt || !backend->isDirectory(*virt))
         return false;
 
-    std::error_code ec;
-    if (!std::filesystem::is_directory(resolved->real, ec))
-        return false;
-
-    cwd = *normalize(resolved->virt);
+    cwd = *normalize(*virt);
     return true;
 }
 
-std::optional<VFS::Resolved> VFS::resolve(std::string_view path) const {
+std::optional<std::string> VFS::resolve(std::string_view path) const {
     auto parts = normalize(path);
     if (!parts)
         return std::nullopt;
 
-    std::filesystem::path real = root;
-    for (const std::string& p : *parts)
-        real /= p;
-
-    if (!contained(real))
+    std::string virt = join(*parts);
+    if (!backend->contains(virt))
         return std::nullopt;
 
-    return Resolved{join(*parts), std::move(real)};
+    return virt;
 }
 
 bool VFS::exists(std::string_view path) const {
-    auto r = resolve(path);
-    std::error_code ec;
-    return r && std::filesystem::exists(r->real, ec);
+    auto virt = resolve(path);
+    return virt && backend->exists(*virt);
 }
 
 bool VFS::isFile(std::string_view path) const {
-    auto r = resolve(path);
-    std::error_code ec;
-    return r && std::filesystem::is_regular_file(r->real, ec);
+    auto virt = resolve(path);
+    return virt && backend->isFile(*virt);
 }
 
 bool VFS::isDirectory(std::string_view path) const {
-    auto r = resolve(path);
-    std::error_code ec;
-    return r && std::filesystem::is_directory(r->real, ec);
+    auto virt = resolve(path);
+    return virt && backend->isDirectory(*virt);
 }
 
 std::optional<std::string> VFS::readFile(std::string_view path) const {
-    if (!isFile(path))
+    auto virt = resolve(path);
+    if (!virt)
         return std::nullopt;
 
-    auto r = resolve(path);
-
-    std::ifstream file(r->real, std::ios::binary);
-    if (!file.is_open())
-        return std::nullopt;
-
-    std::ostringstream ss;
-    ss << file.rdbuf();
-    return ss.str();
+    return backend->readFile(*virt);
 }
