@@ -162,6 +162,8 @@ void app::app::run() {
     while (!quit) {
         beforeRender(*this);
 
+        luau::TaskScheduler::getInstance().drain();
+
         while (SDL_PollEvent(&e)) {
             switch (e.type) {
                 case SDL_EVENT_QUIT:

@@ -8,6 +8,7 @@ export import :global;
 export import :library;
 export import :object;
 export import :runfile;
+export import :taskScheduler;
 export import :common;
 
 import std;
