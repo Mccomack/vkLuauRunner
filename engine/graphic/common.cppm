@@ -61,7 +61,6 @@ export namespace graphic {
     };
 
     struct RenderStateView {
-        const vk::raii::RenderPass& renderPass;
         const vk::raii::Pipeline& graphicsPipeline;
         const vk::raii::PipelineLayout& pipelineLayout;
         const vk::raii::Buffer& vertexBuffer;
@@ -73,7 +72,8 @@ export namespace graphic {
     };
 
     struct FrameTargetView {
-        const vk::raii::Framebuffer& framebuffer;
+        vk::Image image;
+        const vk::raii::ImageView& imageView;
         vk::Extent2D extent;
     };
 

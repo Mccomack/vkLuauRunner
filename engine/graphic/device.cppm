@@ -38,10 +38,6 @@ export namespace graphic::device {
     );
 }
 
-namespace {
-    Logger logger("graphic/device");
-}
-
 bool graphic::device::checkDeviceExtensionSupport(
     const vk::raii::PhysicalDevice& physicalDevice
 ) {
@@ -88,7 +84,7 @@ bool graphic::device::checkDeviceFeatureSupport(
     bool supportsRequiredFeatures =
         dynamicRendering && extDynamicState && swapMaintenance1;
 
-    logger.Debugf(
+    Logger::Debugf(
         "dynamicRendering: {}, extendedDynamicState: {}, "
         "swapchainMaintenance1: {}",
         dynamicRendering,
@@ -105,7 +101,7 @@ bool graphic::device::isDeviceSuitable(
 ) {
     auto props = physicalDevice.getProperties();
 
-    logger.Debugf(
+    Logger::Debugf(
         "Device: {}, API: {}.{}.{}",
         props.deviceName.data(),
         vk::apiVersionMajor(props.apiVersion),
@@ -203,6 +199,11 @@ std::tuple<vk::raii::Device, vk::raii::Queue, vk::raii::Queue> graphic::device::
         .swapchainMaintenance1 = vk::True
     };
 
+    vk::PhysicalDeviceVulkan13Features features13{
+        .dynamicRendering = vk::True
+    };
+    maintenance1Features.pNext = &features13;
+
     vk::DeviceCreateInfo createInfo{};
 
     createInfo.queueCreateInfoCount =
@@ -223,10 +224,10 @@ std::tuple<vk::raii::Device, vk::raii::Queue, vk::raii::Queue> graphic::device::
     createInfo.ppEnabledExtensionNames = extensions.data();
 
 #ifndef NDEBUG
-    logger.Debug("Enabled device extensions: ");
+    Logger::Debug("Enabled device extensions: ");
 
     for (const char* extensionName : extensions) {
-        logger.Debugf("\t{}", extensionName);
+        Logger::Debugf("\t{}", extensionName);
     }
 #endif
 

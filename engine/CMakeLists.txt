@@ -85,6 +85,7 @@ target_include_directories(engine PUBLIC
     ${CMAKE_SOURCE_DIR}/external/luau/Compiler/include
     ${CMAKE_SOURCE_DIR}/external/luau/CodeGen/include
     ${CMAKE_SOURCE_DIR}/external/luau/Common/include
+    ${CMAKE_SOURCE_DIR}/external/stb
 
     ${CMAKE_SOURCE_DIR}/includes
 )

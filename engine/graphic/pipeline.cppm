@@ -23,13 +23,10 @@ export namespace graphic::pipeline {
         const vk::raii::ShaderModule& vertShaderModule,
         const vk::raii::ShaderModule& fragShaderModule
     );
-    vk::raii::RenderPass
-    createRenderPass(const vk::raii::Device& device, vk::Format swapChainImageFormat);
-
     vk::raii::Pipeline createGraphicsPipeline(
         const vk::raii::Device& device,
         const vk::raii::PipelineLayout& pipelineLayout,
-        const vk::raii::RenderPass& renderPass,
+        vk::Format colorFormat,
         const vk::raii::ShaderModule& vertShaderModule,
         const vk::raii::ShaderModule& fragShaderModule,
         vk::Extent2D extent
@@ -94,53 +91,10 @@ vk::raii::PipelineLayout graphic::pipeline::createPipelineLayout(
     return vk::raii::PipelineLayout(device, pipelineLayoutInfo);
 }
 
-vk::raii::RenderPass graphic::pipeline::createRenderPass(
-    const vk::raii::Device& device,
-    vk::Format swapChainImageFormat
-) {
-    vk::AttachmentDescription colorAttachment{
-        .format = swapChainImageFormat,
-        .samples = vk::SampleCountFlagBits::e1,
-        .loadOp = vk::AttachmentLoadOp::eClear,
-        .storeOp = vk::AttachmentStoreOp::eStore,
-        .finalLayout = vk::ImageLayout::ePresentSrcKHR
-    };
-
-    vk::AttachmentReference colorAttachmentRef{
-        .attachment = 0, .layout = vk::ImageLayout::eColorAttachmentOptimal
-    };
-
-    vk::SubpassDescription subpass{
-        .pipelineBindPoint = vk::PipelineBindPoint::eGraphics,
-        .colorAttachmentCount = 1,
-        .pColorAttachments = &colorAttachmentRef
-    };
-
-    vk::SubpassDependency dependency{
-        .srcSubpass = vk::SubpassExternal,
-        .dstSubpass = 0,
-        .srcStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
-        .dstStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
-        .srcAccessMask = vk::AccessFlagBits::eNone,
-        .dstAccessMask = vk::AccessFlagBits::eColorAttachmentWrite
-    };
-
-    vk::RenderPassCreateInfo renderPassInfo{
-        .attachmentCount = 1,
-        .pAttachments = &colorAttachment,
-        .subpassCount = 1,
-        .pSubpasses = &subpass,
-        .dependencyCount = 1,
-        .pDependencies = &dependency
-    };
-
-    return vk::raii::RenderPass(device, renderPassInfo);
-}
-
 vk::raii::Pipeline graphic::pipeline::createGraphicsPipeline(
     const vk::raii::Device& device,
     const vk::raii::PipelineLayout& pipelineLayout,
-    const vk::raii::RenderPass& renderPass,
+    vk::Format colorFormat,
     const vk::raii::ShaderModule& vertShaderModule,
     const vk::raii::ShaderModule& fragShaderModule,
     vk::Extent2D extent
@@ -235,7 +189,12 @@ vk::raii::Pipeline graphic::pipeline::createGraphicsPipeline(
         .blendConstants = {{0.0f, 0.0f, 0.0f, 0.0f}},
     };
 
+    vk::PipelineRenderingCreateInfo renderingInfo{
+        .colorAttachmentCount = 1, .pColorAttachmentFormats = &colorFormat
+    };
+
     vk::GraphicsPipelineCreateInfo pipelineInfo{
+        .pNext = &renderingInfo,
         .stageCount = static_cast<uint32_t>(shaderStages.size()),
         .pStages = shaderStages.data(),
         .pVertexInputState = &vertexInputInfo,
@@ -247,7 +206,7 @@ vk::raii::Pipeline graphic::pipeline::createGraphicsPipeline(
         .pColorBlendState = &colorBlendStateInfo,
         .pDynamicState = &dynamicStateInfo,
         .layout = *pipelineLayout,
-        .renderPass = *renderPass,
+        .renderPass = nullptr,
         .subpass = 0,
         .basePipelineHandle = nullptr,
         .basePipelineIndex = -1,

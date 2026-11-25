@@ -2,21 +2,22 @@ module;
 #define GLM_FORCE_RADIANS
 #define GLM_FORCE_DEPTH_ZERO_TO_ONE
 #include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
 #include <glm/vec4.hpp>
 
 export module graphic;
 
 import :validationLayer;
 import :device;
-import :swapchain;
+export import :swapchain;
 import :pipeline;
-import :framebuffer;
 import :command;
 import :synchronization;
 import :buffer;
 import :descriptor;
 import :uniformBufferObject;
-import :common;
+export import :common;
+export import :text;
 
 import projinfo;
 import osinfo;
@@ -34,6 +35,7 @@ export namespace graphic {
 
 class graphic::app {
     uint32_t currentFrame = 0;
+    mutable std::mutex renderMutex;
 
     const std::vector<graphic::Vertex> vertices = {
         {{-0.5f, -0.5f}, {1.0f, 0.0f, 0.0f}},
@@ -48,7 +50,7 @@ class graphic::app {
     vk::raii::Instance instance = nullptr;
     vk::raii::SurfaceKHR surface = nullptr;
 
-    vk::DebugUtilsMessengerEXT debugMessenger = nullptr;
+    vk::raii::DebugUtilsMessengerEXT debugMessenger = nullptr;
 
     vk::raii::PhysicalDevice physicalDevice = nullptr;
     vk::raii::Device device = nullptr;
@@ -66,10 +68,7 @@ class graphic::app {
     std::vector<vk::raii::DescriptorSet> descriptorSets;
 
     vk::raii::PipelineLayout pipelineLayout = nullptr;
-    vk::raii::RenderPass renderPass = nullptr;
     vk::raii::Pipeline graphicsPipeline = nullptr;
-
-    std::vector<vk::raii::Framebuffer> swapChainFramebuffers;
 
     vk::raii::CommandPool commandPool = nullptr;
 
@@ -86,6 +85,8 @@ class graphic::app {
     std::vector<vk::raii::Semaphore> renderFinishedSemaphores;
     std::vector<vk::raii::Fence> inFlightFences;
     std::vector<vk::raii::Fence> presentFences;
+
+    std::optional<graphic::text::Renderer> textRenderer;
 
     void createInstance();
 
@@ -106,12 +107,17 @@ class graphic::app {
 
     void drawFrame();
 
+    void drawText(
+        std::string_view utf8,
+        glm::vec2 pos,
+        float pixelSize,
+        glm::vec4 color = glm::vec4(1.0f)
+    );
+    void clearText();
+    glm::vec2 measureText(std::string_view utf8, float pixelSize) const;
+
     void cleanup();
 };
-
-namespace {
-    Logger logger("graphic");
-}
 
 void graphic::app::createInstance() {
     if (validationLayer::enableValidationLayers &&
@@ -164,12 +170,10 @@ void graphic::app::createInstance() {
     createInfo.ppEnabledLayerNames = requiredLayers.data();
 
     // vaildation layer support
+    vk::DebugUtilsMessengerCreateInfoEXT debugCreateInfo{};
     if (validationLayer::enableValidationLayers) {
-        vk::DebugUtilsMessengerCreateInfoEXT debugCreateInfo{};
-
         validationLayer::populateDebugMessengerCreateInfo(debugCreateInfo);
-        createInfo.pNext =
-            (vk::DebugUtilsMessengerCreateInfoEXT*)&debugCreateInfo;
+        createInfo.pNext = &debugCreateInfo;
     } else {
         createInfo.pNext = nullptr;
     }
@@ -205,10 +209,10 @@ void graphic::app::createInstance() {
     createInfo.enabledExtensionCount = (uint32_t)requiredExtensions.size();
     createInfo.ppEnabledExtensionNames = requiredExtensions.data();
 
-    logger.Debug("Enabled instance extensions: ");
+    Logger::Debug("Enabled instance extensions: ");
 
     for (const char* extension : requiredExtensions)
-        logger.Debugf("\t{}", extension);
+        Logger::Debugf("\t{}", extension);
 
     instance = vk::raii::Instance(context, createInfo);
 }
@@ -253,15 +257,6 @@ void graphic::app::recreateSwapchain(bool forced) {
         device, swapChainImages, swapChainSurfaceFormat
     );
 
-    for (size_t i = 0; i < swapChainImageViews.size(); i++)
-        swapChainFramebuffers.push_back(
-            std::move(
-                framebuffer::createFramebuffer(
-                    device, renderPass, swapChainImageViews[i], swapChainExtent
-                )
-            )
-        );
-
     if (swapChainImages.size() != renderFinishedSemaphores.size()) {
         // for (size_t i = 0; i < imageAvaliableSemaphores.size(); i++) {
         //     vkDestroySemaphore(device, renderFinishedSemaphores[i], nullptr);
@@ -278,6 +273,8 @@ void graphic::app::recreateSwapchain(bool forced) {
 }
 
 void graphic::app::drawFrame() {
+    std::scoped_lock lock(renderMutex);
+
     if (window.isMinimizedFlagSet())
         return;
 
@@ -340,7 +337,6 @@ void graphic::app::drawFrame() {
     );
 
     RenderStateView renderState{
-        .renderPass = renderPass,
         .graphicsPipeline = graphicsPipeline,
         .pipelineLayout = pipelineLayout,
         .vertexBuffer = vertexBuffers.buffer,
@@ -351,12 +347,21 @@ void graphic::app::drawFrame() {
     };
 
     FrameTargetView frameTarget{
-        .framebuffer = swapChainFramebuffers[imageIndex],
+        .image = swapChainImages[imageIndex],
+        .imageView = swapChainImageViews[imageIndex],
         .extent = swapChainExtent
     };
 
     command::recordCommandBuffer(
-        commandBuffers[currentFrame], renderState, frameTarget
+        commandBuffers[currentFrame],
+        renderState,
+        frameTarget,
+        [this](const vk::raii::CommandBuffer& commandBuffer) {
+            if (textRenderer)
+                textRenderer->record(
+                    commandBuffer, currentFrame, swapChainExtent
+                );
+        }
     );
 
     vk::Semaphore waitSemaphores[] = {*imageAvaliableSemaphores[currentFrame]};
@@ -471,26 +476,27 @@ void graphic::app::initVulkan() {
     pipelineLayout = pipeline::createPipelineLayout(
         device, descriptorSetLayout, vertShaderModule, fragShaderModule
     );
-    renderPass =
-        pipeline::createRenderPass(device, swapChainSurfaceFormat.format);
-
     graphicsPipeline = pipeline::createGraphicsPipeline(
         device,
         pipelineLayout,
-        renderPass,
+        swapChainSurfaceFormat.format,
         vertShaderModule,
         fragShaderModule,
         swapChainExtent
     );
 
-    for (size_t i = 0; i < swapChainImageViews.size(); i++)
-        swapChainFramebuffers.push_back(
-            std::move(
-                framebuffer::createFramebuffer(
-                    device, renderPass, swapChainImageViews[i], swapChainExtent
-                )
-            )
+    try {
+        textRenderer.emplace(
+            physicalDevice,
+            device,
+            commandPool,
+            graphicsQueue,
+            swapChainSurfaceFormat.format,
+            os::appPath / "asset" / "font" / "Inter.ttf"
         );
+    } catch (const std::exception& e) {
+        Logger::Debug(std::format("text rendering disabled: {}", e.what()));
+    }
 
     commandBuffers = command::createCommandBuffer(device, commandPool);
 
@@ -513,9 +519,38 @@ void graphic::app::initVulkan() {
     }
 }
 
-void graphic::app::cleanupSwapchain() {
-    swapChainFramebuffers.clear();
+void graphic::app::drawText(
+    std::string_view utf8,
+    glm::vec2 pos,
+    float pixelSize,
+    glm::vec4 color
+) {
+    std::scoped_lock lock(renderMutex);
 
+    if (textRenderer)
+        textRenderer->draw(utf8, pos, pixelSize, color);
+}
+
+void graphic::app::clearText() {
+    std::scoped_lock lock(renderMutex);
+
+    if (textRenderer)
+        textRenderer->clear();
+}
+
+glm::vec2 graphic::app::measureText(
+    std::string_view utf8,
+    float pixelSize
+) const {
+    std::scoped_lock lock(renderMutex);
+
+    if (!textRenderer)
+        return glm::vec2(0.0f);
+
+    return textRenderer->measure(utf8, pixelSize);
+}
+
+void graphic::app::cleanupSwapchain() {
     swapChainImageViews.clear();
 }
 

@@ -9,10 +9,6 @@ import std;
 
 import vulkan;
 
-namespace {
-    Logger logger("graphic/buffer");
-}
-
 export namespace graphic::buffer {
     graphic::Buffer createBuffer(
         const vk::raii::PhysicalDevice& physicalDevice,

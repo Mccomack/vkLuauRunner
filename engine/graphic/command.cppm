@@ -22,7 +22,8 @@ export namespace graphic::command {
     void recordCommandBuffer(
         const vk::raii::CommandBuffer& commandBuffer,
         const graphic::RenderStateView& renderState,
-        const graphic::FrameTargetView& frameTarget
+        const graphic::FrameTargetView& frameTarget,
+        const std::function<void(const vk::raii::CommandBuffer&)>& overlay = {}
     );
 }
 
@@ -61,24 +62,53 @@ std::vector<vk::raii::CommandBuffer> graphic::command::createCommandBuffer(
 void graphic::command::recordCommandBuffer(
     const vk::raii::CommandBuffer& commandBuffer,
     const graphic::RenderStateView& renderState,
-    const graphic::FrameTargetView& frameTarget
+    const graphic::FrameTargetView& frameTarget,
+    const std::function<void(const vk::raii::CommandBuffer&)>& overlay
 ) {
     commandBuffer.begin(vk::CommandBufferBeginInfo{});
 
     vk::ClearValue clearColor{vk::ClearColorValue{0.0f, 0.0f, 0.0f, 1.0f}};
 
-    vk::RenderPassBeginInfo renderPassInfo{
-        .renderPass = *renderState.renderPass,
-        .framebuffer = *frameTarget.framebuffer,
-
-        .renderArea =
-            vk::Rect2D{.offset = {0, 0}, .extent = frameTarget.extent},
-
-        .clearValueCount = 1,
-        .pClearValues = &clearColor
+    vk::ImageSubresourceRange colorRange{
+        vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1
     };
 
-    commandBuffer.beginRenderPass(renderPassInfo, vk::SubpassContents::eInline);
+    vk::ImageMemoryBarrier toAttachment{
+        .srcAccessMask = vk::AccessFlagBits::eNone,
+        .dstAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+        .oldLayout = vk::ImageLayout::eUndefined,
+        .newLayout = vk::ImageLayout::eColorAttachmentOptimal,
+        .srcQueueFamilyIndex = vk::QueueFamilyIgnored,
+        .dstQueueFamilyIndex = vk::QueueFamilyIgnored,
+        .image = frameTarget.image,
+        .subresourceRange = colorRange
+    };
+    commandBuffer.pipelineBarrier(
+        vk::PipelineStageFlagBits::eColorAttachmentOutput,
+        vk::PipelineStageFlagBits::eColorAttachmentOutput,
+        {},
+        {},
+        {},
+        toAttachment
+    );
+
+    vk::RenderingAttachmentInfo colorAttachment{
+        .imageView = *frameTarget.imageView,
+        .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
+        .loadOp = vk::AttachmentLoadOp::eClear,
+        .storeOp = vk::AttachmentStoreOp::eStore,
+        .clearValue = clearColor
+    };
+
+    vk::RenderingInfo renderingInfo{
+        .renderArea =
+            vk::Rect2D{.offset = {0, 0}, .extent = frameTarget.extent},
+        .layerCount = 1,
+        .colorAttachmentCount = 1,
+        .pColorAttachments = &colorAttachment
+    };
+
+    commandBuffer.beginRendering(renderingInfo);
 
     commandBuffer.bindPipeline(
         vk::PipelineBindPoint::eGraphics, *renderState.graphicsPipeline
@@ -111,7 +141,29 @@ void graphic::command::recordCommandBuffer(
         static_cast<uint32_t>(renderState.indices.size()), 1, 0, 0, 0
     );
 
-    commandBuffer.endRenderPass();
+    if (overlay)
+        overlay(commandBuffer);
+
+    commandBuffer.endRendering();
+
+    vk::ImageMemoryBarrier toPresent{
+        .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+        .dstAccessMask = vk::AccessFlagBits::eNone,
+        .oldLayout = vk::ImageLayout::eColorAttachmentOptimal,
+        .newLayout = vk::ImageLayout::ePresentSrcKHR,
+        .srcQueueFamilyIndex = vk::QueueFamilyIgnored,
+        .dstQueueFamilyIndex = vk::QueueFamilyIgnored,
+        .image = frameTarget.image,
+        .subresourceRange = colorRange
+    };
+    commandBuffer.pipelineBarrier(
+        vk::PipelineStageFlagBits::eColorAttachmentOutput,
+        vk::PipelineStageFlagBits::eBottomOfPipe,
+        {},
+        {},
+        {},
+        toPresent
+    );
 
     commandBuffer.end();
 }

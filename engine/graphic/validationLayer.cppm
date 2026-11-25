@@ -28,14 +28,11 @@ export namespace graphic::validationLayer {
         vk::DebugUtilsMessengerCreateInfoEXT& createInfo
     );
 
-    vk::DebugUtilsMessengerEXT createDebugMessenger(
+    vk::raii::DebugUtilsMessengerEXT createDebugMessenger(
         const vk::raii::Instance& instance
     );
 };
 
-namespace {
-    Logger logger("graphic/validationLayer");
-}
 
 bool graphic::validationLayer::checkValidationLayerSupport(
     const vk::raii::Context& context
@@ -69,7 +66,7 @@ VKAPI_ATTR vk::Bool32 VKAPI_CALL debugCallback(
     const vk::DebugUtilsMessengerCallbackDataEXT* pCallbackData,
     void* pUserData
 ) {
-    logger.Debugf("validation layer: {}", pCallbackData->pMessage);
+    Logger::Debugf("validation layer: {}", pCallbackData->pMessage);
 
     return vk::False;
 }
@@ -95,7 +92,7 @@ void graphic::validationLayer::populateDebugMessengerCreateInfo(
     createInfo.pfnUserCallback = &debugCallback;
 }
 
-vk::DebugUtilsMessengerEXT graphic::validationLayer::createDebugMessenger(
+vk::raii::DebugUtilsMessengerEXT graphic::validationLayer::createDebugMessenger(
     const vk::raii::Instance& instance
 ) {
     if (!enableValidationLayers)

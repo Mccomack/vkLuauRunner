@@ -1,20 +1,20 @@
 module;
 #include <SDL3/SDL.h>
+#include <glm/vec2.hpp>
+#include <glm/vec4.hpp>
 
 export module app;
 import window;
 import graphic;
+import frameDriver;
 import input;
 import luau;
 
 import osinfo;
 import logger;
+import Config;
 
 import std;
-
-namespace {
-    Logger logger("app");
-}
 
 export namespace app {
     class app;
@@ -30,11 +30,23 @@ class app::app {
     graphic::app renderer;
     input::handler inputHandler;
 
+    FrameDriver frameDriver{[this] { drawOne(); }};
+
+    std::chrono::steady_clock::time_point fpsStart =
+        std::chrono::steady_clock::now();
+    int fpsFrames = 0;
+    int fps = 0;
+
+    void drawOne();
+
    public:
     app()
         : renderer(mainWindow),
           inputHandler(mainWindow) {
+        frameDriver.setFpsLimit(Config::getInstance().Get<int>("fpsLimit", 60));
+
         SDL_AddEventWatch(resizingEventWatcher, this);
+        frameDriver.start();
 
         luau::State main(luau::SecurityType::eDefault);
         luau::global::registerDefaultFunctions(*main);
@@ -50,19 +62,49 @@ class app::app {
             luau::run::runLuauFile(
                 *script1, os::appPath / "asset" / "script" / "main.luau"
             );
-            logger.Log("---");
+            Logger::Log("---");
             luau::run::runLuauFile(
                 *script2, os::appPath / "asset" / "script" / "2ndrankedppl.luau"
             );
         } catch (const std::exception& e) {
-            logger.Log(e.what(), "Error");
+            Logger::Log(e.what(), "Error");
         }
     };
+
+    ~app() {
+        frameDriver.stop();
+
+        SDL_RemoveEventWatch(resizingEventWatcher, this);
+    }
+
+    app(const app&) = delete;
+    app& operator=(const app&) = delete;
 
     static bool resizingEventWatcher(void* userdata, SDL_Event* e);
 
     void run();
 };
+
+void app::app::drawOne() {
+    fpsFrames++;
+    auto now = std::chrono::steady_clock::now();
+    if (now - fpsStart >= std::chrono::seconds(1)) {
+        fps = fpsFrames;
+        Logger::Logf(Logger::Level::Trace, "FPS {}", fps);
+        fpsFrames = 0;
+        fpsStart = now;
+    }
+
+    renderer.clearText();
+    renderer.drawText(
+        std::format("vkLuauRunner\nFPS: {}", fps),
+        glm::vec2(16.0f, 16.0f),
+        24.0f,
+        glm::vec4(1.0f, 1.0f, 1.0f, 1.0f)
+    );
+
+    renderer.drawFrame();
+}
 
 void app::app::beforeRender(app& obj) {
     // TODO: impl
@@ -76,7 +118,7 @@ void app::app::beforeRender(app& obj) {
         return;
 
     beforeStatus = status;
-    logger.Log(status == input::Status::ePress ? "press" : "not press");
+    Logger::Log(status == input::Status::ePress ? "press" : "not press");
 }
 
 void app::app::afterRender(app& obj) {
@@ -87,10 +129,24 @@ bool app::app::resizingEventWatcher(void* userdata, SDL_Event* e) {
     auto* self = static_cast<class app::app*>(userdata);
 
     switch (e->type) {
-        case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+        case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: {
+            if (e->window.windowID != SDL_GetWindowID(self->mainWindow))
+                break;
+
             self->mainWindow.setPixelSize(e->window.data1, e->window.data2);
-            self->renderer.drawFrame();
+
+            bool due = self->frameDriver.isFrameDue();
+            Logger::Logf(
+                Logger::Level::Trace,
+                "EV pixel {}x{} {}",
+                e->window.data1,
+                e->window.data2,
+                due ? "draw" : "skip=throttle"
+            );
+            if (due)
+                self->frameDriver.draw();
             break;
+        }
         case SDL_EVENT_WINDOW_RESIZED:
             self->mainWindow.setFinalSize(e->window.data1, e->window.data2);
             break;
@@ -124,15 +180,18 @@ void app::app::run() {
                     mainWindow.setMinimizedFlag(false);
                     break;
                 default:
-                    logger.Debugf(
+                    Logger::Debugf(
                         "SDL Event didn't handled. event type: {}", e.type
                     );
                     break;
             }
         }
 
-        renderer.drawFrame();
+        frameDriver.waitForNextFrame();
+        frameDriver.draw();
 
         afterRender(*this);
+
+        frameDriver.markLoopTick();
     }
 }
