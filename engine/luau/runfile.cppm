@@ -42,13 +42,14 @@ void luau::run::runLuau(
     // 2. VM에 로드
     if (luau_load(L, chunkName.c_str(), bytecode.data(), bytecode.size(), 0) !=
         LUA_OK) {
-        const std::string err = lua_tostring(L, -1);
+        const char* msg = lua_tostring(L, -1);
+        const std::string err = msg ? msg : "unknown error";
         lua_pop(L, 1);
         throw std::runtime_error("luau_load failed: " + err);
     }
 
     // 3. CodeGen 적용 (luau_load 직후, pcall 전에)
-    if (luau_codegen_supported()) {
+    if (Luau::CodeGen::isSupported()) {
         Luau::CodeGen::CompilationOptions nativeOpts{};
         // CodeGen_OnlyNativeModules: --!native 또는 @native 붙은 함수만
         // 네이티브 컴파일 플래그 없이 두면: 청크 전체를 무조건 네이티브 컴파일
@@ -62,7 +63,8 @@ void luau::run::runLuau(
 
     // 4. 실행
     if (lua_pcall(L, 0, LUA_MULTRET, 0) != LUA_OK) {
-        const std::string err = lua_tostring(L, -1);
+        const char* msg = lua_tostring(L, -1);
+        const std::string err = msg ? msg : "unknown error";
         lua_pop(L, 1);
         throw std::runtime_error("lua_pcall failed: " + err);
     }

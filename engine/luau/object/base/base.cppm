@@ -24,6 +24,9 @@ namespace luau::object {
        public:
         Base();
 
+        Base(const Base&) = delete;
+        Base& operator=(const Base&) = delete;
+
         Property<std::string> className;
 
         Property<int> coolvalue = 0;

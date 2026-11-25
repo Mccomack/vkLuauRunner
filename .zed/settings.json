@@ -20,7 +20,7 @@
     },
     "luau-lsp": {
       "settings": {
-        "definitions": ["./src/luau/definitions.d.luau"]
+        "definitions": ["./engine/luau/definitions.d.luau"]
       }
     }
   }

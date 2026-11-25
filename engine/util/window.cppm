@@ -117,7 +117,7 @@ void Window::cleanup() {
 vk::raii::SurfaceKHR Window::createSurface(
     const vk::raii::Instance& instance
 ) const {
-    VkSurfaceKHR surface;
+    vk::SurfaceKHR::CType surface{};
 
     SDL_Vulkan_CreateSurface(window, *instance, nullptr, &surface);
 

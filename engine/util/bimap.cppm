@@ -11,6 +11,12 @@ class bimap {
 
    public:
     void insert(const A& a, const B& b) {
+        // 기존 쌍 먼저 제거
+        if (auto it = ab.find(a); it != ab.end())
+            ba.erase(it->second);
+        if (auto it = ba.find(b); it != ba.end())
+            ab.erase(it->second);
+
         ab[a] = b;
         ba[b] = a;
     };

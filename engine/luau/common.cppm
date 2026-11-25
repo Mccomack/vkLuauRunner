@@ -74,6 +74,7 @@ namespace luau {
         SecurityType requiredLevel
     );
     void registerLibrary(lua_State* L, const libRegInfo& regInfo);
+    // objInfo는 State 수명 동안 유지
     void registerObject(lua_State* L, const objRegInfo& objInfo);
 }
 

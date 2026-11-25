@@ -8,6 +8,9 @@ export class defer {
     bool cancelled = false;
 
    public:
+    defer(const defer&) = delete;
+    defer& operator=(const defer&) = delete;
+
     defer(std::function<void()> f)
         : func(f) {}
     ~defer() {
