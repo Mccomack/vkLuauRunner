@@ -32,6 +32,9 @@ class app::app {
 
     FrameDriver frameDriver{[this] { drawOne(); }};
 
+    luau::State luaState{luau::SecurityType::eDefault};
+    std::vector<luau::Environment> scripts;
+
     std::chrono::steady_clock::time_point fpsStart =
         std::chrono::steady_clock::now();
     int fpsFrames = 0;
@@ -48,14 +51,15 @@ class app::app {
         SDL_AddEventWatch(resizingEventWatcher, this);
         frameDriver.start();
 
-        luau::State main(luau::SecurityType::eDefault);
-        luau::global::registerDefaultFunctions(*main);
-        luau::library::registerDefaultLibraries(*main);
-        luau::object::registerDefaultObjects(*main);
-        luau::sandbox(main);
-        luau::Environment script1(main);
+        luau::global::registerDefaultFunctions(*luaState);
+        luau::library::registerDefaultLibraries(*luaState);
+        luau::object::registerDefaultObjects(*luaState);
+        luau::sandbox(luaState);
+
+        scripts.reserve(2);
+        luau::Environment& script1 = scripts.emplace_back(luaState);
         luau::sandbox(script1);
-        luau::Environment script2(main);
+        luau::Environment& script2 = scripts.emplace_back(luaState);
         luau::sandbox(script2);
 
         try {

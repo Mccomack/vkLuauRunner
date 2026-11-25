@@ -25,3 +25,8 @@ declare test: {
     somemethod: () -> string;
     toMoneyFace: (str: stringable) -> string;
 }
+
+declare task: {
+    spawn: <T...>(f: ((T...) -> ()) | thread, T...) -> thread;
+    wait: (seconds: number?) -> number;
+}

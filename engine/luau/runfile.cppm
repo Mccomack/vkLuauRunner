@@ -61,12 +61,16 @@ void luau::run::runLuau(
         // 실패해도 fatal은 아님. 그냥 인터프리터로 실행됨
     }
 
-    // 4. 실행
-    if (lua_pcall(L, 0, LUA_MULTRET, 0) != LUA_OK) {
+    // pcall 대신 resume: yield 가능해야 함 (L은 코루틴)
+    int status = lua_resume(L, nullptr, 0);
+    if (status != LUA_OK && status != LUA_YIELD) {
         const char* msg = lua_tostring(L, -1);
-        const std::string err = msg ? msg : "unknown error";
+        std::string err = msg ? msg : "unknown error";
+        const char* trace = lua_debugtrace(L);
+        if (trace)
+            err += "\n" + std::string(trace);
         lua_pop(L, 1);
-        throw std::runtime_error("lua_pcall failed: " + err);
+        throw std::runtime_error("lua_resume failed: " + err);
     }
 }
 

@@ -4,13 +4,15 @@ module;
 export module luau:library;
 export import :library.test;
 export import :library.test.luau;
+export import :library.task;
 import :common;
 
 import std;
 
 export namespace luau::library {
     constexpr std::array kDefaultLibraries{
-        &luau::library::kTestLibrary
+        &luau::library::kTestLibrary,
+        &luau::library::kTaskLibrary
     };
 
     void registerDefaultLibraries(lua_State* L);
