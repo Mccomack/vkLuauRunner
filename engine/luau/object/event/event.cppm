@@ -22,6 +22,12 @@ export namespace luau {
     inline void pushArg(lua_State* L, const std::string& v) {
         lua_pushlstring(L, v.data(), v.size());
     }
+    inline void pushArg(lua_State* L, const std::optional<std::string>& v) {
+        if (v)
+            pushArg(L, *v);
+        else
+            lua_pushnil(L);
+    }
     template <typename T>
         requires(std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
     void pushArg(lua_State* L, T v) {
@@ -42,6 +48,29 @@ export namespace luau {
 
         void post(Pusher push) const;
 
+        template <typename T>
+        static constexpr bool isCString =
+            std::is_pointer_v<T> &&
+            std::is_same_v<std::remove_cv_t<std::remove_pointer_t<T>>, char>;
+
+        // 문자열 포인터, 뷰는 지연 실행 전 소유 복사. 널 포인터는 nil
+        template <typename T>
+        using Stored = std::conditional_t<
+            isCString<T>,
+            std::optional<std::string>,
+            std::conditional_t<
+                std::is_convertible_v<T, std::string_view>,
+                std::string,
+                T>>;
+
+        template <typename T>
+        static Stored<T> store(T v) {
+            if constexpr (isCString<T>)
+                return v ? std::optional<std::string>(v) : std::nullopt;
+            else
+                return Stored<T>(std::move(v));
+        }
+
        public:
         Event();
         ~Event();
@@ -51,7 +80,9 @@ export namespace luau {
 
         template <typename... Args>
         void fire(Args... args) const {
-            post([tup = std::make_tuple(std::move(args)...)](lua_State* L) {
+            post([tup = std::tuple<Stored<Args>...>(store(std::move(args))...)](
+                     lua_State* L
+                 ) {
                 std::apply([L](const auto&... v) { (pushArg(L, v), ...); }, tup);
                 return static_cast<int>(sizeof...(Args));
             });

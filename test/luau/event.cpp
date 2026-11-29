@@ -19,6 +19,8 @@ namespace {
             luau::SecurityType level = luau::SecurityType::eDefault
         )
             : main(level) {
+            luau::TaskScheduler::getInstance().drain();
+
             info = luau::objRegInfo{
                 .name = "Thing",
                 .events = {
@@ -95,6 +97,40 @@ TEST(Event, HandlerReceivesArguments) {
     f.fired->fire(1, std::string("s"), true, 2.5);
 
     EXPECT_THAT(Fixture::pump(), testing::HasSubstr("args=1,s,true,2.5"));
+}
+
+TEST(Event, CStringArgumentIsCopied) {
+    Fixture f;
+
+    f.run("Thing.Fired:Connect(function(s) print('s=' .. s .. ';') end)");
+    char buf[8] = "abc";
+    f.fired->fire(static_cast<const char*>(buf));
+    std::memcpy(buf, "zzz", 4);
+
+    EXPECT_THAT(Fixture::pump(), testing::HasSubstr("s=abc;"));
+}
+
+TEST(Event, StringViewArgumentIsCopied) {
+    Fixture f;
+
+    f.run("Thing.Fired:Connect(function(s) print('s=' .. s .. ';') end)");
+    char buf[8] = "abc";
+    f.fired->fire(std::string_view(buf, 3));
+    std::memcpy(buf, "zzz", 4);
+
+    EXPECT_THAT(Fixture::pump(), testing::HasSubstr("s=abc;"));
+}
+
+TEST(Event, NullCStringArgumentIsNil) {
+    Fixture f;
+
+    f.run(
+        "Thing.Fired:Connect(function(...) "
+        "print('n=' .. select('#', ...) .. ':' .. type((...)) .. ';') end)"
+    );
+    f.fired->fire(static_cast<const char*>(nullptr));
+
+    EXPECT_THAT(Fixture::pump(), testing::HasSubstr("n=1:nil;"));
 }
 
 TEST(Event, FireIsDeferred) {
@@ -318,9 +354,11 @@ TEST(Event, CancelledWaitIsSkipped) {
         "local t = task.spawn(function() Thing.Fired:Wait() print('shouldnotrun') end) "
         "task.cancel(t)"
     );
+    EXPECT_EQ(f.fired->handlerCount(), 1u);
     f.fired->fire();
 
     EXPECT_THAT(Fixture::pump(), testing::Not(testing::HasSubstr("shouldnotrun")));
+    EXPECT_EQ(f.fired->handlerCount(), 0u);
 }
 
 TEST(Event, HandlerKeepsConnectingScriptsSecurityLevel) {
@@ -365,6 +403,7 @@ TEST(Event, FireFromAnotherThread) {
 
 TEST(Event, FireWithoutHandlersPostsNothing) {
     Fixture f;
+    ASSERT_FALSE(luau::TaskScheduler::getInstance().hasPending());
 
     f.fired->fire(1, 2, 3);
 
@@ -502,4 +541,64 @@ TEST(Event, TwoStatesDoNotAffectEachOther) {
     std::string out = Fixture::pump();
     EXPECT_THAT(out, testing::HasSubstr("fromA"));
     EXPECT_THAT(out, testing::Not(testing::HasSubstr("fromB")));
+}
+
+TEST(Event, HandlerSurvivesGC) {
+    Fixture f;
+
+    f.run(
+        "Thing.Fired:Connect(function() print('handler;') end) "
+        "task.spawn(function() Thing.Fired:Wait() print('waiter;') end)"
+    );
+    f.holder.reset();
+    lua_gc(*f.main, LUA_GCCOLLECT, 0);
+    f.fired->fire();
+
+    std::string out = Fixture::pump();
+    EXPECT_THAT(out, testing::HasSubstr("handler;"));
+    EXPECT_THAT(out, testing::HasSubstr("waiter;"));
+}
+
+TEST(Event, HandlerDisconnectingItselfDoesNotSkipNext) {
+    Fixture f;
+
+    f.run(
+        "local a "
+        "a = Thing.Fired:Connect(function() print('a;') a:Disconnect() end) "
+        "Thing.Fired:Connect(function() print('b;') end)"
+    );
+    f.fired->fire();
+
+    std::string out = Fixture::pump();
+    EXPECT_THAT(out, testing::HasSubstr("a;"));
+    EXPECT_THAT(out, testing::HasSubstr("b;"));
+    EXPECT_EQ(f.fired->handlerCount(), 1u);
+}
+
+TEST(Event, ConcurrentFireWhileDraining) {
+    Fixture f;
+
+    f.run("Thing.Fired:Connect(function() print('hit;') end)");
+
+    constexpr int kThreads = 4;
+    constexpr int kPerThread = 200;
+    std::atomic<int> running = kThreads;
+    std::string out;
+    {
+        std::vector<std::jthread> threads;
+        for (int i = 0; i < kThreads; i++)
+            threads.emplace_back([&] {
+                for (int j = 0; j < kPerThread; j++)
+                    f.fired->fire(j);
+                running--;
+            });
+
+        while (running > 0) {
+            out += Fixture::pump(5ms);
+            f.runHere("Thing.Fired:Connect(function() end)");
+        }
+    }
+    out += Fixture::pump();
+
+    EXPECT_EQ(count(out, "hit;"), std::size_t{kThreads * kPerThread});
 }
