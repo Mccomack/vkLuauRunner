@@ -15,8 +15,7 @@ namespace luau::library {
     }
 
     // 스레드는 L 맨 위에 남음
-    lua_State* task_prepare(lua_State* L, int fnIdx, int& nargs) {
-        int n = lua_gettop(L);
+    lua_State* task_prepare(lua_State* L, int fnIdx) {
         luaL_checkany(L, fnIdx);
 
         lua_State* th = nullptr;
@@ -34,29 +33,45 @@ namespace luau::library {
             luaL_typeerror(L, fnIdx, "function or thread");
         }
 
-        nargs = n - fnIdx;
-        for (int i = fnIdx + 1; i <= n; i++)
-            lua_pushvalue(L, i);
-        lua_xmove(L, th, nargs);
-
         return th;
     }
 
-    // 스레드는 L 맨 위에 있어야 함
-    void task_schedule(lua_State* L, lua_State* th, int nargs, double sec) {
+    // 스레드는 L 맨 위에 있어야 함. 인자는 타이머까지 표에 보관
+    void task_schedule(
+        lua_State* L,
+        lua_State* th,
+        int argIdx,
+        int nargs,
+        double sec
+    ) {
         if (!(sec > 0))  // 음수, NaN은 0
             sec = 0;
 
         int ref = lua_ref(L, -1);  // 예약 중 GC 방지
 
+        lua_createtable(L, nargs, 0);
+        for (int i = 0; i < nargs; i++) {
+            lua_pushvalue(L, argIdx + i);
+            lua_rawseti(L, -2, i + 1);
+        }
+        int args = lua_ref(L, -1);
+        lua_pop(L, 1);
+
         TaskScheduler::getInstance().postDelayed(
             std::chrono::duration_cast<TaskScheduler::Clock::duration>(
                 std::chrono::duration<double>(sec)
             ),
-            [th, nargs, ref] {
-                if (lua_costatus(lua_mainthread(th), th) == LUA_COSUS)
+            [th, ref, args, nargs] {
+                if (lua_costatus(lua_mainthread(th), th) == LUA_COSUS &&
+                    lua_checkstack(th, nargs + 1)) {
+                    lua_getref(th, args);
+                    for (int i = 1; i <= nargs; i++)
+                        lua_rawgeti(th, -i, i);
+                    lua_remove(th, -(nargs + 1));
                     task_resume(th, nargs);
+                }
 
+                lua_unref(th, args);
                 lua_unref(th, ref);
             },
             lua_mainthread(L)
@@ -64,8 +79,12 @@ namespace luau::library {
     }
 
     int task_lspawn(lua_State* L) {
-        int nargs;
-        lua_State* th = task_prepare(L, 1, nargs);
+        int nargs = lua_gettop(L) - 1;
+        lua_State* th = task_prepare(L, 1);
+
+        for (int i = 2; i <= nargs + 1; i++)
+            lua_pushvalue(L, i);
+        lua_xmove(L, th, nargs);
 
         task_resume(th, nargs);
 
@@ -73,10 +92,10 @@ namespace luau::library {
     }
 
     int task_ldefer(lua_State* L) {
-        int nargs;
-        lua_State* th = task_prepare(L, 1, nargs);
+        int nargs = lua_gettop(L) - 1;
+        lua_State* th = task_prepare(L, 1);
 
-        task_schedule(L, th, nargs, 0);
+        task_schedule(L, th, 2, nargs, 0);
 
         return 1;
     }
@@ -84,10 +103,10 @@ namespace luau::library {
     int task_ldelay(lua_State* L) {
         double sec = luaL_checknumber(L, 1);
 
-        int nargs;
-        lua_State* th = task_prepare(L, 2, nargs);
+        int nargs = lua_gettop(L) - 2;
+        lua_State* th = task_prepare(L, 2);
 
-        task_schedule(L, th, nargs, sec);
+        task_schedule(L, th, 3, nargs, sec);
 
         return 1;
     }
@@ -106,6 +125,15 @@ namespace luau::library {
         return 0;
     }
 
+    const void* task_frameFunc(lua_State* th) {
+        lua_Debug ar;
+        if (!lua_checkstack(th, 1) || !lua_getinfo(th, 0, "f", &ar))
+            return nullptr;
+        const void* fn = lua_topointer(th, -1);
+        lua_pop(th, 1);
+        return fn;
+    }
+
     int task_lwait(lua_State* L) {
         double sec = luaL_optnumber(L, 1, 0.0);
         if (!(sec > 0))  // 음수, NaN은 0
@@ -117,6 +145,10 @@ namespace luau::library {
         lua_pushthread(L);
         int ref = lua_ref(L, -1);
         lua_pop(L, 1);
+        // ref는 타이머까지 살아 있어 대기마다 고유
+        luau::markWait(L, ref);
+        // coroutine.resume 뒤 다른 yield 재개 방지
+        const void* fn = task_frameFunc(L);
 
         auto start = TaskScheduler::Clock::now();
 
@@ -124,8 +156,9 @@ namespace luau::library {
             std::chrono::duration_cast<TaskScheduler::Clock::duration>(
                 std::chrono::duration<double>(sec)
             ),
-            [L, ref, start] {
-                if (lua_status(L) == LUA_YIELD) {
+            [L, ref, start, fn] {
+                if (luau::takeWait(L, ref) && lua_status(L) == LUA_YIELD &&
+                    task_frameFunc(L) == fn) {
                     double elapsed = std::chrono::duration<double>(
                                          TaskScheduler::Clock::now() - start
                     )

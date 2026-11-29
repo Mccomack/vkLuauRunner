@@ -154,3 +154,100 @@ TEST(TaskScheduler, CancelNullOwnerDoesNothing) {
     s.drain();
     EXPECT_EQ(n, 1);
 }
+
+TEST(TaskScheduler, NextDueReturnsEarliest) {
+    luau::TaskScheduler s;
+
+    auto before = luau::TaskScheduler::Clock::now();
+    s.postDelayed(50ms, [] {});
+    s.postDelayed(10ms, [] {});
+    auto after = luau::TaskScheduler::Clock::now();
+
+    auto due = s.nextDue();
+    ASSERT_TRUE(due.has_value());
+    EXPECT_GE(*due, before + 10ms);
+    EXPECT_LE(*due, after + 10ms);
+}
+
+TEST(TaskScheduler, CancelOwnerFromInsideTask) {
+    luau::TaskScheduler s;
+    int owner = 0;
+    int ownerRan = 0, later = 0;
+    std::size_t removed = 0;
+
+    s.postDelayed(1h, [&] { ownerRan++; }, &owner);
+    s.post(
+        [&] {
+            removed = s.cancelOwner(&owner);
+            s.postDelayed(0ms, [&] { later++; });
+        },
+        &owner
+    );
+    s.post([&] { ownerRan++; }, &owner);
+
+    s.drain();
+    EXPECT_EQ(removed, 1u);
+    EXPECT_EQ(ownerRan, 1);
+
+    s.drain();
+    EXPECT_EQ(later, 1);
+    EXPECT_EQ(ownerRan, 1);
+    EXPECT_FALSE(s.hasPending());
+}
+
+TEST(TaskScheduler, PostAtSameDueRunsInInsertionOrder) {
+    luau::TaskScheduler s;
+    std::vector<int> order;
+    auto due = luau::TaskScheduler::Clock::now() - 1s;
+
+    constexpr int kTasks = 64;
+    for (int i = 0; i < kTasks; i++)
+        s.postAt(due, [&order, i] { order.push_back(i); });
+
+    EXPECT_EQ(s.drain(), static_cast<std::size_t>(kTasks));
+    std::vector<int> expected(kTasks);
+    std::iota(expected.begin(), expected.end(), 0);
+    EXPECT_EQ(order, expected);
+}
+
+TEST(TaskScheduler, PostAtEarlierDueRunsFirst) {
+    luau::TaskScheduler s;
+    std::vector<int> order;
+    auto now = luau::TaskScheduler::Clock::now();
+
+    s.postAt(now - 1s, [&] { order.push_back(2); });
+    s.postAt(now - 2s, [&] { order.push_back(1); });
+    s.postAt(now - 500ms, [&] { order.push_back(3); });
+
+    s.drain();
+    EXPECT_EQ(order, (std::vector<int>{1, 2, 3}));
+}
+
+TEST(TaskScheduler, PostAtPastDueRunsOnNextDrain) {
+    luau::TaskScheduler s;
+    int ran = 0, future = 0;
+
+    s.postAt(luau::TaskScheduler::Clock::now() - 1h, [&] { ran++; });
+    s.postAt(luau::TaskScheduler::Clock::now() + 1h, [&] { future++; });
+
+    EXPECT_EQ(s.drain(), 1u);
+    EXPECT_EQ(ran, 1);
+    EXPECT_EQ(future, 0);
+    EXPECT_TRUE(s.hasPending());
+}
+
+TEST(TaskScheduler, PostAtCancelOwner) {
+    luau::TaskScheduler s;
+    int owner = 0;
+    int mine = 0, other = 0;
+    auto due = luau::TaskScheduler::Clock::now() - 1s;
+
+    s.postAt(due, [&] { mine++; }, &owner);
+    s.postAt(due, [&] { other++; });
+
+    EXPECT_EQ(s.cancelOwner(&owner), 1u);
+    s.drain();
+    EXPECT_EQ(mine, 0);
+    EXPECT_EQ(other, 1);
+    EXPECT_FALSE(s.hasPending());
+}

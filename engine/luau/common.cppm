@@ -84,6 +84,10 @@ namespace luau {
 
     void resumeThread(lua_State* th, int nargs);
 
+    // task.wait 대기 표시. resumeThread 재개 뒤엔 false
+    void markWait(lua_State* th, int token);
+    bool takeWait(lua_State* th, int token);
+
     // resumeThread 경유만 감시. GC되면 호출 안 됨(unwatchThread로 정리)
     using ThreadDone = std::function<void(lua_State* th, int status)>;
     void watchThread(lua_State* th, ThreadDone done);
@@ -244,7 +248,60 @@ void luau::runStateCloseHooks(lua_State* main) {
         hook(main);
 }
 
+namespace {
+    constexpr const char* kWaitKey = "__vkluau_waits";
+
+    // 성공 시 대기 표 하나 push. 끝났거나 오류 난 스레드도 안전
+    bool pushWaits(lua_State* th) {
+        if (!lua_checkstack(th, 3))
+            return false;
+        lua_getfield(th, LUA_REGISTRYINDEX, kWaitKey);
+        if (lua_istable(th, -1))
+            return true;
+        lua_pop(th, 1);
+        return false;
+    }
+
+    void clearWait(lua_State* th) {
+        if (!pushWaits(th))
+            return;
+        lua_pushthread(th);
+        lua_pushnil(th);
+        lua_rawset(th, -3);
+        lua_pop(th, 1);
+    }
+}
+
+void luau::markWait(lua_State* th, int token) {
+    luaL_checkstack(th, 3, "task.wait");
+    if (!pushWaits(th)) {
+        lua_newtable(th);
+        lua_pushvalue(th, -1);
+        lua_setfield(th, LUA_REGISTRYINDEX, kWaitKey);
+    }
+    lua_pushthread(th);
+    lua_pushinteger(th, token);
+    lua_rawset(th, -3);
+    lua_pop(th, 1);
+}
+
+bool luau::takeWait(lua_State* th, int token) {
+    if (!pushWaits(th))
+        return false;
+    lua_pushthread(th);
+    lua_rawget(th, -2);
+    bool current = lua_isnumber(th, -1) && lua_tointeger(th, -1) == token;
+    lua_pop(th, 2);
+
+    if (current)
+        clearWait(th);
+    return current;
+}
+
 void luau::resumeThread(lua_State* th, int nargs) {
+    // 인자보다 위에서 push, pop
+    clearWait(th);
+
     int status = lua_resume(th, nullptr, nargs);
 
     if (status == LUA_YIELD || status == LUA_BREAK)

@@ -50,6 +50,12 @@ export namespace luau {
 
         void postDelayed(Clock::duration delay, Task fn, const void* owner = nullptr);
 
+        void postAt(
+            Clock::time_point due,
+            Task fn,
+            const void* owner = nullptr
+        );
+
         // 이미 실행 중인 drain 안의 작업은 못 막음
         std::size_t cancelOwner(const void* owner);
 
@@ -87,8 +93,16 @@ void luau::TaskScheduler::postDelayed(
     Task fn,
     const void* owner
 ) {
+    postAt(Clock::now() + delay, std::move(fn), owner);
+}
+
+void luau::TaskScheduler::postAt(
+    Clock::time_point due,
+    Task fn,
+    const void* owner
+) {
     std::scoped_lock lock(mutex);
-    timers.push_back({Clock::now() + delay, nextSeq++, owner, std::move(fn)});
+    timers.push_back({due, nextSeq++, owner, std::move(fn)});
     std::push_heap(timers.begin(), timers.end(), later);
 }
 
