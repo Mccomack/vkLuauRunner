@@ -11,6 +11,7 @@ import std;
 
 export namespace luau {
     void* checkObjectInstance(lua_State* L, int idx);
+    void* checkObjectInstance(lua_State* L, int idx, const char* name);
 }
 
 namespace {
@@ -85,12 +86,28 @@ namespace {
                     luaL_error(L, "integer out of range: %f", d);
             }
 
+            if constexpr (std::is_same_v<T, float>) {
+                constexpr double kMax = std::numeric_limits<float>::max();
+                // FLT_MAX + 반 ulp: IEEE 최근접 반올림의 오버플로 경계
+                constexpr double kOverflow = kMax + 0x1p103;
+                constexpr float kInf = std::numeric_limits<float>::infinity();
+                double a = std::abs(d);
+                if (a >= kOverflow)
+                    return d < 0 ? -kInf : kInf;
+                if (a > kMax)
+                    return static_cast<float>(d < 0 ? -kMax : kMax);
+            }
+
             return static_cast<T>(d);
         }
     }
 
     template <typename F>
-    bool withProperty(const luau::objRegInfo& info, std::string_view key, F&& f) {
+    bool withProperty(
+        const luau::objRegInfo& info,
+        std::string_view key,
+        F&& f
+    ) {
         for (const luau::anyProp& any : info.properties) {
             bool found = std::visit(
                 [&](const auto& p) {
@@ -114,7 +131,9 @@ namespace {
         std::size_t len;
         const char* k = lua_tolstring(L, 2, &len);
         if (!k)
-            luaL_error(L, "%s: member name must be a string", h.info->name.c_str());
+            luaL_error(
+                L, "%s: member name must be a string", h.info->name.c_str()
+            );
         std::string_view key(k, len);
 
         bool isProp = withProperty(*h.info, key, [&](const auto& p) {
@@ -146,7 +165,9 @@ namespace {
         std::size_t len;
         const char* k = lua_tolstring(L, 2, &len);
         if (!k)
-            luaL_error(L, "%s: member name must be a string", h.info->name.c_str());
+            luaL_error(
+                L, "%s: member name must be a string", h.info->name.c_str()
+            );
         std::string_view key(k, len);
 
         bool isProp = withProperty(*h.info, key, [&](const auto& p) {
@@ -186,8 +207,17 @@ void* luau::checkObjectInstance(lua_State* L, int idx) {
     return checkHandle(L, idx).info->instance;
 }
 
+void* luau::checkObjectInstance(lua_State* L, int idx, const char* name) {
+    const luau::objRegInfo* info = checkHandle(L, idx).info;
+    if (info->name != name)
+        luaL_typeerror(L, idx, name);
+    return info->instance;
+}
+
 void luau::registerObject(lua_State* L, const luau::objRegInfo& info) {
-    const std::string mtName = "luau.object." + info.name;
+    const std::string mtName = std::format(
+        "luau.object.{}@{}", info.name, static_cast<const void*>(&info)
+    );
 
     luau::markMutableGlobal(info.name);
 

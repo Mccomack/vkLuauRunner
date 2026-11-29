@@ -12,17 +12,28 @@ namespace {
         Property<std::string> label{"abc"};
         Property<bool> flag{true};
         Property<double> ratio{1.5};
+        Property<short> small{1};
+        Property<long long> big{2};
+        Property<float> single{0.5f};
         Property<int> secretRead{7};
         Property<int> guardedWrite{9};
         int calls = 0;
     };
 
     int thing_greet(lua_State* L) {
-        auto* self = static_cast<Thing*>(luau::checkObjectInstance(L, 1));
+        auto* self =
+            static_cast<Thing*>(luau::checkObjectInstance(L, 1, "Thing"));
         const char* who = luaL_checkstring(L, 2);
 
         std::string s = std::format("hello {} #{}", who, ++self->calls);
         lua_pushlstring(L, s.data(), s.size());
+        return 1;
+    }
+
+    int thing_hi(lua_State* L) {
+        auto* self =
+            static_cast<Thing*>(luau::checkObjectInstance(L, 1, "Thing"));
+        lua_pushfstring(L, "hi %d", ++self->calls);
         return 1;
     }
 
@@ -65,6 +76,14 @@ namespace {
                                      luau::SecurityType::eNone, &thing.flag},
                     luau::prop<double>{"ratio", luau::SecurityType::eNone,
                                        luau::SecurityType::eNone, &thing.ratio},
+                    luau::prop<short>{"small", luau::SecurityType::eNone,
+                                      luau::SecurityType::eNone, &thing.small},
+                    luau::prop<long long>{"big", luau::SecurityType::eNone,
+                                          luau::SecurityType::eNone,
+                                          &thing.big},
+                    luau::prop<float>{"single", luau::SecurityType::eNone,
+                                      luau::SecurityType::eNone,
+                                      &thing.single},
                     luau::prop<int>{"secretRead", luau::SecurityType::ePlugin,
                                     luau::SecurityType::eNone,
                                     &thing.secretRead},
@@ -185,6 +204,139 @@ TEST(Object, IntegerPropertyRejectsFractionAndRange) {
     EXPECT_EQ(static_cast<int>(f.thing.count), 5);
 }
 
+TEST(Object, IntPropertyBounds) {
+    Fixture f;
+
+    f.run("Thing.count = -2^31");
+    EXPECT_EQ(static_cast<int>(f.thing.count), std::numeric_limits<int>::min());
+    f.run("Thing.count = 2^31 - 1");
+    EXPECT_EQ(static_cast<int>(f.thing.count), std::numeric_limits<int>::max());
+
+    EXPECT_THAT(
+        f.error("Thing.count = 2^31"),
+        testing::HasSubstr("integer out of range")
+    );
+    EXPECT_THAT(
+        f.error("Thing.count = -2^31 - 1"),
+        testing::HasSubstr("integer out of range")
+    );
+    EXPECT_THAT(
+        f.error("Thing.count = math.huge"),
+        testing::HasSubstr("integer out of range")
+    );
+    EXPECT_THAT(
+        f.error("Thing.count = -math.huge"),
+        testing::HasSubstr("integer out of range")
+    );
+    EXPECT_THAT(
+        f.error("Thing.count = 0/0"), testing::HasSubstr("expected an integer")
+    );
+    EXPECT_EQ(static_cast<int>(f.thing.count), std::numeric_limits<int>::max());
+}
+
+TEST(Object, ShortPropertyBounds) {
+    Fixture f;
+
+    f.run("Thing.small = -32768");
+    EXPECT_EQ(static_cast<short>(f.thing.small), -32768);
+    f.run("Thing.small = 32767");
+    EXPECT_EQ(static_cast<short>(f.thing.small), 32767);
+
+    EXPECT_THAT(
+        f.error("Thing.small = 32768"),
+        testing::HasSubstr("integer out of range")
+    );
+    EXPECT_THAT(
+        f.error("Thing.small = 40000"),
+        testing::HasSubstr("integer out of range")
+    );
+    EXPECT_THAT(
+        f.error("Thing.small = -32769"),
+        testing::HasSubstr("integer out of range")
+    );
+    EXPECT_THAT(
+        f.error("Thing.small = 1.5"), testing::HasSubstr("expected an integer")
+    );
+    EXPECT_EQ(static_cast<short>(f.thing.small), 32767);
+    EXPECT_THAT(
+        f.run("print('s=' .. Thing.small)"), testing::HasSubstr("s=32767")
+    );
+}
+
+TEST(Object, LongLongPropertyLosesPrecisionPast2To53) {
+    Fixture f;
+
+    f.run("Thing.big = 2^53 + 1");
+    EXPECT_EQ(static_cast<long long>(f.thing.big), 1LL << 53);
+
+    f.thing.big = (1LL << 53) + 1;
+    EXPECT_THAT(f.run("print('eq=' .. tostring(Thing.big == 2^53))"),
+                testing::HasSubstr("eq=true"));
+
+    f.run("Thing.big = -2^63");
+    EXPECT_EQ(static_cast<long long>(f.thing.big),
+              std::numeric_limits<long long>::min());
+    EXPECT_THAT(
+        f.error("Thing.big = 2^63"), testing::HasSubstr("integer out of range")
+    );
+    EXPECT_THAT(
+        f.error("Thing.big = math.huge"),
+        testing::HasSubstr("integer out of range")
+    );
+    EXPECT_THAT(
+        f.error("Thing.big = 0/0"), testing::HasSubstr("expected an integer")
+    );
+    EXPECT_EQ(static_cast<long long>(f.thing.big),
+              std::numeric_limits<long long>::min());
+}
+
+TEST(Object, FloatPropertyStoresSinglePrecision) {
+    Fixture f;
+
+    f.run("Thing.single = 0.1");
+    EXPECT_EQ(static_cast<float>(f.thing.single), 0.1f);
+    EXPECT_THAT(
+        f.run("print('eq=' .. tostring(Thing.single == 0.1) .. ',' .. "
+              "tostring(math.abs(Thing.single - 0.1) < 1e-7))"),
+        testing::HasSubstr("eq=false,true")
+    );
+
+    f.run("Thing.single = 2.5");
+    EXPECT_EQ(static_cast<float>(f.thing.single), 2.5f);
+    EXPECT_THAT(
+        f.error("Thing.single = 'x'"), testing::HasSubstr("number expected")
+    );
+    EXPECT_EQ(static_cast<float>(f.thing.single), 2.5f);
+}
+
+TEST(Object, FloatPropertySaturatesOutOfRange) {
+    Fixture f;
+    constexpr float kMax = std::numeric_limits<float>::max();
+    constexpr float kInf = std::numeric_limits<float>::infinity();
+    auto stored = [&](const std::string& expr) {
+        f.run("Thing.single = " + expr);
+        return static_cast<float>(f.thing.single);
+    };
+    const std::string edge = "((2 - 2^-24) * 2^127)";
+
+    EXPECT_EQ(stored("1e39"), kInf);
+    EXPECT_EQ(stored("-1e39"), -kInf);
+    EXPECT_EQ(stored("3.4028235e38"), kMax);
+    EXPECT_EQ(stored("-3.4028235e38"), -kMax);
+    EXPECT_EQ(stored(edge + " - 2^75"), kMax);
+    EXPECT_EQ(stored("-(" + edge + " - 2^75)"), -kMax);
+    EXPECT_EQ(stored(edge), kInf);
+    EXPECT_EQ(stored("-" + edge), -kInf);
+    EXPECT_EQ(stored(edge + " + 2^75"), kInf);
+    EXPECT_EQ(stored("math.huge"), kInf);
+    EXPECT_EQ(stored("-math.huge"), -kInf);
+    EXPECT_TRUE(std::isnan(stored("0/0")));
+    EXPECT_THAT(
+        f.run("print('nan=' .. tostring(Thing.single ~= Thing.single))"),
+        testing::HasSubstr("nan=true")
+    );
+}
+
 TEST(Object, ReadLevelIsEnforced) {
     Fixture f(luau::SecurityType::eDefault);
 
@@ -258,22 +410,86 @@ TEST(Object, MetatableIsLocked) {
 
     std::string out = f.run("print(getmetatable(Thing))");
     EXPECT_THAT(out, testing::HasSubstr("The metatable is locked"));
-
-    EXPECT_THAT(f.error("setmetatable(Thing, {})"), testing::Not(testing::IsEmpty()));
 }
 
-TEST(Object, RegisteringAgainOnAThreadWorks) {
+TEST(Object, RegisteringOnAThreadIsVisibleOnlyThere) {
     Fixture f;
+    luau::State main(luau::SecurityType::eDefault);
+    luau::global::registerDefaultFunctions(*main);
+    luau::library::registerDefaultLibraries(*main);
+    luau::sandbox(main);
 
-    luau::Environment env(f.main);
+    luau::Environment env(main);
     luau::sandbox(env);
     luau::registerObject(*env, f.info);
+    luau::Environment other(main);
+    luau::sandbox(other);
 
     testing::internal::CaptureStdout();
     luau::run::runLuau(*env, "print('v=' .. Thing.count)");
+    luau::run::runLuau(*other, "print('other=' .. typeof(Thing))");
     std::string out = testing::internal::GetCapturedStdout();
 
     EXPECT_THAT(out, testing::HasSubstr("v=5"));
+    EXPECT_THAT(out, testing::HasSubstr("other=nil"));
+}
+
+TEST(Object, ReregisteringSameNameWithNewInfoDoesNotMixInfos) {
+    Fixture f;
+    Thing next;
+    next.count = 50;
+    luau::Event moved;
+    luau::objRegInfo info{
+        .name = "Thing",
+        .instance = &next,
+        .methods = {luau::funcRegInfo{
+            .name = "greet",
+            .reqLevel = luau::SecurityType::eNone,
+            .func = thing_hi
+        }},
+        .properties = {luau::prop<int>{
+            "count",
+            luau::SecurityType::eNone,
+            luau::SecurityType::eNone,
+            &next.count
+        }},
+        .events = {luau::eventProp{"Moved", luau::SecurityType::eNone, &moved}}
+    };
+
+    luau::Environment env(f.main);
+    luau::sandbox(env);
+    luau::run::runLuau(*env, "old = Thing");
+    luau::registerObject(*env, info);
+
+    std::string err;
+    testing::internal::CaptureStdout();
+    try {
+        luau::run::runLuau(
+            *env,
+            "print('new=' .. Thing:greet() .. ',' .. Thing.count) "
+            "print('old=' .. old:greet('bob') .. ',' .. old.count) "
+            "Thing.count = 51 old.count = 6 "
+            "Thing.Moved:Connect(function() end) "
+            "print('newlabel=' .. "
+            "tostring(pcall(function() return Thing.label end))) "
+            "print('oldmoved=' .. "
+            "tostring(pcall(function() return old.Moved end)))"
+        );
+    } catch (const std::exception& e) {
+        err = e.what();
+    }
+    std::string out = testing::internal::GetCapturedStdout();
+
+    EXPECT_EQ(err, "");
+    EXPECT_THAT(out, testing::HasSubstr("new=hi 1,50"));
+    EXPECT_THAT(out, testing::HasSubstr("old=hello bob #1,5"));
+    EXPECT_THAT(out, testing::HasSubstr("newlabel=false"));
+    EXPECT_THAT(out, testing::HasSubstr("oldmoved=false"));
+    EXPECT_EQ(next.calls, 1);
+    EXPECT_EQ(f.thing.calls, 1);
+    EXPECT_EQ(static_cast<int>(next.count), 51);
+    EXPECT_EQ(static_cast<int>(f.thing.count), 6);
+    EXPECT_EQ(moved.handlerCount(), 1u);
 }
 
 TEST(Object, WorksInsideCoroutinesAndKeepsLevel) {

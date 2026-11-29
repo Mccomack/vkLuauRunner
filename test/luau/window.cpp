@@ -107,6 +107,21 @@ namespace {
             }
             return testing::internal::GetCapturedStdout();
         }
+
+        template <typename Done>
+        static std::string pumpUntil(
+            Done done,
+            std::chrono::milliseconds limit = 5000ms
+        ) {
+            testing::internal::CaptureStdout();
+            auto& s = luau::TaskScheduler::getInstance();
+            auto end = std::chrono::steady_clock::now() + limit;
+            while (!done() && std::chrono::steady_clock::now() < end) {
+                s.drain();
+                std::this_thread::sleep_for(1ms);
+            }
+            return testing::internal::GetCapturedStdout();
+        }
     };
 }
 
@@ -324,13 +339,96 @@ TEST(Window, HandlerCanWaitBeforeAnswering) {
 
 TEST(Window, HandlerCanWaitAndThenAllow) {
     Fixture f;
+    f.window.setCloseTimeout(10s);
 
     f.run("Window:BindOnClose(function() task.wait(0.02) return true end)");
     f.window.requestClose();
 
     EXPECT_EQ(f.closeCalls, 0);
-    Fixture::pump();
+    Fixture::pumpUntil([&] { return !f.window.closePending(); });
+    EXPECT_FALSE(f.window.closePending());
     EXPECT_EQ(f.closeCalls, 1);
+}
+
+TEST(Window, HandlerAllowAfterWaitDoesNotDependOnTimeout) {
+    Fixture f;
+    f.window.setCloseTimeout(10s);
+
+    f.run("Window:BindOnClose(function() task.wait(0.02) end)");
+    f.window.requestClose();
+
+    EXPECT_EQ(f.closeCalls, 0);
+    Fixture::pumpUntil([&] { return !f.window.closePending(); });
+    EXPECT_FALSE(f.window.closePending());
+    EXPECT_EQ(f.closeCalls, 1);
+}
+
+TEST(Window, HandlerErrorAfterWaitAllowsClose) {
+    Fixture f;
+    f.window.setCloseTimeout(10s);
+
+    f.run("Window:BindOnClose(function() task.wait(0.02) error('boom') end)");
+    f.window.requestClose();
+
+    EXPECT_EQ(f.closeCalls, 0);
+    Fixture::pumpUntil([&] { return !f.window.closePending(); });
+    EXPECT_FALSE(f.window.closePending());
+    EXPECT_EQ(f.closeCalls, 1);
+}
+
+TEST(Window, HandlerSurvivesBinderEnvironmentDestroyed) {
+    Fixture f(luau::SecurityType::eDefault);
+
+    f.holder.emplace(f.main, luau::SecurityType::ePlugin);
+    luau::sandbox(*f.holder);
+    f.runHere(
+        "Window:BindOnClose(function() printSecurityLevel() return false end)"
+    );
+    f.holder.reset();
+    f.freshEnv();
+
+    std::string out = f.request() + Fixture::pump();
+    EXPECT_THAT(out, testing::HasSubstr(std::format(
+        "Current level: {}", static_cast<int>(luau::SecurityType::ePlugin))));
+    EXPECT_EQ(f.closeCalls, 0);
+    EXPECT_FALSE(f.window.closePending());
+}
+
+TEST(Window, UnbindWhilePendingKeepsCurrentRequest) {
+    {
+        Fixture f;
+        f.window.setCloseTimeout(10s);
+
+        f.run(
+            "Window:BindOnClose(function() task.wait(0.02) return false end)"
+        );
+        f.window.requestClose();
+        f.run("Window:BindOnClose(nil)");
+        EXPECT_TRUE(f.window.closePending());
+
+        Fixture::pumpUntil([&] { return !f.window.closePending(); });
+        EXPECT_FALSE(f.window.closePending());
+        EXPECT_EQ(f.closeCalls, 0);
+
+        f.window.requestClose();
+        EXPECT_EQ(f.closeCalls, 1);
+    }
+    {
+        Fixture f;
+        f.window.setCloseTimeout(10s);
+
+        f.run("Window:BindOnClose(function() task.wait(10) return false end)");
+        f.window.requestClose();
+        f.run(
+            "Window:BindOnClose(function() print('second;') return false end)"
+        );
+        EXPECT_TRUE(f.window.closePending());
+
+        std::string out = f.request();
+        EXPECT_THAT(out, testing::Not(testing::HasSubstr("second;")));
+        EXPECT_FALSE(f.window.closePending());
+        EXPECT_EQ(f.closeCalls, 1);
+    }
 }
 
 TEST(Window, SecondRequestWhilePendingClosesImmediately) {
@@ -493,4 +591,58 @@ TEST(Window, DestroyedWindowDoesNotLeaveDanglingWork) {
     }
 
     EXPECT_FALSE(luau::TaskScheduler::getInstance().hasPending());
+}
+
+namespace {
+    struct Thing {
+        int calls = 0;
+    };
+
+    int thingGreet(lua_State* L) {
+        auto* t = static_cast<Thing*>(luau::checkObjectInstance(L, 1, "Thing"));
+        t->calls++;
+        lua_pushstring(L, luaL_checkstring(L, 2));
+        return 1;
+    }
+}
+
+TEST(Window, MethodRejectsOtherObjectAsSelf) {
+    FakeWindow fake;
+    WindowObject window(fake);
+    int closes = 0;
+    window.setOnClose([&] { closes++; });
+    Thing thing;
+    luau::objRegInfo thingInfo{
+        .name = "Thing",
+        .instance = &thing,
+        .methods = {luau::funcRegInfo{
+            .name = "greet",
+            .reqLevel = luau::SecurityType::eNone,
+            .func = thingGreet
+        }},
+    };
+
+    luau::State main(luau::SecurityType::eDefault);
+    luau::global::registerDefaultFunctions(*main);
+    luau::library::registerDefaultLibraries(*main);
+    luau::registerObject(*main, window.info());
+    luau::registerObject(*main, thingInfo);
+    luau::sandbox(main);
+    luau::Environment env(main);
+    luau::sandbox(env);
+
+    testing::internal::CaptureStdout();
+    luau::run::runLuau(
+        *env,
+        "print('close=', pcall(Window.Close, Thing)) "
+        "print('max=', pcall(Window.Maximize, Thing)) "
+        "print('greet=', pcall(Thing.greet, Window, 'x'))"
+    );
+    std::string out = testing::internal::GetCapturedStdout();
+
+    EXPECT_THAT(out, testing::HasSubstr("Window expected, got Thing"));
+    EXPECT_THAT(out, testing::HasSubstr("Thing expected, got Window"));
+    EXPECT_EQ(closes, 0);
+    EXPECT_TRUE(fake.calls.empty());
+    EXPECT_EQ(thing.calls, 0);
 }

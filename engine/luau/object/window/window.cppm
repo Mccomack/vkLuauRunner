@@ -97,7 +97,9 @@ export namespace luau::object {
         void startHandler();
 
         static WindowObject& self(lua_State* L) {
-            return *static_cast<WindowObject*>(checkObjectInstance(L, 1));
+            return *static_cast<WindowObject*>(
+                checkObjectInstance(L, 1, "Window")
+            );
         }
 
         static int lMaximize(lua_State* L);
