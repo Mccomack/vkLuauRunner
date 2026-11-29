@@ -28,3 +28,7 @@ target_link_libraries(program_test PRIVATE
 )
 
 gtest_discover_tests(program_test)
+
+target_compile_definitions(program_test PRIVATE
+    TEST_FONT_PATH="${CMAKE_SOURCE_DIR}/asset/font/Inter.ttf"
+)

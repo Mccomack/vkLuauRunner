@@ -13,6 +13,7 @@ import :common;
 import :buffer;
 import :pipeline;
 import content;
+import utf8;
 
 import std;
 
@@ -35,13 +36,13 @@ export namespace graphic::text {
 
     constexpr uint32_t MAX_QUADS = 8192;
 
-    std::u32string decodeUtf8(std::string_view utf8);
-
-    class Renderer {
+    class GlyphAtlas {
+       public:
         // 아틀라스 글리프 크기(px), 그릴 때 스케일
         static constexpr float BAKE_PIXEL_SIZE = 48.0f;
         static constexpr uint32_t ATLAS_SIZE = 1024;
 
+       private:
         struct Range {
             char32_t first;
             int count;
@@ -56,7 +57,36 @@ export namespace graphic::text {
         float ascent = 0.0f;
         float lineHeight = 0.0f;
 
+        std::vector<unsigned char> pixels;
+
+        std::vector<unsigned char> bakeAtlas(
+            const std::vector<unsigned char>& fontData
+        );
+        const stbtt_packedchar* findGlyph(char32_t codepoint) const;
+
+       public:
+        explicit GlyphAtlas(const std::vector<unsigned char>& fontData);
+
+        const std::vector<unsigned char>& getPixels() const { return pixels; }
+
+        // pos: 좌상단 원점(px), pixelSize: 글자 높이(px)
+        void layout(
+            std::vector<TextVertex>& vertices,
+            std::string_view utf8,
+            glm::vec2 pos,
+            float pixelSize,
+            glm::vec4 color
+        ) const;
+
+        glm::vec2 measure(std::string_view utf8, float pixelSize) const;
+    };
+
+    class Renderer {
+        static constexpr uint32_t ATLAS_SIZE = GlyphAtlas::ATLAS_SIZE;
+
         const vk::raii::Device& device;
+
+        GlyphAtlas atlas;
 
         vk::raii::Image atlasImage = nullptr;
         vk::raii::DeviceMemory atlasMemory = nullptr;
@@ -76,9 +106,6 @@ export namespace graphic::text {
 
         std::vector<TextVertex> vertices;
 
-        std::vector<unsigned char> bakeAtlas(
-            const std::vector<unsigned char>& fontData
-        );
         void createAtlasImage(
             const vk::raii::PhysicalDevice& physicalDevice,
             const vk::raii::CommandPool& commandPool,
@@ -92,8 +119,6 @@ export namespace graphic::text {
             const vk::raii::CommandPool& commandPool,
             const vk::raii::Queue& queue
         );
-
-        const stbtt_packedchar* findGlyph(char32_t codepoint) const;
 
        public:
         Renderer(
@@ -215,69 +240,7 @@ graphic::text::TextVertex::getAttributeDescriptions() {
     };
 }
 
-std::u32string graphic::text::decodeUtf8(std::string_view utf8) {
-    constexpr char32_t replacement = U'�';
-
-    std::u32string out;
-    out.reserve(utf8.size());
-
-    std::size_t i = 0;
-    while (i < utf8.size()) {
-        auto c = static_cast<unsigned char>(utf8[i]);
-
-        int extra;
-        char32_t cp;
-        char32_t minValue;
-
-        if (c < 0x80) {
-            out.push_back(c);
-            i++;
-            continue;
-        } else if ((c & 0xE0) == 0xC0) {
-            extra = 1;
-            cp = c & 0x1F;
-            minValue = 0x80;
-        } else if ((c & 0xF0) == 0xE0) {
-            extra = 2;
-            cp = c & 0x0F;
-            minValue = 0x800;
-        } else if ((c & 0xF8) == 0xF0) {
-            extra = 3;
-            cp = c & 0x07;
-            minValue = 0x10000;
-        } else {
-            out.push_back(replacement);
-            i++;
-            continue;
-        }
-
-        bool valid = i + extra < utf8.size();
-        for (int k = 1; valid && k <= extra; k++) {
-            auto cc = static_cast<unsigned char>(utf8[i + k]);
-
-            if ((cc & 0xC0) != 0x80) {
-                valid = false;
-                break;
-            }
-
-            cp = (cp << 6) | (cc & 0x3F);
-        }
-
-        if (!valid || cp < minValue || cp > 0x10FFFF ||
-            (cp >= 0xD800 && cp <= 0xDFFF)) {
-            out.push_back(replacement);
-            i++;
-            continue;
-        }
-
-        out.push_back(cp);
-        i += extra + 1;
-    }
-
-    return out;
-}
-
-const stbtt_packedchar* graphic::text::Renderer::findGlyph(char32_t codepoint
+const stbtt_packedchar* graphic::text::GlyphAtlas::findGlyph(char32_t codepoint
 ) const {
     for (const Range& range : ranges) {
         if (codepoint >= range.first &&
@@ -288,7 +251,12 @@ const stbtt_packedchar* graphic::text::Renderer::findGlyph(char32_t codepoint
     return nullptr;
 }
 
-std::vector<unsigned char> graphic::text::Renderer::bakeAtlas(
+graphic::text::GlyphAtlas::GlyphAtlas(
+    const std::vector<unsigned char>& fontData
+)
+    : pixels(bakeAtlas(fontData)) {}
+
+std::vector<unsigned char> graphic::text::GlyphAtlas::bakeAtlas(
     const std::vector<unsigned char>& fontData
 ) {
     stbtt_fontinfo info;
@@ -706,22 +674,20 @@ graphic::text::Renderer::Renderer(
     vk::Format colorFormat,
     const std::filesystem::path& fontPath
 )
-    : device(device_) {
-    std::vector<unsigned char> fontData = readBinaryFile(fontPath);
-    std::vector<unsigned char> pixels = bakeAtlas(fontData);
-
-    createAtlasImage(physicalDevice, commandPool, queue, pixels);
+    : device(device_), atlas(readBinaryFile(fontPath)) {
+    createAtlasImage(physicalDevice, commandPool, queue, atlas.getPixels());
     createDescriptors();
     createPipeline(colorFormat);
     createBuffers(physicalDevice, commandPool, queue);
 }
 
-void graphic::text::Renderer::draw(
+void graphic::text::GlyphAtlas::layout(
+    std::vector<TextVertex>& vertices,
     std::string_view utf8,
     glm::vec2 pos,
     float pixelSize,
     glm::vec4 color
-) {
+) const {
     const float scale = pixelSize / BAKE_PIXEL_SIZE;
 
     const stbtt_packedchar* fallback = findGlyph(U'?');
@@ -729,7 +695,7 @@ void graphic::text::Renderer::draw(
     float cursorX = 0.0f;
     float cursorY = ascent;
 
-    for (char32_t cp : decodeUtf8(utf8)) {
+    for (char32_t cp : utf8::decode(utf8)) {
         if (cp == U'\n') {
             cursorX = 0.0f;
             cursorY += lineHeight;
@@ -762,6 +728,9 @@ void graphic::text::Renderer::draw(
 
         cursorX = x;
 
+        if (cp == U' ')  // 패딩 구운 공백은 빈 사각형 아님
+            continue;
+
         if (quad.x1 <= quad.x0 || quad.y1 <= quad.y0)
             continue;
 
@@ -776,7 +745,7 @@ void graphic::text::Renderer::draw(
     }
 }
 
-glm::vec2 graphic::text::Renderer::measure(
+glm::vec2 graphic::text::GlyphAtlas::measure(
     std::string_view utf8,
     float pixelSize
 ) const {
@@ -787,7 +756,7 @@ glm::vec2 graphic::text::Renderer::measure(
     float maxWidth = 0.0f;
     int lines = 1;
 
-    for (char32_t cp : decodeUtf8(utf8)) {
+    for (char32_t cp : utf8::decode(utf8)) {
         if (cp == U'\n') {
             maxWidth = std::max(maxWidth, lineWidth);
             lineWidth = 0.0f;
@@ -807,6 +776,22 @@ glm::vec2 graphic::text::Renderer::measure(
     maxWidth = std::max(maxWidth, lineWidth);
 
     return glm::vec2(maxWidth, lineHeight * lines) * scale;
+}
+
+void graphic::text::Renderer::draw(
+    std::string_view utf8,
+    glm::vec2 pos,
+    float pixelSize,
+    glm::vec4 color
+) {
+    atlas.layout(vertices, utf8, pos, pixelSize, color);
+}
+
+glm::vec2 graphic::text::Renderer::measure(
+    std::string_view utf8,
+    float pixelSize
+) const {
+    return atlas.measure(utf8, pixelSize);
 }
 
 void graphic::text::Renderer::record(
