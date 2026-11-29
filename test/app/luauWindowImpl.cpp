@@ -2,11 +2,13 @@
 import std;
 import window;
 import luauWindowImpl;
+import frameDriver;
 
 namespace {
     class LuauWindowImplTest : public ::testing::Test {
        protected:
         std::unique_ptr<Window> win;
+        FrameDriver frames{[] {}};
         std::unique_ptr<LuauWindowImpl> impl;
 
         void SetUp() override {
@@ -15,7 +17,7 @@ namespace {
             } catch (const std::exception& e) {
                 GTEST_SKIP() << "창을 만들 수 없음: " << e.what();
             }
-            impl = std::make_unique<LuauWindowImpl>(*win);
+            impl = std::make_unique<LuauWindowImpl>(*win, frames);
         }
     };
 }
@@ -52,4 +54,13 @@ TEST_F(LuauWindowImplTest, VisibleAndResizableForwarded) {
 TEST_F(LuauWindowImplTest, PixelSizeComesFromSdlNotCachedFlag) {
     win->setPixelSize(1, 1);
     EXPECT_EQ(impl->pixelSize(), win->queryPixelSize());
+}
+
+TEST_F(LuauWindowImplTest, FpsLimitForwardedToFrameDriver) {
+    impl->setFpsLimit(144);
+    EXPECT_EQ(frames.getFpsLimit(), 144);
+    EXPECT_EQ(impl->fpsLimit(), 144);
+
+    impl->setFpsLimit(0);
+    EXPECT_EQ(impl->fpsLimit(), 0);
 }

@@ -1,5 +1,5 @@
 {
     "name": "vkLuauRunner",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "main": "asset/script/main.luau"
 }

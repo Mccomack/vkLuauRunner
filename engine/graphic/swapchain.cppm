@@ -24,8 +24,13 @@ export namespace graphic::swapchain {
     uint32_t chooseSwapMinImageCount(
         const vk::SurfaceCapabilitiesKHR& surfaceCapabilities
     );
+    bool supportsTopLeftPresent(
+        const vk::raii::PhysicalDevice& physicalDevice,
+        const vk::raii::SurfaceKHR& surface,
+        vk::PresentModeKHR presentMode
+    );
 
-    vk::raii::SwapchainKHR createSwapChain(
+    std::pair<vk::raii::SwapchainKHR, vk::Extent2D> createSwapChain(
         const vk::raii::PhysicalDevice& physicalDevice,
         const vk::raii::Device& device,
         const vk::raii::SurfaceKHR& surface,
@@ -111,7 +116,33 @@ uint32_t graphic::swapchain::chooseSwapMinImageCount(
     return minImageCount;
 }
 
-vk::raii::SwapchainKHR graphic::swapchain::createSwapChain(
+// 스케일링 지원은 present mode마다 다름
+bool graphic::swapchain::supportsTopLeftPresent(
+    const vk::raii::PhysicalDevice& physicalDevice,
+    const vk::raii::SurfaceKHR& surface,
+    vk::PresentModeKHR presentMode
+) {
+    vk::SurfacePresentModeKHR presentModeInfo{.presentMode = presentMode};
+    vk::PhysicalDeviceSurfaceInfo2KHR surfaceInfo{
+        .pNext = &presentModeInfo, .surface = *surface
+    };
+
+    auto chain = physicalDevice.getSurfaceCapabilities2KHR<
+        vk::SurfaceCapabilities2KHR,
+        vk::SurfacePresentScalingCapabilitiesKHR>(surfaceInfo);
+    const auto& scaling =
+        chain.get<vk::SurfacePresentScalingCapabilitiesKHR>();
+
+    return (scaling.supportedPresentScaling &
+            vk::PresentScalingFlagBitsKHR::eOneToOne) &&
+           (scaling.supportedPresentGravityX &
+            vk::PresentGravityFlagBitsKHR::eMin) &&
+           (scaling.supportedPresentGravityY &
+            vk::PresentGravityFlagBitsKHR::eMin);
+}
+
+std::pair<vk::raii::SwapchainKHR, vk::Extent2D>
+graphic::swapchain::createSwapChain(
     const vk::raii::PhysicalDevice& physicalDevice,
     const vk::raii::Device& device,
     const vk::raii::SurfaceKHR& surface,
@@ -149,6 +180,15 @@ vk::raii::SwapchainKHR graphic::swapchain::createSwapChain(
         .oldSwapchain = oldSwapchain
     };
 
+    // 창 크기와 다른 동안 늘리지 않고 좌상단에 붙임 (미지원이면 기본 동작)
+    vk::SwapchainPresentScalingCreateInfoKHR scalingInfo{
+        .scalingBehavior = vk::PresentScalingFlagBitsKHR::eOneToOne,
+        .presentGravityX = vk::PresentGravityFlagBitsKHR::eMin,
+        .presentGravityY = vk::PresentGravityFlagBitsKHR::eMin
+    };
+    if (supportsTopLeftPresent(physicalDevice, surface, presentMode))
+        createInfo.pNext = &scalingInfo;
+
     uint32_t queueFamilyIndices[] = {
         indices.graphicsFamily.value(), indices.presentFamily.value()
     };
@@ -161,7 +201,7 @@ vk::raii::SwapchainKHR graphic::swapchain::createSwapChain(
 
     vk::raii::SwapchainKHR swapChain(device, createInfo);
 
-    return swapChain;
+    return {std::move(swapChain), extent};
 }
 
 std::vector<vk::Image> graphic::swapchain::createImages(

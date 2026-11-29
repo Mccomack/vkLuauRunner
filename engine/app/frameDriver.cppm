@@ -14,6 +14,7 @@ export class FrameDriver {
 
     std::function<void()> drawFn;
 
+    std::atomic<int> fpsLimit{0};
     std::atomic<int64_t> frameIntervalNs{0};
     std::atomic<int64_t> lastFrameNs{0};
     std::atomic<int64_t> lastLoopTickNs{0};
@@ -54,8 +55,11 @@ export class FrameDriver {
     FrameDriver& operator=(const FrameDriver&) = delete;
 
     void setFpsLimit(int fps) {
+        fpsLimit = fps > 0 ? fps : 0;
         frameIntervalNs = fps > 0 ? 1'000'000'000LL / fps : 0;
     }
+
+    int getFpsLimit() const { return fpsLimit; }
 
     void start();
     void stop();
@@ -63,6 +67,9 @@ export class FrameDriver {
     void waitForNextFrame();
 
     bool isFrameDue();
+
+    // 프레임 간격 무시, 타이머 스레드가 정지로 보고 중복해서 그리지 않도록 시각 갱신
+    void drawNow();
 
     void draw();
 
@@ -126,6 +133,13 @@ bool FrameDriver::isFrameDue() {
 
     lastFrameNs = now;
     return true;
+}
+
+void FrameDriver::drawNow() {
+    int64_t now = nowNs();
+    lastFrameNs = now;
+    lastLoopTickNs = now;
+    draw();
 }
 
 void FrameDriver::draw() {

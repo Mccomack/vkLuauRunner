@@ -1,16 +1,19 @@
 export module luauWindowImpl;
 import luau;
 import window;
+import frameDriver;
 
 import std;
 
 export class LuauWindowImpl : public luau::object::LuauWindow {
    private:
     Window& win;
+    FrameDriver& frames;
 
    public:
-    explicit LuauWindowImpl(Window& window)
-        : win(window) {}
+    LuauWindowImpl(Window& window, FrameDriver& frameDriver)
+        : win(window),
+          frames(frameDriver) {}
 
     std::string title() const override { return win.title(); }
     void setTitle(const std::string& title) override { win.setTitle(title); }
@@ -58,4 +61,7 @@ export class LuauWindowImpl : public luau::object::LuauWindow {
     void restore() override { win.restore(); }
     void minimize() override { win.minimize(); }
     void focus() override { win.focus(); }
+
+    int fpsLimit() const override { return frames.getFpsLimit(); }
+    void setFpsLimit(int fps) override { frames.setFpsLimit(fps); }
 };

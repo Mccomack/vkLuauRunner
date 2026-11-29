@@ -219,9 +219,6 @@ void graphic::app::createInstance() {
 }
 
 void graphic::app::recreateSwapchain(bool forced) {
-    // TODO: return when window.isMinimumFlagSet() after window impl
-    // 주석을 주석 처리할 수는 없나
-
     if (window.isMinimizedFlagSet())
         return;
 
@@ -242,16 +239,16 @@ void graphic::app::recreateSwapchain(bool forced) {
 
     cleanupSwapchain();
 
-    swapChain = swapchain::createSwapChain(
-        physicalDevice, device, surface, window, swapChain
-    );
+    // oldSwapchain 인계 금지: 스케일링 사용 시 MoltenVK에서 화면이 검게 됨
+    swapChain = nullptr;
+    // 생성에 쓴 extent 그대로: currentExtent는 호출마다 달라질 수 있음
+    std::tie(swapChain, swapChainExtent) =
+        swapchain::createSwapChain(physicalDevice, device, surface, window);
 
     SwapChainSupportDetails swapchainSupport =
         querySwapChainSupport(physicalDevice, surface);
     swapChainSurfaceFormat =
         swapchain::chooseSwapSurfaceFormat(swapchainSupport.formats);
-    swapChainExtent =
-        swapchain::chooseSwapExtent(swapchainSupport.capabilities, window);
 
     swapChainImages = swapchain::createImages(device, swapChain);
     swapChainImageViews = swapchain::createImageViews(
@@ -423,7 +420,7 @@ void graphic::app::initVulkan() {
     std::tie(device, graphicsQueue, presentQueue) =
         device::createLogicalDevice(physicalDevice, surface);
 
-    swapChain =
+    std::tie(swapChain, swapChainExtent) =
         swapchain::createSwapChain(physicalDevice, device, surface, window);
     swapChainImages = swapchain::createImages(device, swapChain);
 
@@ -431,8 +428,6 @@ void graphic::app::initVulkan() {
         querySwapChainSupport(physicalDevice, surface);
     swapChainSurfaceFormat =
         swapchain::chooseSwapSurfaceFormat(swapchainSupport.formats);
-    swapChainExtent =
-        swapchain::chooseSwapExtent(swapchainSupport.capabilities, window);
 
     swapChainImageViews = swapchain::createImageViews(
         device, swapChainImages, swapChainSurfaceFormat

@@ -17,6 +17,7 @@ namespace {
         bool isResizable = true, isVisible = true, isMinimized = false,
              isFocused = true;
         std::string m = "Windowed";
+        int fps = 60;
         std::vector<std::string> calls;
 
         std::string title() const override { return t; }
@@ -38,6 +39,8 @@ namespace {
         void restore() override { calls.push_back("restore"); }
         void minimize() override { calls.push_back("minimize"); }
         void focus() override { calls.push_back("focus"); }
+        int fpsLimit() const override { return fps; }
+        void setFpsLimit(int v) override { fps = v; }
     };
 
     struct Fixture {
@@ -164,6 +167,25 @@ TEST(Window, WritesGoToBackend) {
     EXPECT_FALSE(f.fake.isResizable);
     EXPECT_EQ(f.fake.m, "Fullscreen");
     EXPECT_FALSE(f.fake.isVisible);
+}
+
+TEST(Window, FpsLimitReadsAndWritesBackend) {
+    Fixture f;
+
+    EXPECT_THAT(f.run("print('f=' .. Window.FpsLimit)"), testing::HasSubstr("f=60"));
+
+    f.run("Window.FpsLimit = 144");
+    EXPECT_EQ(f.fake.fps, 144);
+
+    f.run("Window.FpsLimit = 0");
+    EXPECT_EQ(f.fake.fps, 0);
+}
+
+TEST(Window, NegativeFpsLimitIsScriptError) {
+    Fixture f;
+
+    EXPECT_THAT(f.error("Window.FpsLimit = -1"), testing::HasSubstr("0 or greater"));
+    EXPECT_EQ(f.fake.fps, 60);
 }
 
 TEST(Window, SizeChangesKeepTheOtherDimension) {

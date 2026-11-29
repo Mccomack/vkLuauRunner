@@ -46,6 +46,10 @@ export namespace luau::object {
         virtual void restore() = 0;
         virtual void minimize() = 0;
         virtual void focus() = 0;
+
+        // 0 이하는 제한 없음
+        virtual int fpsLimit() const = 0;
+        virtual void setFpsLimit(int fps) = 0;
     };
 
     class WindowObject {
@@ -67,6 +71,7 @@ export namespace luau::object {
         Property<int> pixelHeight;
         Property<bool> minimized;
         Property<bool> focused;
+        Property<int> fpsLimit;
 
         Event resized;
         Event moved;
@@ -200,6 +205,14 @@ WindowObject::WindowObject(LuauWindow& window)
     minimized.bindGet([this](const bool&) { return win.minimized(); });
     focused.bindGet([this](const bool&) { return win.focused(); });
 
+    fpsLimit.bindGet([this](const int&) { return win.fpsLimit(); });
+    fpsLimit.bindSet([this](const int&, const int& req) {
+        if (req < 0)
+            throw std::invalid_argument("FpsLimit must be 0 or greater");
+        win.setFpsLimit(req);
+        return req;
+    });
+
     constexpr SecurityType kRead = SecurityType::eNone;
     constexpr SecurityType kWrite = SecurityType::eDefault;
 
@@ -224,6 +237,7 @@ WindowObject::WindowObject(LuauWindow& window)
         prop<bool>{"Resizable", kRead, kWrite, &resizable},
         prop<std::string>{"Mode", kRead, kWrite, &mode},
         prop<bool>{"Visible", kRead, kWrite, &visible},
+        prop<int>{"FpsLimit", kRead, kWrite, &fpsLimit},
         prop<int>{"PixelWidth", kRead, kWrite, &pixelWidth, true},
         prop<int>{"PixelHeight", kRead, kWrite, &pixelHeight, true},
         prop<bool>{"Minimized", kRead, kWrite, &minimized, true},

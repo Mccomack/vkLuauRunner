@@ -55,6 +55,7 @@ declare Window: {
     Resizable: boolean,
     Mode: "Windowed" | "Fullscreen" | "Borderless",
     Visible: boolean,
+    FpsLimit: number,
 
     PixelWidth: number,
     PixelHeight: number,

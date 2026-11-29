@@ -35,7 +35,7 @@ class app::app {
 
     FrameDriver frameDriver{[this] { drawOne(); }};
 
-    LuauWindowImpl luauWindow{mainWindow};
+    LuauWindowImpl luauWindow{mainWindow, frameDriver};
     // luaState보다 먼저 선언 (종료 훅)
     luau::object::WindowObject windowObject{luauWindow};
 
@@ -154,16 +154,13 @@ bool app::app::resizingEventWatcher(void* userdata, SDL_Event* e) {
 
             self->mainWindow.setPixelSize(e->window.data1, e->window.data2);
 
-            bool due = self->frameDriver.isFrameDue();
             Logger::Logf(
                 Logger::Level::Trace,
-                "EV pixel {}x{} {}",
+                "EV pixel {}x{} draw",
                 e->window.data1,
-                e->window.data2,
-                due ? "draw" : "skip=throttle"
+                e->window.data2
             );
-            if (due)
-                self->frameDriver.draw();
+            self->frameDriver.drawNow();
             break;
         }
         case SDL_EVENT_WINDOW_RESIZED:
