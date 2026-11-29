@@ -18,9 +18,19 @@ export class FrameDriver {
     std::atomic<int64_t> lastFrameNs{0};
     std::atomic<int64_t> lastLoopTickNs{0};
 
-    SDL_TimerID timer = 0;
-    std::atomic<bool> timerStopping{false};
-    std::atomic<bool> timerBusy{false};
+    static constexpr auto kStopReleaseWait = std::chrono::milliseconds(100);
+
+    // mutex: 콜백 본문 전체 동안 잠김
+    struct TimerState {
+        std::mutex mutex;
+        std::condition_variable releasedCv;
+        bool released = false;
+        std::atomic<FrameDriver*> driver = nullptr;
+        std::atomic<std::thread::id> callbackThread;
+    };
+    static inline std::atomic<int> liveHolders{0};
+    // 타이머 userdata는 힙의 shared_ptr 복사본, 콜백이 해제
+    std::shared_ptr<TimerState> timerState;
 
     std::mutex drawMutex;
 
@@ -57,28 +67,44 @@ export class FrameDriver {
     void draw();
 
     void markLoopTick();
+
+    static int liveTimerStatesForTest() { return liveHolders; }
 };
 
 void FrameDriver::start() {
-    if (timer != 0)
+    if (timerState)
         return;
 
     lastLoopTickNs = nowNs();
-    timer = SDL_AddTimerNS(kTimerTickNs, timerCallback, this);
-    if (timer == 0)
+    auto state = std::make_shared<TimerState>();
+    state->driver = this;
+    auto* holder = new std::shared_ptr<TimerState>(state);
+    liveHolders++;
+    if (SDL_AddTimerNS(kTimerTickNs, timerCallback, holder) == 0) {
         Logger::Log(SDL_GetError(), "Error");
+        delete holder;
+        liveHolders--;
+        return;
+    }
+    timerState = std::move(state);
 }
 
+// SDL_RemoveTimer 미사용: 실행 중인 콜백을 기다리지 않음
+// 콜백 스레드에서는 표시만: 콜백이 drawFn 뒤 해제
+// 타이머 스레드가 이미 없으면 상한 뒤 반환(상태 하나 누수)
 void FrameDriver::stop() {
-    timerStopping = true;
+    if (!timerState)
+        return;
 
-    if (timer != 0) {
-        SDL_RemoveTimer(timer);
-        timer = 0;
-    }
+    auto state = std::move(timerState);
+    state->driver = nullptr;
+    if (state->callbackThread == std::this_thread::get_id())
+        return;
 
-    while (timerBusy)
-        std::this_thread::yield();
+    std::unique_lock lock(state->mutex);
+    state->releasedCv.wait_for(lock, kStopReleaseWait, [&] {
+        return state->released;
+    });
 }
 
 void FrameDriver::waitForNextFrame() {
@@ -120,17 +146,34 @@ void FrameDriver::markLoopTick() {
     lastLoopTickNs = now;
 }
 
+// drawMutex는 try_lock: draw() 안의 stop()과 락 순서 역전 방지
 uint64_t SDLCALL
 FrameDriver::timerCallback(void* userdata, SDL_TimerID id, uint64_t interval) {
-    auto* self = static_cast<FrameDriver*>(userdata);
+    auto* holder = static_cast<std::shared_ptr<TimerState>*>(userdata);
+    std::shared_ptr<TimerState> state = *holder;
 
-    self->timerBusy = true;
+    std::unique_lock lock(state->mutex);
+    state->callbackThread = std::this_thread::get_id();
 
-    if (not self->timerStopping) {
-        int64_t now = nowNs();
+    auto release = [&]() -> uint64_t {
+        delete holder;
+        liveHolders--;
+        state->released = true;
+        lock.unlock();
+        state->releasedCv.notify_all();
+        return 0;
+    };
 
-        if (now - self->lastLoopTickNs >= kLoopStallNs &&
-            now - self->lastFrameNs >= self->frameIntervalNs - kTickSlackNs) {
+    FrameDriver* self = state->driver;
+    if (self == nullptr)
+        return release();
+
+    int64_t now = nowNs();
+
+    if (now - self->lastLoopTickNs >= kLoopStallNs &&
+        now - self->lastFrameNs >= self->frameIntervalNs - kTickSlackNs) {
+        std::unique_lock drawLock(self->drawMutex, std::try_to_lock);
+        if (drawLock.owns_lock()) {
             self->lastFrameNs = now;
             Logger::Logf(
                 Logger::Level::Trace,
@@ -139,14 +182,15 @@ FrameDriver::timerCallback(void* userdata, SDL_TimerID id, uint64_t interval) {
             );
 
             try {
-                self->draw();
+                self->drawFn();
             } catch (const std::exception& e) {
                 Logger::Log(e.what(), "Error");
             }
         }
     }
 
-    self->timerBusy = false;
+    if (state->driver == nullptr)
+        return release();
 
     return interval;
 }

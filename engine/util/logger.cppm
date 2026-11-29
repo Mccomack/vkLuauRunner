@@ -16,12 +16,6 @@ export class Logger {
     static std::ofstream& getFile();
 
     static std::string getCurrentTime();
-    static std::string_view shortPath(const char* file);
-    static std::string format(
-        std::string_view log,
-        std::optional<std::string_view> logLevel,
-        const std::source_location& loc
-    );
     static void write(std::string_view log);
     static std::mutex& getMutex();
     static void emit(
@@ -50,6 +44,13 @@ export class Logger {
     Logger() = delete;
 
     enum class Level { Trace, Debug, Error };
+
+    static std::string shortPath(const char* file);
+    static std::string format(
+        std::string_view log,
+        std::optional<std::string_view> logLevel,
+        const std::source_location& loc
+    );
 
     static void Log(
         std::string_view log,
@@ -106,8 +107,7 @@ export class Logger {
     }
 };
 
-std::stringstream getFormattedDate() {
-    auto now = ch::system_clock::now();
+std::stringstream getFormattedDate(ch::system_clock::time_point now) {
     auto time = ch::system_clock::to_time_t(now);
 
     std::stringstream ss;
@@ -116,8 +116,7 @@ std::stringstream getFormattedDate() {
     return ss;
 }
 
-std::stringstream getFormattedTime() {
-    auto now = ch::system_clock::now();
+std::stringstream getFormattedTime(ch::system_clock::time_point now) {
     auto time = ch::system_clock::to_time_t(now);
 
     std::stringstream ss;
@@ -126,8 +125,9 @@ std::stringstream getFormattedTime() {
     return ss;
 }
 
-std::stringstream getFormattedTimeMicrosecond() {
-    auto now = ch::system_clock::now();
+std::stringstream getFormattedTimeMicrosecond(
+    ch::system_clock::time_point now
+) {
     auto us =
         ch::duration_cast<ch::microseconds>(now.time_since_epoch()) % 1000000;
 
@@ -148,12 +148,13 @@ fs::path& Logger::getPath() {
 
 std::string& Logger::getFileName() {
     std::string buildType = project::isDebugBuild ? "Debug" : "Release";
+    auto now = ch::system_clock::now();
 
     static std::string fileName = std::format(
         "{}_{}T{}Z_{}.log",
         project::name,
-        getFormattedDate().str(),
-        getFormattedTime().str(),
+        getFormattedDate(now).str(),
+        getFormattedTime(now).str(),
         buildType
     );
 
@@ -167,23 +168,25 @@ std::ofstream& Logger::getFile() {
 }
 
 std::string Logger::getCurrentTime() {
+    auto now = ch::system_clock::now();
     return std::format(
         "{}T{}.{}Z",
-        getFormattedDate().str(),
-        getFormattedTime().str(),
-        getFormattedTimeMicrosecond().str()
+        getFormattedDate(now).str(),
+        getFormattedTime(now).str(),
+        getFormattedTimeMicrosecond(now).str()
     );
 }
 
-std::string_view Logger::shortPath(const char* file) {
-    std::string_view path = file ? file : "?";
+std::string Logger::shortPath(const char* file) {
+    std::string path = file ? file : "?";
+    std::ranges::replace(path, '\\', '/');  // Windows source_location
 
     for (std::string_view root : {"/engine/", "/platform/", "/test/"}) {
-        if (auto pos = path.rfind(root); pos != std::string_view::npos)
+        if (auto pos = path.rfind(root); pos != std::string::npos)
             return path.substr(pos + root.size());
     }
 
-    if (auto pos = path.find_last_of("/\\"); pos != std::string_view::npos)
+    if (auto pos = path.find_last_of('/'); pos != std::string::npos)
         return path.substr(pos + 1);
 
     return path;
