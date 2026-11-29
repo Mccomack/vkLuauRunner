@@ -1,7 +1,9 @@
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 import std;
 import content;
+import osinfo;
 import vfs;
 
 namespace fs = std::filesystem;
@@ -67,14 +69,21 @@ TEST(ContentManifest, NameAndVersionAreOptionalAndUnknownKeysIgnored) {
 }
 
 TEST(ContentManifest, RejectsBadInput) {
-    EXPECT_THROW(content::parseManifest("not json"), std::runtime_error);
-    EXPECT_THROW(content::parseManifest("[]"), std::runtime_error);
-    EXPECT_THROW(content::parseManifest("{}"), std::runtime_error);
-    EXPECT_THROW(content::parseManifest(R"({"main":""})"), std::runtime_error);
-    EXPECT_THROW(content::parseManifest(R"({"main":3})"), std::runtime_error);
-    EXPECT_THROW(
-        content::parseManifest(R"({"main":"m","name":5})"), std::runtime_error
+    auto err = [](std::string_view json) {
+        return errorOf([&] { content::parseManifest(json); });
+    };
+
+    EXPECT_THAT(err("not json"), testing::HasSubstr("not valid JSON"));
+    EXPECT_THAT(err("[]"), testing::HasSubstr("must be a JSON object"));
+    EXPECT_THAT(err("{}"), testing::HasSubstr("\"main\" is required"));
+    EXPECT_THAT(
+        err(R"({"main":""})"), testing::HasSubstr("\"main\" must not be empty")
     );
+    EXPECT_THAT(err(R"({"main":3})"), testing::HasSubstr("wrong value type"));
+    EXPECT_THAT(
+        err(R"({"main":"m","name":5})"), testing::HasSubstr("wrong value type")
+    );
+    EXPECT_THROW(content::parseManifest("not json"), std::runtime_error);
 }
 
 TEST(ContentManifest, LoadReadsThroughVfs) {
@@ -186,4 +195,135 @@ TEST(ContentLocate, EmptyEnvIsIgnored) {
 
     content::Sources s{std::nullopt, fs::path(""), std::nullopt, fallback.path};
     EXPECT_EQ(content::locate(s), fallback.path);
+}
+
+TEST(ContentLocate, RelativeCliBecomesAbsoluteFromCwd) {
+    Dir d;
+    fs::path rel = d.path.lexically_relative(fs::current_path());
+    ASSERT_TRUE(rel.is_relative());
+
+    content::Sources s{rel, std::nullopt, std::nullopt, d.path};
+    fs::path got = content::locate(s);
+
+    EXPECT_TRUE(got.is_absolute());
+    EXPECT_EQ(fs::canonical(got), fs::canonical(d.path));
+}
+
+TEST(ContentLocate, CliThatIsAFileThrows) {
+    Dir d;
+    d.write("file.txt", "x");
+
+    content::Sources s{d.path / "file.txt", std::nullopt, std::nullopt, d.path};
+    EXPECT_THAT(
+        errorOf([&] { content::locate(s); }),
+        testing::HasSubstr("content directory not found")
+    );
+}
+
+TEST(ContentLocate, BadEnvIsIgnoredWhenCliGiven) {
+    Dir cli, fallback;
+
+    content::Sources s{
+        cli.path, cli.path / "nope", std::nullopt, fallback.path
+    };
+    EXPECT_EQ(content::locate(s), fs::absolute(cli.path));
+}
+
+namespace {
+    // 전역 root와 VKLR_CONTENT 복원
+    struct InitGuard {
+        std::optional<std::string> oldEnv;
+
+        InitGuard() {
+            if (const char* v = std::getenv(content::kEnvName))
+                oldEnv = v;
+            unsetenv(content::kEnvName);
+        }
+
+        ~InitGuard() {
+            if (oldEnv)
+                setenv(content::kEnvName, oldEnv->c_str(), 1);
+            else
+                unsetenv(content::kEnvName);
+            content::reset();
+        }
+
+        static void init(std::vector<std::string> a) {
+            a.insert(a.begin(), "program");
+            std::vector<char*> argv;
+            for (std::string& s : a)
+                argv.push_back(s.data());
+            content::init(static_cast<int>(argv.size()), argv.data());
+        }
+    };
+}
+
+TEST(ContentInit, RootIsAppPathBeforeInit) {
+    content::reset();
+    EXPECT_EQ(content::root(), os::appPath);
+}
+
+TEST(ContentInit, ResetRestoresDefaultRoot) {
+    InitGuard g;
+    Dir d;
+
+    InitGuard::init({"--content", d.path.string()});
+    ASSERT_NE(content::root(), os::appPath);
+    EXPECT_EQ(content::root(), fs::absolute(d.path));
+
+    content::reset();
+    EXPECT_EQ(content::root(), os::appPath);
+}
+
+TEST(ContentInit, CliSetsRoot) {
+    InitGuard g;
+    Dir d;
+
+    InitGuard::init({"--content", d.path.string()});
+    EXPECT_EQ(content::root(), fs::absolute(d.path));
+
+    Dir e;
+    InitGuard::init({"--content=" + e.path.string()});
+    EXPECT_EQ(content::root(), fs::absolute(e.path));
+}
+
+TEST(ContentInit, EnvSetsRootAndCliOverridesIt) {
+    InitGuard g;
+    Dir env, cli;
+
+    setenv(content::kEnvName, env.path.c_str(), 1);
+    InitGuard::init({});
+    EXPECT_EQ(content::root(), fs::absolute(env.path));
+
+    InitGuard::init({"--content", cli.path.string()});
+    EXPECT_EQ(content::root(), fs::absolute(cli.path));
+
+    setenv(content::kEnvName, (env.path / "nope").c_str(), 1);
+    InitGuard::init({"--content", cli.path.string()});
+    EXPECT_EQ(content::root(), fs::absolute(cli.path));
+}
+
+TEST(ContentInit, MissingDirectoryThrowsAndKeepsRoot) {
+    InitGuard g;
+    Dir d;
+
+    InitGuard::init({"--content", d.path.string()});
+    EXPECT_THROW(
+        InitGuard::init({"--content", (d.path / "nope").string()}),
+        std::runtime_error
+    );
+    EXPECT_EQ(content::root(), fs::absolute(d.path));
+
+    setenv(content::kEnvName, (d.path / "nope").c_str(), 1);
+    EXPECT_THROW(InitGuard::init({}), std::runtime_error);
+    EXPECT_EQ(content::root(), fs::absolute(d.path));
+}
+
+TEST(ContentInit, GuardRestoresAppPathRoot) {
+    {
+        InitGuard g;
+        Dir d;
+        InitGuard::init({"--content", d.path.string()});
+    }
+    EXPECT_EQ(content::root(), fs::absolute(os::appPath));
 }

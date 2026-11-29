@@ -81,35 +81,49 @@ namespace {
         lua_pushlightuserdata(L, &loadingMarker);
         lua_rawset(L, mods);
 
+        lua_State* th = nullptr;
+
         auto fail = [&](std::string message) {
             lua_pushlstring(L, key.data(), key.size());
             lua_pushnil(L);
             lua_rawset(L, mods);
-            lua_pushlstring(L, key.data(), key.size());
-            lua_pushnil(L);
-            lua_rawset(L, ctxs);
+            lua_setthreaddata(th, nullptr);
+            lua_resetthread(th);
             err = std::move(message);
             return false;
         };
 
         // 읽기는 호출한 쪽 전역, 쓰기는 자기 전역 테이블
-        lua_State* th = lua_newthread(L);
+        th = lua_newthread(L);
         luaL_sandboxthread(th);
 
-        // 모듈 컨텍스트(보안 레벨, cwd = 모듈 폴더). State에 보관
-        lua_setuserdatadtor(L, kContextTag, destroyContext);
-        void* mem =
-            lua_newuserdatatagged(L, sizeof(luau::environmentContext), kContextTag);
-        auto* mctx = std::construct_at(static_cast<luau::environmentContext*>(mem));
-        mctx->secType = ctx->secType;
-        mctx->vfs = std::make_shared<VFS>(vfs);
-        mctx->vfs->moveTo(
-            std::filesystem::path(*found).parent_path().generic_string()
+        // 풀에서 제거 금지: 실패한 모듈의 자식 스레드도 날 포인터로 참조
+        const std::string dir =
+            std::filesystem::path(*found).parent_path().generic_string();
+        const std::string poolKey = std::format(
+            "{}|{}|{}", static_cast<int>(ctx->secType), vfs.backendId(), dir
         );
-        lua_pushlstring(L, key.data(), key.size());
-        lua_pushvalue(L, -2);
-        lua_rawset(L, ctxs);
+        lua_pushlstring(L, poolKey.data(), poolKey.size());
+        lua_rawget(L, ctxs);
+        auto* mctx = static_cast<luau::environmentContext*>(
+            lua_touserdatatagged(L, -1, kContextTag)
+        );
         lua_pop(L, 1);
+        if (!mctx) {
+            lua_setuserdatadtor(L, kContextTag, destroyContext);
+            void* mem = lua_newuserdatatagged(
+                L, sizeof(luau::environmentContext), kContextTag
+            );
+            mctx =
+                std::construct_at(static_cast<luau::environmentContext*>(mem));
+            mctx->secType = ctx->secType;
+            mctx->vfs = std::make_shared<VFS>(vfs);
+            mctx->vfs->moveTo(dir);
+            lua_pushlstring(L, poolKey.data(), poolKey.size());
+            lua_pushvalue(L, -2);
+            lua_rawset(L, ctxs);
+            lua_pop(L, 1);
+        }
         lua_setthreaddata(th, mctx);
 
         auto source = vfs.readFile(*found);

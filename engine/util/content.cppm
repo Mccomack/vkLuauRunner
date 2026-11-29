@@ -41,6 +41,8 @@ export namespace content {
     // 시작 때 한 번. 안 부르면 root()는 os::appPath
     void init(int argc, char** argv);
 
+    void reset();
+
     const fs::path& root();
 }
 
@@ -162,6 +164,11 @@ void content::init(int argc, char** argv) {
 
     gRoot = locate(s);
     gInitialized = true;
+}
+
+void content::reset() {
+    gInitialized = false;
+    gRoot.clear();
 }
 
 const fs::path& content::root() {

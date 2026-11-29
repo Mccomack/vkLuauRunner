@@ -1,5 +1,6 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <lua.h>
 import std;
 import luau;
 import vfs;
@@ -42,7 +43,10 @@ namespace {
             write(s / "bad.luau", "error('badmodule')");
             write(s / "none.luau", "local x = 1");
             write(s / "nilmod.luau", "return nil");
-            write(s / "yielding.luau", "task.wait(0.01) return 1");
+            write(
+                s / "yielding.luau",
+                "print('start') task.wait(0.01) print('after wait') return 1"
+            );
             write(s / "leak.luau", "leakedglobal = 5 return 1");
             write(s / "syntax.luau", "return +++");
             write(s / "plain.lua", "return 'plainlua'");
@@ -51,6 +55,11 @@ namespace {
 
             luau::global::registerDefaultFunctions(*main);
             luau::library::registerDefaultLibraries(*main);
+            main.registerFunction(
+                "pluginOnly",
+                [](lua_State*) { return 0; },
+                luau::SecurityType::ePlugin
+            );
             luau::sandbox(main);
 
             vfs = std::make_shared<VFS>(base / "root");
@@ -75,6 +84,21 @@ namespace {
         }
 
         auto L() { return **holder; }
+
+        void writeScript(const std::string& rel, const std::string& s) {
+            write(base / "root" / "scripts" / rel, s);
+        }
+
+        std::string pump(std::chrono::milliseconds limit) {
+            auto& s = luau::TaskScheduler::getInstance();
+            auto end = std::chrono::steady_clock::now() + limit;
+            testing::internal::CaptureStdout();
+            while (std::chrono::steady_clock::now() < end) {
+                s.drain();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            return testing::internal::GetCapturedStdout();
+        }
 
         std::string run(const std::string& src) {
             freshEnv();
@@ -104,6 +128,20 @@ namespace {
              p = s.find(sub, p + 1))
             n++;
         return n;
+    }
+
+    std::set<const void*> contextPool(lua_State* L) {
+        lua_getfield(L, LUA_REGISTRYINDEX, "__vkluau_module_contexts");
+        std::set<const void*> out;
+        if (lua_istable(L, -1)) {
+            lua_pushnil(L);
+            while (lua_next(L, -2)) {
+                out.insert(lua_touserdata(L, -1));
+                lua_pop(L, 1);
+            }
+        }
+        lua_pop(L, 1);
+        return out;
     }
 }
 
@@ -263,7 +301,193 @@ TEST(Require, SyntaxErrorIsReported) {
 TEST(Require, YieldingModuleIsRejected) {
     Fixture f;
 
-    EXPECT_THAT(f.error("require('yielding')"), testing::HasSubstr("yielded"));
+    std::string out = f.run(
+        "print('err=' .. tostring(select(2, pcall(require, 'yielding'))))"
+    );
+
+    EXPECT_THAT(out, testing::HasSubstr("start"));
+    EXPECT_THAT(out, testing::HasSubstr("yielded"));
+    EXPECT_THAT(out, testing::Not(testing::HasSubstr("after wait")));
+}
+
+TEST(Require, YieldedModuleNeverResumesAfterFailure) {
+    Fixture f;
+
+    std::string out = f.run(
+        "print('first=' .. tostring(select(2, pcall(require, 'yielding'))))"
+    );
+    lua_gc(*f.main, LUA_GCCOLLECT, 0);
+    out += f.pump(std::chrono::milliseconds(300));
+    out += f.run(
+        "print('second=' .. tostring(select(2, pcall(require, 'yielding'))))"
+    );
+    out += f.pump(std::chrono::milliseconds(300));
+
+    EXPECT_EQ(count(out, "start"), 2u);
+    EXPECT_EQ(count(out, "yielded"), 2u);
+    EXPECT_THAT(out, testing::Not(testing::HasSubstr("after wait")));
+}
+
+TEST(Require, FailedModuleSpawnedThreadKeepsContext) {
+    Fixture f;
+    f.writeScript(
+        "spawner.luau",
+        "task.delay(0.02, function() "
+        "print('child=' .. tostring((pcall(security))) .. "
+        "' plugin=' .. tostring((pcall(pluginOnly))) .. "
+        "' req=' .. require('lib/util')) end) "
+        "error('spawnerfail')"
+    );
+
+    std::string out = f.run(
+        "print('err=' .. tostring(select(2, pcall(require, 'spawner'))))"
+    );
+    lua_gc(*f.main, LUA_GCCOLLECT, 0);
+    out += f.pump(std::chrono::milliseconds(300));
+
+    EXPECT_THAT(out, testing::HasSubstr("spawnerfail"));
+    EXPECT_THAT(out, testing::HasSubstr("child=true plugin=false req=util:3"));
+}
+
+TEST(Require, RepeatedFailuresDoNotGrowContextPool) {
+    Fixture f;
+
+    f.run("pcall(require, 'bad')");
+    const auto before = contextPool(*f.main);
+    f.run("for i = 1, 1000 do pcall(require, 'bad') end");
+
+    EXPECT_EQ(before.size(), 1u);
+    EXPECT_EQ(contextPool(*f.main), before);
+}
+
+TEST(Require, ModulesInSameFolderShareContext) {
+    Fixture f;
+
+    f.run("require('math')");
+    const auto first = contextPool(*f.main);
+    f.run("require('counter') pcall(require, 'bad')");
+
+    EXPECT_EQ(first.size(), 1u);
+    EXPECT_EQ(contextPool(*f.main), first);
+}
+
+TEST(Require, ModulesInDifferentFoldersGetDifferentContexts) {
+    Fixture f;
+
+    f.run("require('math')");
+    EXPECT_EQ(contextPool(*f.main).size(), 1u);
+
+    f.run("require('lib')");
+    EXPECT_EQ(contextPool(*f.main).size(), 2u);
+
+    f.run("require('/top')");
+    EXPECT_EQ(contextPool(*f.main).size(), 3u);
+
+    f.vfs = std::make_shared<VFS>(f.base / "root");
+    f.vfs->moveTo("scripts");
+    f.run("require('counter')");
+    EXPECT_EQ(contextPool(*f.main).size(), 4u);
+}
+
+TEST(Require, ModuleInheritsCallerSecurityLevel) {
+    Fixture f;
+    f.writeScript("elevate.luau", "return tostring((pcall(pluginOnly)))");
+
+    std::string out = f.run(
+        "print('caller=' .. tostring((pcall(pluginOnly)))) "
+        "print('module=' .. require('elevate'))"
+    );
+
+    EXPECT_THAT(out, testing::HasSubstr("caller=false"));
+    EXPECT_THAT(out, testing::HasSubstr("module=false"));
+}
+
+TEST(Require, LuauBeatsLua) {
+    Fixture f;
+    f.writeScript("both.lua", "return 'fromlua'");
+    f.writeScript("both.luau", "return 'fromluau'");
+
+    EXPECT_THAT(
+        f.run("print(require('both'))"), testing::HasSubstr("fromluau")
+    );
+}
+
+TEST(Require, FileBeatsDirectoryInit) {
+    Fixture f;
+    f.writeScript("pkg/init.luau", "return 'frominit'");
+    f.writeScript("pkg/init.lua", "return 'frominitlua'");
+    f.writeScript("pkg.lua", "return 'fromfile'");
+
+    EXPECT_THAT(f.run("print(require('pkg'))"), testing::HasSubstr("fromfile"));
+}
+
+TEST(Require, DirectoryInitLuauBeatsInitLua) {
+    Fixture f;
+    f.writeScript("pkg/init.lua", "return 'frominitlua'");
+    f.writeScript("pkg/init.luau", "return 'frominitluau'");
+
+    EXPECT_THAT(
+        f.run("print(require('pkg'))"), testing::HasSubstr("frominitluau")
+    );
+}
+
+TEST(Require, DirectoryInitLuaFallback) {
+    Fixture f;
+    f.writeScript("pkg/init.lua", "return 'frominitlua'");
+
+    EXPECT_THAT(
+        f.run("print(require('pkg'))"), testing::HasSubstr("frominitlua")
+    );
+}
+
+TEST(Require, CycleFailureClearsAllLoadingMarkers) {
+    Fixture f;
+
+    std::string out = f.run(
+        "local _, e1 = pcall(require, 'a') "
+        "local _, e2 = pcall(require, 'a') "
+        "local _, e3 = pcall(require, 'b') "
+        "print('e1=' .. e1) print('e2=' .. e2) print('e3=' .. e3) "
+        "print('same=' .. tostring(e1 == e2))"
+    );
+
+    EXPECT_THAT(out, testing::HasSubstr("same=true"));
+    EXPECT_THAT(
+        out,
+        testing::HasSubstr(
+            "e1=error loading module 'a': "
+            "error loading module 'b': cyclic require of 'a'"
+        )
+    );
+    EXPECT_THAT(
+        out,
+        testing::HasSubstr(
+            "e3=error loading module 'b': "
+            "error loading module 'a': cyclic require of 'b'"
+        )
+    );
+}
+
+TEST(Require, ModuleReturningTwoValuesIsRejected) {
+    Fixture f;
+    f.writeScript("two.luau", "return 1, 2");
+
+    EXPECT_THAT(
+        f.error("require('two')"),
+        testing::HasSubstr("exactly one value (returned 2)")
+    );
+}
+
+TEST(Require, ExplicitExtensionIsNotStripped) {
+    Fixture f;
+
+    EXPECT_THAT(
+        f.error("require('math.luau')"),
+        testing::HasSubstr("module 'math.luau' not found")
+    );
+    EXPECT_THAT(
+        f.error("require('plain.lua')"), testing::HasSubstr("not found")
+    );
 }
 
 TEST(Require, ModuleGlobalsDoNotLeak) {

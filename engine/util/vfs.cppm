@@ -63,6 +63,8 @@ export class VFS {
 
     std::string currentPath() const { return join(cwd); }
 
+    const void* backendId() const { return backend.get(); }
+
     bool moveToParent();
 
     void moveToRoot() { cwd.clear(); }
@@ -96,6 +98,17 @@ std::filesystem::path DirBackend::toReal(const std::string& virt) const {
 
 bool DirBackend::contained(const std::filesystem::path& real) const {
     std::error_code ec;
+
+    // 깨진 링크 거부: weakly_canonical이 따라가지 못해 루트 안으로 보임
+    std::filesystem::path prefix = root;
+    for (const auto& part : real.lexically_relative(root)) {
+        prefix /= part;
+        if (std::filesystem::symlink_status(prefix, ec).type() ==
+                std::filesystem::file_type::symlink &&
+            !std::filesystem::exists(prefix, ec))
+            return false;
+    }
+
     std::filesystem::path canon = std::filesystem::weakly_canonical(real, ec);
     if (ec)
         return false;

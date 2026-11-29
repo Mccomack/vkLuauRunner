@@ -321,3 +321,162 @@ TEST(VFSBackend, DirBackendCanBeSharedAcrossVfs) {
     EXPECT_EQ(b.readFile("b/file.txt"), "hello");
     EXPECT_EQ(dir->rootPath(), fs::canonical(t.root()));
 }
+
+TEST(VFS, MoveToRootAndEmptyPath) {
+    Tree t;
+    VFS vfs(t.root());
+    vfs.moveTo("a/b");
+
+    EXPECT_EQ(vfs.resolve(""), "/a/b");
+    EXPECT_EQ(vfs.resolve("."), "/a/b");
+
+    vfs.moveToRoot();
+    EXPECT_EQ(vfs.currentPath(), "/");
+    EXPECT_EQ(vfs.resolve(""), "/");
+    EXPECT_TRUE(vfs.isFile("top.txt"));
+}
+
+TEST(DirBackend, RejectsUnnormalizedEscape) {
+    Tree t;
+    DirBackend dir(t.root());
+    std::string real = (t.base / "outside" / "secret.txt").generic_string();
+
+    EXPECT_FALSE(dir.contains("/../outside/secret.txt"));
+    EXPECT_FALSE(dir.contains("/a/../../outside"));
+    EXPECT_FALSE(dir.contains("/a/b/../../../outside/secret.txt"));
+    EXPECT_FALSE(dir.contains("/" + real));
+    EXPECT_FALSE(dir.exists("/../outside/secret.txt"));
+    EXPECT_FALSE(dir.isFile("/../outside/secret.txt"));
+    EXPECT_FALSE(dir.isDirectory("/../outside"));
+    EXPECT_FALSE(dir.readFile("/../outside/secret.txt").has_value());
+    EXPECT_FALSE(dir.readFile("/" + real).has_value());
+
+    EXPECT_TRUE(dir.contains("/a/../top.txt"));
+    EXPECT_EQ(dir.readFile("/a/../top.txt"), "top");
+    EXPECT_TRUE(dir.contains("/"));
+    EXPECT_TRUE(dir.isDirectory("/"));
+}
+
+TEST(DirBackend, RejectsFileSymlinkOutside) {
+    Tree t;
+
+    std::error_code ec;
+    fs::create_symlink(
+        t.base / "outside" / "secret.txt", t.root() / "secretLink", ec
+    );
+    if (ec)
+        GTEST_SKIP() << "cannot create symlink: " << ec.message();
+
+    DirBackend dir(t.root());
+    VFS vfs(t.root());
+
+    EXPECT_FALSE(dir.contains("/secretLink"));
+    EXPECT_FALSE(dir.readFile("/secretLink").has_value());
+    EXPECT_FALSE(vfs.resolve("secretLink").has_value());
+    EXPECT_FALSE(vfs.isFile("secretLink"));
+    EXPECT_FALSE(vfs.readFile("secretLink").has_value());
+}
+
+TEST(DirBackend, PathUnderDirSymlinkOutsideIsRejected) {
+    Tree t;
+
+    std::error_code ec;
+    fs::create_directory_symlink(
+        t.base / "outside", t.root() / "outsideLink", ec
+    );
+    if (ec)
+        GTEST_SKIP() << "cannot create symlink: " << ec.message();
+
+    VFS vfs(t.root());
+
+    EXPECT_FALSE(vfs.resolve("outsideLink/new.txt").has_value());
+    EXPECT_FALSE(vfs.resolve("outsideLink/x/y.txt").has_value());
+}
+
+TEST(DirBackend, DanglingSymlinkOutsideIsRejected) {
+    Tree t;
+    fs::path target = t.base / "outside" / "later.txt";
+
+    std::error_code ec;
+    fs::create_symlink(target, t.root() / "dangling", ec);
+    if (ec)
+        GTEST_SKIP() << "cannot create symlink: " << ec.message();
+
+    DirBackend dir(t.root());
+    VFS vfs(t.root());
+
+    EXPECT_FALSE(dir.contains("/dangling"));
+    EXPECT_FALSE(dir.contains("/dangling/new.txt"));
+    EXPECT_FALSE(vfs.resolve("dangling").has_value());
+    EXPECT_FALSE(vfs.resolve("dangling/new.txt").has_value());
+    EXPECT_FALSE(vfs.exists("dangling"));
+    EXPECT_FALSE(vfs.readFile("dangling").has_value());
+
+    Tree::write(target, "late secret");
+
+    EXPECT_FALSE(vfs.resolve("dangling").has_value());
+    EXPECT_FALSE(vfs.exists("dangling"));
+    EXPECT_FALSE(vfs.readFile("dangling").has_value());
+}
+
+TEST(DirBackend, DanglingSymlinkInsideIsRejected) {
+    Tree t;
+
+    std::error_code ec;
+    fs::create_symlink(t.root() / "later.txt", t.root() / "dangling", ec);
+    if (!ec)
+        fs::create_directory_symlink(
+            t.root() / "laterDir", t.root() / "a" / "d", ec
+        );
+    if (ec)
+        GTEST_SKIP() << "cannot create symlink: " << ec.message();
+
+    DirBackend dir(t.root());
+    VFS vfs(t.root());
+
+    EXPECT_FALSE(dir.contains("/dangling"));
+    EXPECT_FALSE(vfs.resolve("dangling").has_value());
+    EXPECT_FALSE(vfs.resolve("a/d").has_value());
+    EXPECT_FALSE(vfs.resolve("a/d/new.txt").has_value());
+    EXPECT_FALSE(vfs.moveTo("a/d"));
+}
+
+TEST(DirBackend, MissingPlainPathIsStillAllowed) {
+    Tree t;
+    DirBackend dir(t.root());
+
+    EXPECT_TRUE(dir.contains("/missing"));
+    EXPECT_TRUE(dir.contains("/a/missing/new.txt"));
+    EXPECT_TRUE(dir.contains("/a/b/file.txt/x"));
+    EXPECT_FALSE(dir.exists("/a/missing/new.txt"));
+}
+
+TEST(VFSBackend, SharedBackendIsThreadSafe) {
+    Tree t;
+    auto dir = std::make_shared<DirBackend>(t.root());
+    VFS base(dir);
+
+    std::atomic<int> wrong = 0;
+    std::vector<std::jthread> workers;
+    for (int w = 0; w < 8; w++) {
+        workers.emplace_back([base, w, &wrong] {
+            VFS vfs = base;
+            if (w % 2)
+                vfs.moveTo("a");
+            const std::string prefix = w % 2 ? "b/" : "a/b/";
+            const std::string up = w % 2 ? "../" : "";
+
+            for (int i = 0; i < 500; i++) {
+                if (vfs.readFile(prefix + "file.txt") != "hello" ||
+                    vfs.readFile(up + "top.txt") != "top" ||
+                    vfs.resolve(prefix + "file.txt") != "/a/b/file.txt" ||
+                    vfs.resolve(up + "../outside").has_value() ||
+                    !vfs.isDirectory(prefix))
+                    wrong++;
+            }
+        });
+    }
+    workers.clear();
+
+    EXPECT_EQ(wrong.load(), 0);
+}
