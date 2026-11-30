@@ -809,6 +809,12 @@ namespace {
          [](lua_State* L, ui::Node& n, int i) {
              return assign(n.visible, checkBool(L, i));
          }},
+        {"Active",
+         Group::GuiObject,
+         [](lua_State* L, const ui::Node& n) { lua_pushboolean(L, n.active); },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.active, checkBool(L, i));
+         }},
         {"ZIndex",
          Group::GuiObject,
          [](lua_State* L, const ui::Node& n) { lua_pushinteger(L, n.zIndex); },
@@ -885,6 +891,26 @@ namespace {
          [](lua_State* L, const ui::Node& n) { lua_pushboolean(L, n.visible); },
          [](lua_State* L, ui::Node& n, int i) {
              return assign(n.visible, checkBool(L, i));
+         }},
+        {"DisplayOrder",
+         Group::ScreenGui,
+         [](lua_State* L, const ui::Node& n) {
+             lua_pushinteger(L, n.displayOrder);
+         },
+         [](lua_State* L, ui::Node& n, int i) {
+             double d = luaL_checknumber(L, i);
+             if (d != std::trunc(d) ||
+                 !(d >= -2147483648.0 && d < 2147483648.0))
+                 luaL_error(L, "DisplayOrder must be an integer");
+             return assign(n.displayOrder, static_cast<int>(d));
+         }},
+        {"IgnoreGuiInset",
+         Group::ScreenGui,
+         [](lua_State* L, const ui::Node& n) {
+             lua_pushboolean(L, n.ignoreGuiInset);
+         },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.ignoreGuiInset, checkBool(L, i));
          }},
     };
 

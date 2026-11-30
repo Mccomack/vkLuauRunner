@@ -13,7 +13,8 @@ export namespace guiBridge {
     constexpr float kFpsMargin = 16.0f;
     constexpr float kFpsSize = 24.0f;
 
-    // tree는 잠근 채로 호출. UI, FPS 글자, 메뉴 순서(뒤가 위)
+    // tree는 잠근 채로 호출. UI, FPS 글자, 메뉴 순서(뒤가 위).
+    // topInset은 IgnoreGuiInset이 false인 ScreenGui에도 적용
     ui::DrawList compose(
         ui::Tree& tree,
         ui::Vec2 viewport,
@@ -45,7 +46,7 @@ ui::DrawList guiBridge::compose(
     float topInset,
     std::span<const menu::DrawCommand> menu
 ) {
-    tree.layout(viewport, measure);
+    tree.layout(viewport, measure, topInset);
     ui::DrawList out = tree.build();
 
     out.push_back(

@@ -21,6 +21,12 @@ export namespace ui {
         AlignX textAlignX = AlignX::Center;
         AlignY textAlignY = AlignY::Center;
         bool interactive = false;
+        // 투명해도 사각형 안의 입력을 삼킴
+        bool active = false;
+        // Root만: 큰 값이 위
+        int displayOrder = 0;
+        // Root만: false면 topInset만큼 아래에서 시작
+        bool ignoreGuiInset = true;
 
         // 마지막 layout 결과. Root에 닿지 않는 노드는 갱신 안 됨
         Rect abs;
@@ -45,7 +51,11 @@ export namespace ui {
         std::span<const NodeId> roots() const { return roots_; }
         std::size_t size() const { return alive_; }
 
-        void layout(Vec2 viewport, const TextMeasure& measure);
+        void layout(
+            Vec2 viewport,
+            const TextMeasure& measure,
+            float topInset = 0.0f
+        );
         DrawList build() const;
         // 없으면 null
         NodeId hitTest(Vec2 point) const;
@@ -193,7 +203,11 @@ namespace ui {
         }
     }
 
-    void Tree::layout(Vec2 viewport, const TextMeasure& measure) {
+    void Tree::layout(
+        Vec2 viewport,
+        const TextMeasure& measure,
+        float topInset
+    ) {
         std::vector<NodeId> stack(roots_.rbegin(), roots_.rend());
         while (!stack.empty()) {
             NodeId cur = stack.back();
@@ -201,7 +215,9 @@ namespace ui {
             Slot& s = slots_[cur.index];
             Node& n = s.node;
             if (s.kind == Kind::Root) {
-                n.abs = Rect{0.0f, 0.0f, viewport.x, viewport.y};
+                float top = n.ignoreGuiInset ? 0.0f : topInset;
+                n.abs = Rect{0.0f, top, viewport.x,
+                              std::max(viewport.y - top, 0.0f)};
             } else {
                 const Rect& pa = slots_[s.parent.index].node.abs;
                 float w = n.size.x.scale * pa.w + n.size.x.offset;
@@ -231,7 +247,9 @@ namespace ui {
         auto pushSorted = [&](std::span<const NodeId> list) {
             std::vector<NodeId> sorted(list.begin(), list.end());
             std::ranges::stable_sort(sorted, {}, [&](NodeId c) {
-                return slots_[c.index].node.zIndex;
+                const Slot& cs = slots_[c.index];
+                return cs.kind == Kind::Root ? cs.node.displayOrder
+                                             : cs.node.zIndex;
             });
             stack.insert(stack.end(), sorted.rbegin(), sorted.rend());
         };
@@ -286,7 +304,7 @@ namespace ui {
         std::vector<NodeId> order = paintOrder();
         for (NodeId id : std::views::reverse(order)) {
             const Node& n = slots_[id.index].node;
-            if (!n.interactive)
+            if (!n.interactive && !n.active)
                 continue;
             const Rect& r = n.abs;
             if (point.x >= r.x && point.x < r.x + r.w && point.y >= r.y &&

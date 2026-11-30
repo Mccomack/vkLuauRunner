@@ -226,3 +226,43 @@ TEST(GuiBridge, ClosedWindowDrawsNoUi) {
         guiBridge::compose(w.window.gui().tree, {800, 600}, nullptr, "f", 0, {});
     EXPECT_EQ(list.size(), 1u);
 }
+
+TEST(GuiBridge, ComposePassesInsetToGuiThatDoesNotIgnoreIt) {
+    ButtonTree t;
+    t.tree.node(t.root).ignoreGuiInset = false;
+
+    ui::DrawList list = guiBridge::compose(t.tree, {800, 600}, fakeMeasure, "f", 26, {});
+
+    EXPECT_EQ(list[0].rect, (ui::Rect{0, 26, 200, 100}));
+    EXPECT_EQ(list[1].rect, (ui::Rect{10, 36, 80, 20}));
+    EXPECT_TRUE(t.tree.hitTest({20, 20}).isNull());
+    EXPECT_EQ(t.tree.hitTest({20, 46}), t.button);
+}
+
+TEST(GuiBridge, ComposeKeepsDefaultGuiUnderMenuBar) {
+    ButtonTree t;
+    ui::DrawList list = guiBridge::compose(t.tree, {800, 600}, fakeMeasure, "f", 26, {});
+    EXPECT_EQ(list[0].rect, (ui::Rect{0, 0, 200, 100}));
+}
+
+TEST(GuiBridge, ActiveFrameBlocksPointerToButtonBehind) {
+    LuaWindow w;
+    w.run(kButtonScript);
+    w.run(R"(
+        local modal = Instance.new("ScreenGui")
+        modal.DisplayOrder = 1
+        local cover = Instance.new("Frame", modal)
+        cover.Size = UDim2.fromScale(1, 1)
+        cover.BackgroundTransparency = 0.5
+        cover.Active = true
+        modal.Parent = Window
+    )");
+    w.layout();
+
+    guiBridge::routePointer(motion(150, 120), w.window);
+    guiBridge::routePointer(button(SDL_BUTTON_LEFT, true, 150, 120), w.window);
+    guiBridge::routePointer(button(SDL_BUTTON_LEFT, false, 150, 120), w.window);
+    std::string out = LuaWindow::pump();
+
+    EXPECT_THAT(out, testing::Not(HasSubstr("Mouse")));
+}
