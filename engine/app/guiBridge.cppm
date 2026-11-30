@@ -84,8 +84,18 @@ ui::DrawList guiBridge::toPixels(ui::DrawList list, float density) {
         };
         c.radius *= density;
         c.textSize *= density;
-        for (int i = 0; i < 3; i++)
+        c.strokeWidth *= density;
+        if (c.clip)
+            c.clip = ui::Rect{
+                c.clip->x * density,
+                c.clip->y * density,
+                c.clip->w * density,
+                c.clip->h * density,
+            };
+        for (int i = 0; i < 3; i++) {
             c.rgba[i] = srgbToLinear(c.rgba[i]);
+            c.strokeRgba[i] = srgbToLinear(c.strokeRgba[i]);
+        }
     }
     return list;
 }

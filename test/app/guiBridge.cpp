@@ -169,6 +169,27 @@ TEST(GuiBridge, ToPixelsScalesAndLinearizes) {
     EXPECT_FLOAT_EQ(px[1].textSize, 24);
 }
 
+TEST(GuiBridge, ToPixelsScalesClipAndStroke) {
+    ui::DrawList list{
+        {.kind = ui::DrawKind::Rect,
+         .rect = {1, 2, 3, 4},
+         .strokeWidth = 1.5f,
+         .strokeRgba = {0.5f, 1.0f, 0.0f, 0.5f},
+         .clip = ui::Rect{5, 6, 7, 8}},
+        {.kind = ui::DrawKind::Image, .rect = {1, 1, 2, 2}, .image = "a.png"},
+    };
+
+    ui::DrawList px = guiBridge::toPixels(list, 2.0f);
+
+    EXPECT_FLOAT_EQ(px[0].strokeWidth, 3);
+    EXPECT_NEAR(px[0].strokeRgba[0], 0.2140f, 1e-3);
+    EXPECT_FLOAT_EQ(px[0].strokeRgba[1], 1.0f);
+    EXPECT_FLOAT_EQ(px[0].strokeRgba[3], 0.5f);
+    EXPECT_EQ(px[0].clip, (ui::Rect{10, 12, 14, 16}));
+    EXPECT_FALSE(px[1].clip.has_value());
+    EXPECT_EQ(px[1].image, "a.png");
+}
+
 TEST(GuiBridge, RoutesLeftButtonAndHover) {
     LuaWindow w;
     w.run(kButtonScript);

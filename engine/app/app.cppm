@@ -396,18 +396,43 @@ void app::app::drawOverlays() {
         for (const ui::DrawCmd& c : list) {
             glm::vec4 color(c.rgba[0], c.rgba[1], c.rgba[2], c.rgba[3]);
             glm::vec2 pos(c.rect.x, c.rect.y);
+            glm::vec2 size(c.rect.w, c.rect.h);
 
-            if (c.kind == ui::DrawKind::Rect)
-                renderer.drawRoundedRect(
-                    entry.target,
-                    pos,
-                    glm::vec2(c.rect.w, c.rect.h),
-                    color,
-                    c.radius
-                );
-            else
-                renderer.drawText(entry.target, c.text, pos, c.textSize, color);
+            std::optional<glm::vec4> clip;
+            if (c.clip)
+                clip = glm::vec4(c.clip->x, c.clip->y, c.clip->w, c.clip->h);
+            renderer.setClip(entry.target, clip);
+
+            switch (c.kind) {
+                case ui::DrawKind::Rect:
+                    renderer.drawRoundedRect(
+                        entry.target,
+                        pos,
+                        size,
+                        color,
+                        c.radius,
+                        c.strokeWidth,
+                        glm::vec4(
+                            c.strokeRgba[0],
+                            c.strokeRgba[1],
+                            c.strokeRgba[2],
+                            c.strokeRgba[3]
+                        )
+                    );
+                    break;
+                case ui::DrawKind::Image:
+                    renderer.drawImage(
+                        entry.target, c.image, pos, size, color, c.radius
+                    );
+                    break;
+                case ui::DrawKind::Text:
+                    renderer.drawText(
+                        entry.target, c.text, pos, c.textSize, color
+                    );
+                    break;
+            }
         }
+        renderer.setClip(entry.target, std::nullopt);
     }
 }
 
