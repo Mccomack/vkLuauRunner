@@ -8,14 +8,18 @@ import :taskScheduler;
 import :object.event;
 import :object.registry;
 import :object.window;
+import :object.dialog;
 import :object.instance.values;
 import ui;
 
 import std;
 
 export namespace luau::object {
-    // Instance, UDim, UDim2, Vector2, Color3 전역
-    void registerInstanceLibrary(lua_State* L);
+    // Instance와 값 타입 전역. dialogs는 State보다 오래 살아야 함
+    void registerInstanceLibrary(
+        lua_State* L,
+        DialogBackend* dialogs = nullptr
+    );
 
     // 메인 스레드. 창 논리 좌표, 마지막 layout 결과로 판정
     void guiPointerMoved(WindowObject& window, float x, float y);
@@ -27,18 +31,31 @@ export namespace luau::object {
     std::size_t instanceCountForTest(lua_State* L);
 }
 
+using luau::object::DialogFilter;
+using luau::object::FileDialogMode;
 using luau::object::GuiTree;
+using luau::object::MessageDialogKind;
 using luau::object::WindowObject;
 
 namespace {
-    enum class Class { ScreenGui, Frame, TextLabel, TextButton, UICorner };
+    enum class Class {
+        ScreenGui,
+        Frame,
+        TextLabel,
+        TextButton,
+        UICorner,
+        FileDialog,
+        MessageDialog
+    };
 
-    constexpr std::array<const char*, 5> kClassNames{
+    constexpr std::array<const char*, 7> kClassNames{
         "ScreenGui",
         "Frame",
         "TextLabel",
         "TextButton",
-        "UICorner"
+        "UICorner",
+        "FileDialog",
+        "MessageDialog"
     };
 
     const char* nameOf(Class c) {
@@ -54,6 +71,14 @@ namespace {
         return c == Class::TextLabel || c == Class::TextButton;
     }
 
+    bool isDialog(Class c) {
+        return c == Class::FileDialog || c == Class::MessageDialog;
+    }
+
+    bool hasNode(Class c) {
+        return c != Class::UICorner && !isDialog(c);
+    }
+
     struct Context;
 
     struct ButtonEvents {
@@ -65,6 +90,27 @@ namespace {
         luau::Event activated;
     };
 
+    struct DialogProps {
+        std::string title;
+        FileDialogMode mode = FileDialogMode::Open;
+        bool allowMultiple = false;
+        std::string defaultPath;
+        std::vector<DialogFilter> filters;
+        std::string message;
+        MessageDialogKind kind = MessageDialogKind::Info;
+        std::vector<std::string> buttons{"OK"};
+        // 1부터
+        int defaultButton = 1;
+    };
+
+    struct Dialog {
+        DialogProps props;
+        bool showing = false;
+        luau::Event selected;
+        luau::Event canceled;
+        luau::Event result;
+    };
+
     struct Inst {
         Context* ctx = nullptr;
         Class cls = Class::Frame;
@@ -73,7 +119,7 @@ namespace {
         // ScreenGui가 창에 붙었을 때만
         WindowObject* window = nullptr;
         std::vector<Inst*> children;
-        // UICorner만 null
+        // UICorner와 대화상자는 null
         GuiTree* tree = nullptr;
         ui::NodeId node;
         ui::UDim corner{0.0f, 8.0f};
@@ -88,6 +134,7 @@ namespace {
         luau::Event destroying;
         luau::Event changed;
         std::unique_ptr<ButtonEvents> button;
+        std::unique_ptr<Dialog> dialog;
 
         template <typename F>
         void forEachEvent(F&& f) {
@@ -103,6 +150,11 @@ namespace {
                 f(button->leave);
                 f(button->activated);
             }
+            if (dialog) {
+                f(dialog->selected);
+                f(dialog->canceled);
+                f(dialog->result);
+            }
         }
     };
 
@@ -115,6 +167,7 @@ namespace {
         bool closed = false;
         bool sweepPosted = false;
         std::vector<WindowObject*> windows;
+        luau::object::DialogBackend* dialogs = nullptr;
     };
 
     // 정적 소멸 순서 문제 회피로 해제 안 함
@@ -239,8 +292,10 @@ namespace {
         i.name = nameOf(cls);
         if (cls == Class::TextButton)
             i.button = std::make_unique<ButtonEvents>();
+        if (isDialog(cls))
+            i.dialog = std::make_unique<Dialog>();
 
-        if (cls != Class::UICorner) {
+        if (hasNode(cls)) {
             std::scoped_lock lock(c.detached.mutex);
             ui::NodeId n = c.detached.tree.create(kindOf(cls));
             ui::Node& node = c.detached.tree.node(n);
@@ -606,16 +661,21 @@ namespace {
                         i.name.c_str(),
                         np->name.c_str()
                     );
-            if (i.cls == Class::ScreenGui)
+            if (i.cls == Class::ScreenGui || isDialog(i.cls))
                 luaL_error(
-                    L, "ScreenGui can only be parented to a Window or nil"
+                    L,
+                    "%s can only be parented to a Window or nil",
+                    nameOf(i.cls)
                 );
-            if (np->cls == Class::UICorner)
-                luaL_error(L, "UICorner cannot have children");
+            if (np->cls == Class::UICorner || isDialog(np->cls))
+                luaL_error(L, "%s cannot have children", nameOf(np->cls));
         }
         if (nw) {
-            if (i.cls != Class::ScreenGui)
-                luaL_error(L, "only a ScreenGui can be parented to a Window");
+            if (i.cls != Class::ScreenGui && !isDialog(i.cls))
+                luaL_error(
+                    L,
+                    "only a ScreenGui or a dialog can be parented to a Window"
+                );
             if (nw->guiClosed())
                 luaL_error(L, "the Window is closed");
         }
@@ -840,6 +900,8 @@ namespace {
         return nullptr;
     }
 
+    luau::Event* findDialogEvent(Inst& i, std::string_view key);
+
     luau::Event* findEvent(Inst& i, std::string_view key) {
         if (key == "ChildAdded")
             return &i.childAdded;
@@ -850,7 +912,7 @@ namespace {
         if (key == "Changed")
             return &i.changed;
         if (!i.button)
-            return nullptr;
+            return findDialogEvent(i, key);
         if (key == "MouseButton1Click")
             return &i.button->click;
         if (key == "MouseButton1Down")
@@ -863,6 +925,20 @@ namespace {
             return &i.button->leave;
         if (key == "Activated")
             return &i.button->activated;
+        return nullptr;
+    }
+
+    luau::Event* findDialogEvent(Inst& i, std::string_view key) {
+        if (!i.dialog)
+            return nullptr;
+        if (i.cls == Class::FileDialog) {
+            if (key == "Selected")
+                return &i.dialog->selected;
+            if (key == "Canceled")
+                return &i.dialog->canceled;
+        } else if (key == "Result") {
+            return &i.dialog->result;
+        }
         return nullptr;
     }
 
@@ -880,6 +956,213 @@ namespace {
             L, "'%s' is not a valid member of %s", k.c_str(), nameOf(i.cls)
         );
         std::unreachable();
+    }
+
+    constexpr std::array<const char*, 3> kModeNames{"Open", "Save", "Folder"};
+    constexpr std::array<const char*, 3> kKindNames{"Info", "Warning", "Error"};
+    constexpr int kMaxFilters = 32;
+    constexpr int kMaxButtons = 16;
+
+    template <typename E, std::size_t N>
+    E checkName(
+        lua_State* L,
+        int idx,
+        const std::array<const char*, N>& names,
+        const char* message
+    ) {
+        std::string_view s = luaL_checkstring(L, idx);
+        for (std::size_t k = 0; k < N; ++k)
+            if (s == names[k])
+                return static_cast<E>(k);
+        luaL_error(L, "%s", message);
+        std::unreachable();
+    }
+
+    std::string checkString(lua_State* L, int idx) {
+        std::size_t len;
+        const char* s = luaL_checklstring(L, idx, &len);
+        return {s, len};
+    }
+
+    // 확장자를 ;로 이은 것 또는 "*"
+    bool validPattern(std::string_view p) {
+        if (p == "*")
+            return true;
+        if (p.empty())
+            return false;
+        for (auto part : std::views::split(p, ';')) {
+            if (std::ranges::empty(part))
+                return false;
+            for (char ch : part)
+                if (!std::isalnum(static_cast<unsigned char>(ch)) &&
+                    ch != '-' && ch != '_' && ch != '.')
+                    return false;
+        }
+        return true;
+    }
+
+    std::string fieldString(lua_State* L, int t, const char* field, int n) {
+        lua_getfield(L, t, field);
+        if (lua_type(L, -1) != LUA_TSTRING)
+            luaL_error(L, "Filters[%d].%s must be a string", n, field);
+        std::size_t len;
+        const char* s = lua_tolstring(L, -1, &len);
+        std::string out(s, len);
+        lua_pop(L, 1);
+        return out;
+    }
+
+    std::vector<DialogFilter> checkFilters(lua_State* L, int idx) {
+        luaL_checktype(L, idx, LUA_TTABLE);
+        int n = lua_objlen(L, idx);
+        if (n > kMaxFilters)
+            luaL_error(L, "Filters can have at most %d entries", kMaxFilters);
+        std::vector<DialogFilter> out;
+        for (int k = 1; k <= n; ++k) {
+            lua_rawgeti(L, idx, k);
+            if (!lua_istable(L, -1))
+                luaL_error(L, "Filters[%d] must be a table", k);
+            int t = lua_gettop(L);
+            DialogFilter f{
+                fieldString(L, t, "Name", k),
+                fieldString(L, t, "Pattern", k)
+            };
+            if (!validPattern(f.pattern))
+                luaL_error(
+                    L,
+                    "Filters[%d].Pattern must be extensions joined by ';' "
+                    "or \"*\"",
+                    k
+                );
+            out.push_back(std::move(f));
+            lua_pop(L, 1);
+        }
+        return out;
+    }
+
+    std::vector<std::string> checkButtons(lua_State* L, int idx) {
+        luaL_checktype(L, idx, LUA_TTABLE);
+        int n = lua_objlen(L, idx);
+        if (n < 1 || n > kMaxButtons)
+            luaL_error(L, "Buttons must have 1 to %d entries", kMaxButtons);
+        std::vector<std::string> out;
+        for (int k = 1; k <= n; ++k) {
+            lua_rawgeti(L, idx, k);
+            if (lua_type(L, -1) != LUA_TSTRING)
+                luaL_error(L, "Buttons[%d] must be a string", k);
+            out.push_back(checkString(L, -1));
+            lua_pop(L, 1);
+        }
+        return out;
+    }
+
+    void pushStrings(lua_State* L, const std::vector<std::string>& v) {
+        lua_createtable(L, static_cast<int>(v.size()), 0);
+        for (std::size_t k = 0; k < v.size(); ++k) {
+            pushString(L, v[k]);
+            lua_rawseti(L, -2, static_cast<int>(k + 1));
+        }
+    }
+
+    // Event::fire가 ADL로 찾음
+    struct PathList {
+        std::vector<std::string> paths;
+    };
+
+    void pushArg(lua_State* L, const PathList& p) {
+        pushStrings(L, p.paths);
+    }
+
+    bool isFileProp(std::string_view key) {
+        return key == "Mode" || key == "AllowMultiple" ||
+               key == "DefaultPath" || key == "Filters";
+    }
+
+    bool isMessageProp(std::string_view key) {
+        return key == "Message" || key == "Kind" || key == "Buttons" ||
+               key == "DefaultButton";
+    }
+
+    bool hasDialogProp(Inst& i, std::string_view key) {
+        if (!i.dialog)
+            return false;
+        if (key == "Title")
+            return true;
+        return i.cls == Class::FileDialog ? isFileProp(key)
+                                          : isMessageProp(key);
+    }
+
+    void getDialogProp(
+        lua_State* L,
+        const DialogProps& d,
+        std::string_view key
+    ) {
+        if (key == "Title")
+            pushString(L, d.title);
+        else if (key == "Mode")
+            lua_pushstring(L, kModeNames[static_cast<std::size_t>(d.mode)]);
+        else if (key == "AllowMultiple")
+            lua_pushboolean(L, d.allowMultiple);
+        else if (key == "DefaultPath")
+            pushString(L, d.defaultPath);
+        else if (key == "Filters") {
+            lua_createtable(L, static_cast<int>(d.filters.size()), 0);
+            for (std::size_t k = 0; k < d.filters.size(); ++k) {
+                lua_createtable(L, 0, 2);
+                pushString(L, d.filters[k].name);
+                lua_setfield(L, -2, "Name");
+                pushString(L, d.filters[k].pattern);
+                lua_setfield(L, -2, "Pattern");
+                lua_rawseti(L, -2, static_cast<int>(k + 1));
+            }
+        } else if (key == "Message")
+            pushString(L, d.message);
+        else if (key == "Kind")
+            lua_pushstring(L, kKindNames[static_cast<std::size_t>(d.kind)]);
+        else if (key == "Buttons")
+            pushStrings(L, d.buttons);
+        else
+            lua_pushinteger(L, d.defaultButton);
+    }
+
+    // 값이 바뀌면 true
+    bool setDialogProp(lua_State* L, DialogProps& d, std::string_view key) {
+        if (key == "Title")
+            return assign(d.title, checkString(L, 3));
+        if (key == "Mode")
+            return assign(
+                d.mode, checkName<FileDialogMode>(
+                    L,
+                    3,
+                    kModeNames,
+                    "Mode must be \"Open\", \"Save\" or \"Folder\""
+                )
+            );
+        if (key == "AllowMultiple")
+            return assign(d.allowMultiple, checkBool(L, 3));
+        if (key == "DefaultPath")
+            return assign(d.defaultPath, checkString(L, 3));
+        if (key == "Filters")
+            return assign(d.filters, checkFilters(L, 3));
+        if (key == "Message")
+            return assign(d.message, checkString(L, 3));
+        if (key == "Kind")
+            return assign(
+                d.kind, checkName<MessageDialogKind>(
+                    L,
+                    3,
+                    kKindNames,
+                    "Kind must be \"Info\", \"Warning\" or \"Error\""
+                )
+            );
+        if (key == "Buttons")
+            return assign(d.buttons, checkButtons(L, 3));
+        double v = luaL_checknumber(L, 3);
+        if (v != std::trunc(v) || !(v >= 1 && v <= kMaxButtons))
+            luaL_error(
+                L, "DefaultButton must be an integer from 1 to %d", kMaxButtons
+            );
+        return assign(d.defaultButton, static_cast<int>(v));
     }
 
     // upvalue 1: 메서드 테이블. Name과 ClassName은 파괴 뒤에도 읽힘
@@ -911,6 +1194,10 @@ namespace {
         }
         if (i.cls == Class::UICorner && key == "CornerRadius") {
             luau::object::pushUDim(L, i.corner);
+            return 1;
+        }
+        if (hasDialogProp(i, key)) {
+            getDialogProp(L, i.dialog->props, key);
             return 1;
         }
 
@@ -968,6 +1255,11 @@ namespace {
             }
             return 0;
         }
+        if (hasDialogProp(i, key)) {
+            if (setDialogProp(L, i.dialog->props, key))
+                i.changed.fire(std::string(key));
+            return 0;
+        }
         if (key == "ClassName")
             luaL_error(L, "property 'ClassName' is read-only");
         if (findEvent(i, key))
@@ -999,6 +1291,8 @@ namespace {
         Inst& n = newInst(c, src.cls);
         n.name = src.name;
         n.corner = src.corner;
+        if (src.dialog)
+            n.dialog->props = src.dialog->props;
         if (src.tree) {
             ui::Node data = withNode(src, [](const ui::Node& d) { return d; });
             withNode(n, [&](ui::Node& d) { d = std::move(data); });
@@ -1062,7 +1356,7 @@ namespace {
         if (name == nameOf(cls) || name == "Instance")
             return true;
         if (name == "GuiBase2d")
-            return cls != Class::UICorner;
+            return hasNode(cls);
         if (name == "LayerCollector")
             return cls == Class::ScreenGui;
         if (name == "GuiObject")
@@ -1106,6 +1400,97 @@ namespace {
         return 1;
     }
 
+    // done이 다른 스레드에서 와도 결과는 메인 스레드의 drain에서 처리
+    template <typename F>
+    auto deliverer(Inst& i) {
+        return [weak = i.ctx->weak_from_this(),
+                inst = &i,
+                main = i.ctx->main,
+                once = std::make_shared<std::atomic_flag>()](F fire) {
+            if (once->test_and_set())
+                return;
+            luau::TaskScheduler::getInstance().post(
+                [weak, inst, fire = std::move(fire)] {
+                    auto ctx = weak.lock();
+                    if (!ctx || ctx->closed)
+                        return;
+                    inst->dialog->showing = false;
+                    inst->pins--;
+                    if (!inst->destroyed)
+                        fire(*inst->dialog);
+                    requestSweep(*ctx);
+                },
+                main
+            );
+        };
+    }
+
+    void showFile(Inst& i, luau::object::DialogBackend& backend) {
+        const DialogProps& d = i.dialog->props;
+        luau::object::FileDialogRequest r{
+            d.mode, d.title, d.defaultPath, d.allowMultiple, d.filters, i.window
+        };
+        using Paths = std::optional<std::vector<std::string>>;
+        auto deliver = deliverer<std::function<void(Dialog&)>>(i);
+        backend.showFile(r, [deliver](Paths paths) {
+            deliver([paths = std::move(paths)](Dialog& dl) {
+                if (paths)
+                    dl.selected.fire(PathList{*paths});
+                else
+                    dl.canceled.fire();
+            });
+        });
+    }
+
+    void showMessage(Inst& i, luau::object::DialogBackend& backend) {
+        const DialogProps& d = i.dialog->props;
+        luau::object::MessageDialogRequest r{
+            d.title, d.message, d.kind, d.buttons, d.defaultButton - 1, i.window
+        };
+        auto deliver = deliverer<std::function<void(Dialog&)>>(i);
+        backend.showMessage(r, [deliver, labels = d.buttons](int index) {
+            deliver([index, labels](Dialog& dl) {
+                if (index >= 0 && index < static_cast<int>(labels.size()))
+                    dl.result.fire(index + 1, labels[index]);
+                else
+                    dl.result.fire(0, std::string());
+            });
+        });
+    }
+
+    // 보이는 동안 pin으로 수거 막음. backend는 던지지 않아야 함
+    int lShow(lua_State* L) {
+        Inst& i = checkLive(L, 1);
+        luau::object::DialogBackend* backend = i.ctx->dialogs;
+        if (!backend)
+            luaL_error(L, "dialogs are not supported in this build");
+        if (i.dialog->showing)
+            luaL_error(
+                L, "%s '%s' is already showing", nameOf(i.cls), i.name.c_str()
+            );
+        const DialogProps& d = i.dialog->props;
+        int buttons = static_cast<int>(d.buttons.size());
+        if (i.cls == Class::MessageDialog && d.defaultButton > buttons)
+            luaL_error(
+                L,
+                "DefaultButton %d is out of range (%d buttons)",
+                d.defaultButton,
+                buttons
+            );
+
+        i.dialog->showing = true;
+        i.pins++;
+        if (i.cls == Class::FileDialog)
+            showFile(i, *backend);
+        else
+            showMessage(i, *backend);
+        return 0;
+    }
+
+    constexpr luau::funcRegInfo kDialogMethods[] = {
+        {"Show", luau::SecurityType::eDefault, lShow},
+    };
+
     constexpr luau::funcRegInfo kMethods[] = {
         {"Destroy", luau::SecurityType::eDefault, lDestroy},
         {"Clone", luau::SecurityType::eDefault, lClone},
@@ -1122,12 +1507,15 @@ namespace {
             return;
 
         lua_newtable(L);
-        for (const luau::funcRegInfo& f : kMethods) {
+        auto add = [L](const luau::funcRegInfo& f) {
             lua_pushinteger(L, static_cast<int>(f.reqLevel));
             lua_pushcfunction(L, f.func, f.name.data());
             lua_pushcclosure(L, &luau::securityWrapper, f.name.data(), 2);
             lua_setfield(L, -2, f.name.data());
-        }
+        };
+        std::ranges::for_each(kMethods, add);
+        if (isDialog(cls))
+            std::ranges::for_each(kDialogMethods, add);
         lua_setreadonly(L, -1, true);
         lua_pushvalue(L, -1);
         lua_pushcclosure(L, instIndex, "__index", 1);
@@ -1166,8 +1554,13 @@ namespace {
     }
 }
 
-void luau::object::registerInstanceLibrary(lua_State* L) {
+void luau::object::registerInstanceLibrary(
+    lua_State* L,
+    DialogBackend* dialogs
+) {
     registerValueTypes(L);
+    if (dialogs)
+        contextFor(L).dialogs = dialogs;
 
     static constexpr funcRegInfo kLib[] = {
         {"new", SecurityType::eDefault, lNew},

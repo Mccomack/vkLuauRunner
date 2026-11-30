@@ -12,6 +12,7 @@ export import :object.globalShortcut;
 export import :object.power;
 export import :object.tray;
 export import :object.notification;
+export import :object.dialog;
 export import :object.instance;
 export import :object.instance.values;
 import :common;

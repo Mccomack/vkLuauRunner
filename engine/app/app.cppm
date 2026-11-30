@@ -23,6 +23,7 @@ import luauPowerImpl;
 import notify;
 import desktopServices;
 import guiBridge;
+import sdlDialogBackend;
 import ui;
 
 import osinfo;
@@ -44,6 +45,8 @@ export namespace app {
         std::unique_ptr<menu::Backend> menu;
         std::unique_ptr<notify::Backend> notify;
         std::unique_ptr<globalshortcut::Backend> shortcuts;
+        // 비면 SDL 구현
+        std::unique_ptr<luau::object::DialogBackend> dialogs;
     };
 }
 
@@ -79,6 +82,8 @@ class app::app {
 
     // entries보다 오래 살아야 함
     std::unique_ptr<menu::Backend> menus;
+    // luaState보다 오래 살아야 함
+    std::unique_ptr<luau::object::DialogBackend> dialogs;
 
     // 창은 전부 스크립트가 만듦. 닫힌 창의 객체는 State가 끝날 때까지 남김:
     // 스크립트가 핸들을 쥐고 있음. luaState보다 먼저 선언 (종료 훅)
@@ -138,6 +143,7 @@ class app::app {
             f(*win, *obj);
     }
 
+    SDL_Window* sdlWindowOf(luau::object::WindowObject* object);
     luau::object::WindowObject& createWindow(
         const luau::object::WindowObject::Spec& spec
     );
@@ -184,6 +190,13 @@ class app::app {
               backends.menu ? std::move(backends.menu)
                             : std::make_unique<menu::NullBackend>()
           ),
+          dialogs(
+              backends.dialogs
+                  ? std::move(backends.dialogs)
+                  : std::make_unique<SdlDialogBackend>([this](auto* object) {
+                        return sdlWindowOf(object);
+                    })
+          ),
           shortcutBackend(
               backends.shortcuts
                   ? std::move(backends.shortcuts)
@@ -213,7 +226,7 @@ class app::app {
         desktop.install(*luaState);
 
         luau::object::WindowObject::registerLibrary(*luaState);
-        luau::object::registerInstanceLibrary(*luaState);
+        luau::object::registerInstanceLibrary(*luaState, dialogs.get());
         luau::object::WindowObject::setFactory([this](const auto& spec) -> auto& {
             return createWindow(spec);
         });
@@ -278,6 +291,14 @@ luau::object::WindowObject& app::app::createWindow(
     everHadWindow = true;
 
     return s.object;
+}
+
+SDL_Window* app::app::sdlWindowOf(luau::object::WindowObject* object) {
+    std::scoped_lock lock(entriesMutex);
+    for (Entry& s : entries)
+        if (&s.object == object && s.window && !s.closing)
+            return *s.window;
+    return nullptr;
 }
 
 void app::app::onMenuClick(SDL_WindowID window, int tag) {
