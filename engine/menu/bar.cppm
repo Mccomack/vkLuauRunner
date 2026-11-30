@@ -34,6 +34,8 @@ export namespace menu {
         float textSize = 0;
         Color color;
         std::string text;
+        // 사각형 모서리(논리 px)
+        float radius = 0;
     };
 
     struct Theme {

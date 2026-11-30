@@ -24,11 +24,21 @@ export namespace graphic::text {
         glm::vec2 pos;
         glm::vec2 uv;
         glm::vec4 color;
+        // 사각형 중심 기준(px)
+        glm::vec2 local{0.0f};
+        glm::vec2 halfSize{0.0f};
+        // 음수면 SDF 없이 아틀라스 샘플(글자)
+        float radius = GLYPH_RADIUS;
+
+        static constexpr float GLYPH_RADIUS = -1.0f;
 
         static vk::VertexInputBindingDescription getBindingDescription();
-        static std::array<vk::VertexInputAttributeDescription, 3>
+        static std::array<vk::VertexInputAttributeDescription, 6>
         getAttributeDescriptions();
     };
+
+    // 음수, NaN은 0. 짧은 변의 절반을 넘지 않음
+    float clampCornerRadius(glm::vec2 size, float radius);
 
     struct PushConstants {
         glm::vec2 screenSize;
@@ -88,6 +98,15 @@ export namespace graphic::text {
             glm::vec2 pos,
             glm::vec2 size,
             glm::vec4 color
+        );
+
+        // 반지름이 0보다 크면 안티앨리어싱 가장자리용으로 쿼드를 1px 넓힘
+        static void layoutRoundedRect(
+            std::vector<TextVertex>& vertices,
+            glm::vec2 pos,
+            glm::vec2 size,
+            glm::vec4 color,
+            float radius
         );
     };
 
@@ -152,6 +171,12 @@ export namespace graphic::text {
 
         // 글자와 같은 목록에 쌓여서 그린 순서대로 겹침
         void drawRect(glm::vec2 pos, glm::vec2 size, glm::vec4 color);
+        void drawRoundedRect(
+            glm::vec2 pos,
+            glm::vec2 size,
+            glm::vec4 color,
+            float radius
+        );
 
         void clear() { vertices.clear(); }
 
@@ -229,7 +254,7 @@ graphic::text::TextVertex::getBindingDescription() {
     };
 }
 
-std::array<vk::VertexInputAttributeDescription, 3>
+std::array<vk::VertexInputAttributeDescription, 6>
 graphic::text::TextVertex::getAttributeDescriptions() {
     return {
         vk::VertexInputAttributeDescription{
@@ -249,6 +274,24 @@ graphic::text::TextVertex::getAttributeDescriptions() {
             .binding = 0,
             .format = vk::Format::eR32G32B32A32Sfloat,
             .offset = offsetof(TextVertex, color)
+        },
+        vk::VertexInputAttributeDescription{
+            .location = 3,
+            .binding = 0,
+            .format = vk::Format::eR32G32Sfloat,
+            .offset = offsetof(TextVertex, local)
+        },
+        vk::VertexInputAttributeDescription{
+            .location = 4,
+            .binding = 0,
+            .format = vk::Format::eR32G32Sfloat,
+            .offset = offsetof(TextVertex, halfSize)
+        },
+        vk::VertexInputAttributeDescription{
+            .location = 5,
+            .binding = 0,
+            .format = vk::Format::eR32Sfloat,
+            .offset = offsetof(TextVertex, radius)
         },
     };
 }
@@ -321,11 +364,31 @@ std::vector<unsigned char> graphic::text::GlyphAtlas::bakeAtlas(
     return pixels;
 }
 
+float graphic::text::clampCornerRadius(glm::vec2 size, float radius) {
+    const float limit =
+        std::max(0.0f, std::min(std::abs(size.x), std::abs(size.y)) * 0.5f);
+
+    if (!(radius > 0.0f))
+        return 0.0f;
+
+    return std::min(radius, limit);
+}
+
 void graphic::text::GlyphAtlas::layoutRect(
     std::vector<TextVertex>& vertices,
     glm::vec2 pos,
     glm::vec2 size,
     glm::vec4 color
+) {
+    layoutRoundedRect(vertices, pos, size, color, 0.0f);
+}
+
+void graphic::text::GlyphAtlas::layoutRoundedRect(
+    std::vector<TextVertex>& vertices,
+    glm::vec2 pos,
+    glm::vec2 size,
+    glm::vec4 color,
+    float radius
 ) {
     if (vertices.size() / 4 >= MAX_QUADS)
         return;
@@ -334,10 +397,22 @@ void graphic::text::GlyphAtlas::layoutRect(
     const float c = (ATLAS_SIZE - SOLID_SIZE * 0.5f) / ATLAS_SIZE;
     const glm::vec2 uv(c, c);
 
-    vertices.push_back({pos, uv, color});
-    vertices.push_back({pos + glm::vec2(size.x, 0.0f), uv, color});
-    vertices.push_back({pos + size, uv, color});
-    vertices.push_back({pos + glm::vec2(0.0f, size.y), uv, color});
+    const float r = clampCornerRadius(size, radius);
+    const float pad = r > 0.0f ? 1.0f : 0.0f;
+
+    const glm::vec2 half = glm::abs(size) * 0.5f;
+    const glm::vec2 lo = glm::min(pos, pos + size) - pad;
+    const glm::vec2 hi = glm::max(pos, pos + size) + pad;
+    const glm::vec2 center = (lo + hi) * 0.5f;
+
+    auto push = [&](glm::vec2 p) {
+        vertices.push_back({p, uv, color, p - center, half, r});
+    };
+
+    push(lo);
+    push({hi.x, lo.y});
+    push(hi);
+    push({lo.x, hi.y});
 }
 
 void graphic::text::Renderer::createAtlasImage(
@@ -829,6 +904,15 @@ void graphic::text::Renderer::drawRect(
     glm::vec4 color
 ) {
     GlyphAtlas::layoutRect(vertices, pos, size, color);
+}
+
+void graphic::text::Renderer::drawRoundedRect(
+    glm::vec2 pos,
+    glm::vec2 size,
+    glm::vec4 color,
+    float radius
+) {
+    GlyphAtlas::layoutRoundedRect(vertices, pos, size, color, radius);
 }
 
 glm::vec2 graphic::text::Renderer::measure(
