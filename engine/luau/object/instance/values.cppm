@@ -79,7 +79,11 @@ namespace {
         return {k, len};
     }
 
-    [[noreturn]] void badMember(lua_State* L, std::string_view key, const char* type) {
+    [[noreturn]] void badMember(
+        lua_State* L,
+        std::string_view key,
+        const char* type
+    ) {
         std::string k(key);
         luaL_error(L, "'%s' is not a valid member of %s", k.c_str(), type);
         std::unreachable();
@@ -293,7 +297,9 @@ namespace {
     template <typename T>
     void pushValue(lua_State* L, const T& v) {
         std::construct_at(
-            static_cast<T*>(lua_newuserdatatagged(L, sizeof(T), Traits<T>::kTag)),
+            static_cast<T*>(
+                lua_newuserdatatagged(L, sizeof(T), Traits<T>::kTag)
+            ),
             v
         );
         pushMeta<T>(L);
@@ -309,7 +315,9 @@ namespace {
         if (toValue<ui::UDim>(L, 1)) {
             pushValue(
                 L,
-                ui::UDim2{checkValue<ui::UDim>(L, 1), checkValue<ui::UDim>(L, 2)}
+                ui::UDim2{
+                    checkValue<ui::UDim>(L, 1), checkValue<ui::UDim>(L, 2)
+                }
             );
             return 1;
         }
@@ -372,12 +380,24 @@ namespace {
 
         ui::Color c;
         switch (sector) {
-            case 0: c = {v, t, p}; break;
-            case 1: c = {q, v, p}; break;
-            case 2: c = {p, v, t}; break;
-            case 3: c = {p, q, v}; break;
-            case 4: c = {t, p, v}; break;
-            default: c = {v, p, q}; break;
+            case 0:
+                c = {v, t, p};
+                break;
+            case 1:
+                c = {q, v, p};
+                break;
+            case 2:
+                c = {p, v, t};
+                break;
+            case 3:
+                c = {p, q, v};
+                break;
+            case 4:
+                c = {t, p, v};
+                break;
+            default:
+                c = {v, p, q};
+                break;
         }
         pushValue(L, c);
         return 1;
@@ -417,8 +437,7 @@ namespace {
             luaL_error(L, "Color3.fromHex: invalid hex color");
 
         pushValue(
-            L,
-            ui::Color{rgb[0] / 255.0f, rgb[1] / 255.0f, rgb[2] / 255.0f}
+            L, ui::Color{rgb[0] / 255.0f, rgb[1] / 255.0f, rgb[2] / 255.0f}
         );
         return 1;
     }

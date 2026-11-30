@@ -34,7 +34,11 @@ namespace {
     enum class Class { ScreenGui, Frame, TextLabel, TextButton, UICorner };
 
     constexpr std::array<const char*, 5> kClassNames{
-        "ScreenGui", "Frame", "TextLabel", "TextButton", "UICorner"
+        "ScreenGui",
+        "Frame",
+        "TextLabel",
+        "TextButton",
+        "UICorner"
     };
 
     const char* nameOf(Class c) {
@@ -115,7 +119,8 @@ namespace {
 
     // 정적 소멸 순서 문제 회피로 해제 안 함
     std::unordered_map<lua_State*, std::shared_ptr<Context>>& contexts() {
-        static auto* m = new std::unordered_map<lua_State*, std::shared_ptr<Context>>;
+        static auto* m =
+            new std::unordered_map<lua_State*, std::shared_ptr<Context>>;
         return *m;
     }
 
@@ -520,7 +525,9 @@ namespace {
     Inst& checkLive(lua_State* L, int idx) {
         Inst& i = checkInst(L, idx);
         if (i.destroyed)
-            luaL_error(L, "%s '%s' has been destroyed", nameOf(i.cls), i.name.c_str());
+            luaL_error(
+                L, "%s '%s' has been destroyed", nameOf(i.cls), i.name.c_str()
+            );
         return i;
     }
 
@@ -600,7 +607,9 @@ namespace {
                         np->name.c_str()
                     );
             if (i.cls == Class::ScreenGui)
-                luaL_error(L, "ScreenGui can only be parented to a Window or nil");
+                luaL_error(
+                    L, "ScreenGui can only be parented to a Window or nil"
+                );
             if (np->cls == Class::UICorner)
                 luaL_error(L, "UICorner cannot have children");
         }
@@ -636,7 +645,9 @@ namespace {
             return ui::AlignX::Center;
         if (s == "Right")
             return ui::AlignX::Right;
-        luaL_error(L, "TextXAlignment must be \"Left\", \"Center\" or \"Right\"");
+        luaL_error(
+            L, "TextXAlignment must be \"Left\", \"Center\" or \"Right\""
+        );
         std::unreachable();
     }
 
@@ -648,7 +659,9 @@ namespace {
             return ui::AlignY::Center;
         if (s == "Bottom")
             return ui::AlignY::Bottom;
-        luaL_error(L, "TextYAlignment must be \"Top\", \"Center\" or \"Bottom\"");
+        luaL_error(
+            L, "TextYAlignment must be \"Top\", \"Center\" or \"Bottom\""
+        );
         std::unreachable();
     }
 
@@ -690,70 +703,100 @@ namespace {
     }
 
     constexpr NodeProp kNodeProps[] = {
-        {"Position", Group::GuiObject,
-         [](lua_State* L, const ui::Node& n) { luau::object::pushUDim2(L, n.position); },
+        {"Position",
+         Group::GuiObject,
+         [](lua_State* L, const ui::Node& n) {
+             luau::object::pushUDim2(L, n.position);
+         },
          [](lua_State* L, ui::Node& n, int i) {
              return assign(n.position, luau::object::checkUDim2(L, i));
          }},
-        {"Size", Group::GuiObject,
-         [](lua_State* L, const ui::Node& n) { luau::object::pushUDim2(L, n.size); },
+        {"Size",
+         Group::GuiObject,
+         [](lua_State* L, const ui::Node& n) {
+             luau::object::pushUDim2(L, n.size);
+         },
          [](lua_State* L, ui::Node& n, int i) {
              return assign(n.size, luau::object::checkUDim2(L, i));
          }},
-        {"AnchorPoint", Group::GuiObject,
-         [](lua_State* L, const ui::Node& n) { luau::object::pushVector2(L, n.anchorPoint); },
+        {"AnchorPoint",
+         Group::GuiObject,
+         [](lua_State* L, const ui::Node& n) {
+             luau::object::pushVector2(L, n.anchorPoint);
+         },
          [](lua_State* L, ui::Node& n, int i) {
              return assign(n.anchorPoint, luau::object::checkVector2(L, i));
          }},
-        {"BackgroundColor3", Group::GuiObject,
-         [](lua_State* L, const ui::Node& n) { luau::object::pushColor3(L, n.backgroundColor); },
+        {"BackgroundColor3",
+         Group::GuiObject,
+         [](lua_State* L, const ui::Node& n) {
+             luau::object::pushColor3(L, n.backgroundColor);
+         },
          [](lua_State* L, ui::Node& n, int i) {
              return assign(n.backgroundColor, luau::object::checkColor3(L, i));
          }},
-        {"BackgroundTransparency", Group::GuiObject,
-         [](lua_State* L, const ui::Node& n) { lua_pushnumber(L, n.backgroundTransparency); },
+        {"BackgroundTransparency",
+         Group::GuiObject,
+         [](lua_State* L, const ui::Node& n) {
+             lua_pushnumber(L, n.backgroundTransparency);
+         },
          [](lua_State* L, ui::Node& n, int i) {
              return assign(n.backgroundTransparency, checkNumber(L, i));
          }},
-        {"Visible", Group::GuiObject,
+        {"Visible",
+         Group::GuiObject,
          [](lua_State* L, const ui::Node& n) { lua_pushboolean(L, n.visible); },
-         [](lua_State* L, ui::Node& n, int i) { return assign(n.visible, checkBool(L, i)); }},
-        {"ZIndex", Group::GuiObject,
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.visible, checkBool(L, i));
+         }},
+        {"ZIndex",
+         Group::GuiObject,
          [](lua_State* L, const ui::Node& n) { lua_pushinteger(L, n.zIndex); },
          [](lua_State* L, ui::Node& n, int i) {
              double d = luaL_checknumber(L, i);
-             if (d != std::trunc(d) || !(d >= -2147483648.0 && d < 2147483648.0))
+             if (d != std::trunc(d) ||
+                 !(d >= -2147483648.0 && d < 2147483648.0))
                  luaL_error(L, "ZIndex must be an integer");
              return assign(n.zIndex, static_cast<int>(d));
          }},
-        {"AbsolutePosition", Group::GuiObject,
+        {"AbsolutePosition",
+         Group::GuiObject,
          [](lua_State* L, const ui::Node& n) {
              luau::object::pushVector2(L, ui::Vec2{n.abs.x, n.abs.y});
          },
          nullptr},
-        {"AbsoluteSize", Group::GuiObject,
+        {"AbsoluteSize",
+         Group::GuiObject,
          [](lua_State* L, const ui::Node& n) {
              luau::object::pushVector2(L, ui::Vec2{n.abs.w, n.abs.h});
          },
          nullptr},
-        {"Text", Group::Text,
+        {"Text",
+         Group::Text,
          [](lua_State* L, const ui::Node& n) { pushString(L, n.text); },
          [](lua_State* L, ui::Node& n, int i) {
              std::size_t len;
              const char* s = luaL_checklstring(L, i, &len);
              return assign(n.text, std::string(s, len));
          }},
-        {"TextColor3", Group::Text,
-         [](lua_State* L, const ui::Node& n) { luau::object::pushColor3(L, n.textColor); },
+        {"TextColor3",
+         Group::Text,
+         [](lua_State* L, const ui::Node& n) {
+             luau::object::pushColor3(L, n.textColor);
+         },
          [](lua_State* L, ui::Node& n, int i) {
              return assign(n.textColor, luau::object::checkColor3(L, i));
          }},
-        {"TextTransparency", Group::Text,
-         [](lua_State* L, const ui::Node& n) { lua_pushnumber(L, n.textTransparency); },
+        {"TextTransparency",
+         Group::Text,
+         [](lua_State* L, const ui::Node& n) {
+             lua_pushnumber(L, n.textTransparency);
+         },
          [](lua_State* L, ui::Node& n, int i) {
              return assign(n.textTransparency, checkNumber(L, i));
          }},
-        {"TextSize", Group::Text,
+        {"TextSize",
+         Group::Text,
          [](lua_State* L, const ui::Node& n) { lua_pushnumber(L, n.textSize); },
          [](lua_State* L, ui::Node& n, int i) {
              float v = checkNumber(L, i);
@@ -761,24 +804,37 @@ namespace {
                  luaL_error(L, "TextSize must be between 0 and 1000");
              return assign(n.textSize, v);
          }},
-        {"TextXAlignment", Group::Text,
-         [](lua_State* L, const ui::Node& n) { lua_pushstring(L, alignName(n.textAlignX)); },
-         [](lua_State* L, ui::Node& n, int i) { return assign(n.textAlignX, checkAlignX(L, i)); }},
-        {"TextYAlignment", Group::Text,
-         [](lua_State* L, const ui::Node& n) { lua_pushstring(L, alignName(n.textAlignY)); },
-         [](lua_State* L, ui::Node& n, int i) { return assign(n.textAlignY, checkAlignY(L, i)); }},
-        {"Enabled", Group::ScreenGui,
+        {"TextXAlignment",
+         Group::Text,
+         [](lua_State* L, const ui::Node& n) {
+             lua_pushstring(L, alignName(n.textAlignX));
+         },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.textAlignX, checkAlignX(L, i));
+         }},
+        {"TextYAlignment",
+         Group::Text,
+         [](lua_State* L, const ui::Node& n) {
+             lua_pushstring(L, alignName(n.textAlignY));
+         },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.textAlignY, checkAlignY(L, i));
+         }},
+        {"Enabled",
+         Group::ScreenGui,
          [](lua_State* L, const ui::Node& n) { lua_pushboolean(L, n.visible); },
-         [](lua_State* L, ui::Node& n, int i) { return assign(n.visible, checkBool(L, i)); }},
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.visible, checkBool(L, i));
+         }},
     };
 
     const NodeProp* findNodeProp(Class cls, std::string_view key) {
         for (const NodeProp& p : kNodeProps) {
             if (key != p.name)
                 continue;
-            bool applies = p.group == Group::GuiObject   ? isGuiObject(cls)
-                           : p.group == Group::Text      ? hasText(cls)
-                                                         : cls == Class::ScreenGui;
+            bool applies = p.group == Group::GuiObject ? isGuiObject(cls)
+                           : p.group == Group::Text ? hasText(cls)
+                                                    : cls == Class::ScreenGui;
             return applies ? &p : nullptr;
         }
         return nullptr;
@@ -875,7 +931,8 @@ namespace {
             std::string k(key);
             luaL_error(
                 L,
-                "Cannot write property '%s'. required level: %d, current level: %d. ",
+                "Cannot write property '%s'. required level: %d, current "
+                "level: %d. ",
                 k.c_str(),
                 required,
                 cur
@@ -914,12 +971,16 @@ namespace {
         if (key == "ClassName")
             luaL_error(L, "property 'ClassName' is read-only");
         if (findEvent(i, key))
-            luaL_error(L, "cannot assign to event '%s'", std::string(key).c_str());
+            luaL_error(
+                L, "cannot assign to event '%s'", std::string(key).c_str()
+            );
 
         lua_pushlstring(L, key.data(), key.size());
         lua_rawget(L, lua_upvalueindex(1));
         if (!lua_isnil(L, -1))
-            luaL_error(L, "cannot assign to method '%s'", std::string(key).c_str());
+            luaL_error(
+                L, "cannot assign to method '%s'", std::string(key).c_str()
+            );
         badMember(L, i, key);
     }
 
@@ -1037,9 +1098,8 @@ namespace {
             lua_pushboolean(L, found);
             return 1;
         }
-        auto* w = static_cast<WindowObject*>(
-            luau::toObjectInstance(L, 2, "Window")
-        );
+        auto* w =
+            static_cast<WindowObject*>(luau::toObjectInstance(L, 2, "Window"));
         if (!w)
             luaL_typeerror(L, 2, "Instance or Window");
         lua_pushboolean(L, topOf(&i)->window == w);
