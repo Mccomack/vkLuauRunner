@@ -86,6 +86,38 @@ TEST(ContentManifest, RejectsBadInput) {
     EXPECT_THROW(content::parseManifest("not json"), std::runtime_error);
 }
 
+TEST(ContentManifest, PermissionsDefaultToEmpty) {
+    auto m = content::parseManifest(R"({"main":"m.luau"})");
+    EXPECT_TRUE(m.permissions.empty());
+}
+
+TEST(ContentManifest, ParsesPermissionsInOrderWithoutCheckingNames) {
+    auto m = content::parseManifest(
+        R"({"main":"m.luau","permissions":["process","nope","env","process"]})"
+    );
+    EXPECT_EQ(
+        m.permissions,
+        (std::vector<std::string>{"process", "nope", "env", "process"})
+    );
+}
+
+TEST(ContentManifest, RejectsPermissionsThatAreNotStringArrays) {
+    auto err = [](std::string_view json) {
+        return errorOf([&] { content::parseManifest(json); });
+    };
+
+    for (std::string_view bad : {
+             R"({"main":"m","permissions":"process"})",
+             R"({"main":"m","permissions":{"process":true}})",
+             R"({"main":"m","permissions":["env",1]})",
+             R"({"main":"m","permissions":[null]})",
+         })
+        EXPECT_THAT(
+            err(bad),
+            testing::HasSubstr("\"permissions\" must be an array of strings")
+        ) << bad;
+}
+
 TEST(ContentManifest, LoadReadsThroughVfs) {
     Dir d;
     d.write("app.json", R"({"main":"s/main.luau"})");

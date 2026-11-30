@@ -18,6 +18,7 @@ export namespace content {
         std::string name;
         std::string version;
         std::string main;
+        std::vector<std::string> permissions;
     };
 
     // 형식 오류 시 std::runtime_error
@@ -84,6 +85,21 @@ content::Manifest content::parseManifest(std::string_view json) {
         if (!j.contains("main"))
             throw std::runtime_error("app.json: \"main\" is required");
         m.main = j.at("main").get<std::string>();
+
+        if (j.contains("permissions")) {
+            const nlohmann::json& p = j.at("permissions");
+            if (!p.is_array())
+                throw std::runtime_error(
+                    "app.json: \"permissions\" must be an array of strings"
+                );
+            for (const nlohmann::json& e : p) {
+                if (!e.is_string())
+                    throw std::runtime_error(
+                        "app.json: \"permissions\" must be an array of strings"
+                    );
+                m.permissions.push_back(e.get<std::string>());
+            }
+        }
     } catch (const nlohmann::json::exception& e) {
         throw std::runtime_error(std::string("app.json has a wrong value type: ") + e.what());
     }

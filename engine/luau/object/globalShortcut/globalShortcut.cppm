@@ -68,15 +68,16 @@ GlobalShortcutObject::GlobalShortcutObject(LuauGlobalShortcut& impl)
 
     constexpr SecurityType kRead = SecurityType::eNone;
     constexpr SecurityType kUse = SecurityType::ePlugin;
+    constexpr Capability kCap = Capability::eShortcut;
 
     regInfo.name = "GlobalShortcut";
     regInfo.instance = this;
 
     regInfo.methods = {
-        funcRegInfo{"Register", kUse, lRegister},
-        funcRegInfo{"Unregister", kUse, lUnregister},
-        funcRegInfo{"UnregisterAll", kUse, lUnregisterAll},
-        funcRegInfo{"IsRegistered", kUse, lIsRegistered},
+        funcRegInfo{"Register", kUse, lRegister, kCap},
+        funcRegInfo{"Unregister", kUse, lUnregister, kCap},
+        funcRegInfo{"UnregisterAll", kUse, lUnregisterAll, kCap},
+        funcRegInfo{"IsRegistered", kUse, lIsRegistered, kCap},
     };
 
     regInfo.properties = {
@@ -84,7 +85,7 @@ GlobalShortcutObject::GlobalShortcutObject(LuauGlobalShortcut& impl)
     };
 
     regInfo.events = {
-        eventProp{"Triggered", kUse, &triggered},
+        eventProp{"Triggered", kUse, &triggered, kCap},
     };
 }
 

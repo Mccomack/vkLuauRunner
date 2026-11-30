@@ -47,10 +47,10 @@ class luau::State {
         };
     }
 
-    State(SecurityType secType)
+    State(SecurityType secType, std::uint32_t capabilities = 0)
         : State() {
         __sharedEnvData = new struct environmentContext {
-            .secType = secType
+            .secType = secType, .capabilities = capabilities
         };
     }
 
@@ -113,7 +113,8 @@ class luau::Environment {
           thread(lua_newthread(*_host)) {
         if (_host.__sharedEnvData) {
             envData = new struct environmentContext {
-                .secType = _host.__sharedEnvData->secType
+                .secType = _host.__sharedEnvData->secType,
+                .capabilities = _host.__sharedEnvData->capabilities
             };
         } else {
             envData = new struct environmentContext {

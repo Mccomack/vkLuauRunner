@@ -236,6 +236,17 @@ class app::app {
         luau::Environment& script = scripts.emplace_back(luaState);
         luau::sandbox(script);
 
+        std::vector<std::string> unknown;
+        script.envData->capabilities =
+            luau::capabilitiesFromNames(manifest.permissions, unknown);
+        for (const std::string& name : unknown)
+            Logger::Log(
+                std::format(
+                    "app.json: unknown permission \"{}\" ignored", name
+                ),
+                "Warn"
+            );
+
         try {
             VFS vfs(content::root());
 

@@ -15,6 +15,8 @@ declare function add(v1: number, v2: number): number
 declare function security(): string
 declare function printSecurityLevel(): nil
 declare function getSecurityLevel(): number
+export type Permission = "process" | "env" | "shortcut"
+declare function hasPermission(name: Permission): boolean
 declare function warn(...: any): ()
 declare function printError(...: any): ()
 declare function require(path: string): any

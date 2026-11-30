@@ -101,7 +101,11 @@ namespace {
         const std::string dir =
             std::filesystem::path(*found).parent_path().generic_string();
         const std::string poolKey = std::format(
-            "{}|{}|{}", static_cast<int>(ctx->secType), vfs.backendId(), dir
+            "{}|{}|{}|{}",
+            static_cast<int>(ctx->secType),
+            ctx->capabilities,
+            vfs.backendId(),
+            dir
         );
         lua_pushlstring(L, poolKey.data(), poolKey.size());
         lua_rawget(L, ctxs);
@@ -117,6 +121,7 @@ namespace {
             mctx =
                 std::construct_at(static_cast<luau::environmentContext*>(mem));
             mctx->secType = ctx->secType;
+            mctx->capabilities = ctx->capabilities;
             mctx->vfs = std::make_shared<VFS>(vfs);
             mctx->vfs->moveTo(dir);
             lua_pushlstring(L, poolKey.data(), poolKey.size());
