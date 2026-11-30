@@ -14,6 +14,14 @@ import menumodel;
 import std;
 
 export namespace luau::object {
+    // 창 논리 좌표, 압력 0..1
+    struct TouchPoint {
+        double id = 0;
+        float x = 0;
+        float y = 0;
+        float pressure = 0;
+    };
+
     class LuauWindow {
        public:
         virtual ~LuauWindow() = default;
@@ -103,6 +111,9 @@ export namespace luau::object {
 
         // 메뉴가 없거나 모르는 id면 nullopt. 자식 없는 단일 항목 사본
         virtual std::optional<menu::Item> menuItem(const std::string& id) const = 0;
+
+        // 지금 닿아 있는 손가락, 누른 순서
+        virtual std::vector<TouchPoint> touches() const = 0;
     };
 
     class WindowObject {
@@ -166,6 +177,12 @@ export namespace luau::object {
         Event mouseLeft;
         Event menuClicked;
         Event fileDropped;
+        Event touchDown;
+        Event touchMoved;
+        Event touchUp;
+        Event penDown;
+        Event penMoved;
+        Event penUp;
 
         objRegInfo regInfo;
 
@@ -209,6 +226,7 @@ export namespace luau::object {
         static int lGetMenuItem(lua_State* L);
         static int lIsKeyDown(lua_State* L);
         static int lIsMouseDown(lua_State* L);
+        static int lGetTouches(lua_State* L);
         static int lNew(lua_State* L);
 
        public:
@@ -275,6 +293,36 @@ export namespace luau::object {
         }
         void notifyMouseEntered() { mouseEntered.fire(); }
         void notifyMouseLeft() { mouseLeft.fire(); }
+
+        void notifyTouchDown(double id, float px, float py, float pressure) {
+            touchDown.fire(id, px, py, pressure);
+        }
+        void notifyTouchMoved(
+            double id,
+            float px,
+            float py,
+            float dx,
+            float dy,
+            float pressure
+        ) {
+            touchMoved.fire(id, px, py, dx + 0.0f, dy + 0.0f, pressure);
+        }
+        void notifyTouchUp(double id, float px, float py) {
+            touchUp.fire(id, px, py);
+        }
+        void notifyPenDown(float px, float py, float pressure, bool eraser) {
+            penDown.fire(px, py, pressure, eraser);
+        }
+        void notifyPenMoved(
+            float px,
+            float py,
+            float pressure,
+            float tiltX,
+            float tiltY
+        ) {
+            penMoved.fire(px, py, pressure, tiltX + 0.0f, tiltY + 0.0f);
+        }
+        void notifyPenUp(float px, float py) { penUp.fire(px, py); }
 
         void setCloseHandler(lua_State* main, int ref, environmentContext* ctx);
         void clearCloseHandler();
@@ -425,6 +473,7 @@ WindowObject::WindowObject(LuauWindow& window)
         funcRegInfo{"GetMenuItem", kRead, lGetMenuItem},
         funcRegInfo{"IsKeyDown", kRead, lIsKeyDown},
         funcRegInfo{"IsMouseDown", kRead, lIsMouseDown},
+        funcRegInfo{"GetTouches", kRead, lGetTouches},
     };
 
     regInfo.properties = {
@@ -475,6 +524,12 @@ WindowObject::WindowObject(LuauWindow& window)
         eventProp{"MouseLeft", kRead, &mouseLeft},
         eventProp{"MenuClicked", kRead, &menuClicked},
         eventProp{"FileDropped", kRead, &fileDropped},
+        eventProp{"TouchDown", kRead, &touchDown},
+        eventProp{"TouchMoved", kRead, &touchMoved},
+        eventProp{"TouchUp", kRead, &touchUp},
+        eventProp{"PenDown", kRead, &penDown},
+        eventProp{"PenMoved", kRead, &penMoved},
+        eventProp{"PenUp", kRead, &penUp},
     };
 
     addStateCloseHook(this, [this](lua_State* main) {
@@ -853,6 +908,26 @@ int WindowObject::lIsKeyDown(lua_State* L) {
 int WindowObject::lIsMouseDown(lua_State* L) {
     WindowObject& w = self(L);
     lua_pushboolean(L, w.win.mouseButtonDown(luaL_checkstring(L, 2)));
+    return 1;
+}
+
+int WindowObject::lGetTouches(lua_State* L) {
+    std::vector<luau::object::TouchPoint> list = self(L).win.touches();
+
+    lua_createtable(L, static_cast<int>(list.size()), 0);
+    int i = 1;
+    for (const auto& t : list) {
+        lua_createtable(L, 0, 4);
+        lua_pushnumber(L, t.id);
+        lua_setfield(L, -2, "Id");
+        lua_pushnumber(L, t.x);
+        lua_setfield(L, -2, "X");
+        lua_pushnumber(L, t.y);
+        lua_setfield(L, -2, "Y");
+        lua_pushnumber(L, t.pressure);
+        lua_setfield(L, -2, "Pressure");
+        lua_rawseti(L, -2, i++);
+    }
     return 1;
 }
 

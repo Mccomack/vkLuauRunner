@@ -121,6 +121,7 @@ export type Window = {
 
     IsKeyDown: (self: any, key: Key) -> boolean,
     IsMouseDown: (self: any, button: MouseButton) -> boolean,
+    GetTouches: (self: any) -> { Touch },
 
     KeyDown: Event<Key, boolean, string>,
     KeyUp: Event<Key, string>,
@@ -133,6 +134,12 @@ export type Window = {
     MouseEntered: Event<>,
     MouseLeft: Event<>,
     MenuClicked: Event<string, boolean>,
+    TouchDown: Event<number, number, number, number>,
+    TouchMoved: Event<number, number, number, number, number, number>,
+    TouchUp: Event<number, number, number>,
+    PenDown: Event<number, number, number, boolean>,
+    PenMoved: Event<number, number, number, number, number>,
+    PenUp: Event<number, number>,
 }
 
 type Display = {
@@ -214,4 +221,40 @@ export type Channel = {
 
 declare Ipc: {
     Channel: (name: string) -> Channel,
+
+-- 게임패드, 터치
+type Touch = {
+    Id: number,
+    X: number,
+    Y: number,
+    Pressure: number,
+}
+
+export type GamepadButton = "South" | "East" | "West" | "North" | "Back" | "Guide" | "Start"
+    | "LeftStick" | "RightStick" | "LeftShoulder" | "RightShoulder"
+    | "DPadUp" | "DPadDown" | "DPadLeft" | "DPadRight"
+    | "Misc1" | "RightPaddle1" | "LeftPaddle1" | "RightPaddle2" | "LeftPaddle2" | "Touchpad"
+    | "Misc2" | "Misc3" | "Misc4" | "Misc5" | "Misc6"
+export type GamepadAxis = "LeftX" | "LeftY" | "RightX" | "RightY" | "LeftTrigger" | "RightTrigger"
+
+type GamepadInfo = {
+    Id: number,
+    Name: string,
+    Type: string,
+}
+
+declare Gamepad: {
+    Deadzone: number,
+
+    GetConnected: (self: any) -> { GamepadInfo },
+    IsButtonDown: (self: any, id: number, button: GamepadButton) -> boolean,
+    GetAxis: (self: any, id: number, axis: GamepadAxis) -> number,
+    GetRawAxis: (self: any, id: number, axis: GamepadAxis) -> number,
+    Rumble: (self: any, id: number, low: number, high: number, ms: number) -> boolean,
+
+    Connected: Event<number, string>,
+    Disconnected: Event<number>,
+    ButtonDown: Event<number, GamepadButton>,
+    ButtonUp: Event<number, GamepadButton>,
+    AxisMoved: Event<number, GamepadAxis, number>,
 }

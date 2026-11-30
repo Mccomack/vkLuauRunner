@@ -6,6 +6,7 @@ export import :object.base;
 export import :object.registry;
 export import :object.window;
 export import :object.app;
+export import :object.gamepad;
 import :common;
 
 export namespace luau::object {
