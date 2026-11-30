@@ -22,6 +22,8 @@ import luauGlobalShortcutImpl;
 import luauPowerImpl;
 import notify;
 import desktopServices;
+import guiBridge;
+import ui;
 
 import osinfo;
 import logger;
@@ -211,6 +213,7 @@ class app::app {
         desktop.install(*luaState);
 
         luau::object::WindowObject::registerLibrary(*luaState);
+        luau::object::registerInstanceLibrary(*luaState);
         luau::object::WindowObject::setFactory([this](const auto& spec) -> auto& {
             return createWindow(spec);
         });
@@ -329,15 +332,7 @@ void app::app::onMenuSignal(const SDL_Event& event) {
     }
 }
 
-namespace {
-    // 스왑체인이 sRGB라 셰이더 출력은 선형 값이어야 함. 테마 색은 sRGB로 정함
-    float srgbToLinear(float c) {
-        return c <= 0.04045f ? c / 12.92f
-                             : std::pow((c + 0.055f) / 1.055f, 2.4f);
-    }
-}
-
-// 창마다 FPS 글자와 메뉴를 그림. 직접 그리는 메뉴 백엔드만 도형을 내놓고,
+// 창마다 UI 트리, FPS 글자, 직접 그리는 메뉴를 한 목록으로 쌓아 그림.
 // 논리 좌표를 swapchain 픽셀로 바꿈. 메뉴가 덮는 만큼 FPS 글자를 내림
 void app::app::drawOverlays() {
     std::vector<menu::DrawCommand> commands;
@@ -349,40 +344,48 @@ void app::app::drawOverlays() {
             continue;
 
         float density = SDL_GetWindowPixelDensity(*entry.window);
+        if (!(density > 0.0f))
+            density = 1.0f;
         float inset = menus->topInset(*entry.window);
-
-        renderer.drawText(
-            entry.target,
-            fpsText,
-            glm::vec2(16.0f * density, (16.0f + inset) * density),
-            24.0f * density,
-            glm::vec4(1.0f)
-        );
+        auto [width, height] = entry.window->size();
 
         commands.clear();
         menus->collectDraw(*entry.window, commands);
 
-        for (const menu::DrawCommand& c : commands) {
-            glm::vec4 color(
-                srgbToLinear(c.color.r),
-                srgbToLinear(c.color.g),
-                srgbToLinear(c.color.b),
-                c.color.a
-            );
-            glm::vec2 pos(c.rect.x * density, c.rect.y * density);
+        auto measure = [&](std::string_view text, float size) {
+            glm::vec2 m = renderer.measureText(text, size * density);
+            return ui::Vec2{m.x / density, m.y / density};
+        };
 
-            if (c.kind == menu::DrawCommand::Kind::Rect)
+        ui::DrawList list;
+        {
+            luau::object::GuiTree& gui = entry.object.gui();
+            std::scoped_lock guiLock(gui.mutex);
+            list = guiBridge::compose(
+                gui.tree,
+                ui::Vec2{static_cast<float>(width), static_cast<float>(height)},
+                measure,
+                fpsText,
+                inset,
+                commands
+            );
+        }
+
+        list = guiBridge::toPixels(std::move(list), density);
+        for (const ui::DrawCmd& c : list) {
+            glm::vec4 color(c.rgba[0], c.rgba[1], c.rgba[2], c.rgba[3]);
+            glm::vec2 pos(c.rect.x, c.rect.y);
+
+            if (c.kind == ui::DrawKind::Rect)
                 renderer.drawRoundedRect(
                     entry.target,
                     pos,
-                    glm::vec2(c.rect.w * density, c.rect.h * density),
+                    glm::vec2(c.rect.w, c.rect.h),
                     color,
-                    c.radius * density
+                    c.radius
                 );
             else
-                renderer.drawText(
-                    entry.target, c.text, pos, c.textSize * density, color
-                );
+                renderer.drawText(entry.target, c.text, pos, c.textSize, color);
         }
     }
 }
@@ -566,6 +569,7 @@ void app::app::run() {
                         obj.notifyMouseMoved(
                             e.motion.x, e.motion.y, e.motion.xrel, e.motion.yrel
                         );
+                        guiBridge::routePointer(e, obj);
                     });
                     break;
                 case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -579,6 +583,7 @@ void app::app::run() {
                             obj.notifyMouseDown(name, e.button.x, e.button.y);
                         else
                             obj.notifyMouseUp(name, e.button.x, e.button.y);
+                        guiBridge::routePointer(e, obj);
                     });
                     break;
                 }
@@ -597,8 +602,9 @@ void app::app::run() {
                     });
                     break;
                 case SDL_EVENT_WINDOW_MOUSE_LEAVE:
-                    dispatch(e.window.windowID, [](Window&, auto& obj) {
+                    dispatch(e.window.windowID, [&](Window&, auto& obj) {
                         obj.notifyMouseLeft();
+                        guiBridge::routePointer(e, obj);
                     });
                     break;
                 case SDL_EVENT_SYSTEM_THEME_CHANGED:
