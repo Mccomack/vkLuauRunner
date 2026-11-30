@@ -138,12 +138,49 @@ namespace input {
         return arr;
     }();
 
-    constexpr SDL_Scancode toScancode(keyboard key) {
+    // 스크립트에 노출되는 이름: 열거자 이름 그대로
+    inline constexpr auto keyNames = []() {
+        std::array<std::string_view, static_cast<size_t>(keyboard::Count)> arr{};
+#define X(key, scancode) arr[static_cast<size_t>(keyboard::key)] = #key;
+        KEYBOARD_KEYS
+#undef X
+        return arr;
+    }();
+
+    export constexpr std::string_view keyName(keyboard key) {
+        return keyNames[static_cast<size_t>(key)];
+    }
+
+    export constexpr std::optional<keyboard> keyFromName(std::string_view name) {
+        for (size_t i = 0; i < keyNames.size(); i++)
+            if (keyNames[i] == name)
+                return static_cast<keyboard>(i);
+        return std::nullopt;
+    }
+
+    export constexpr SDL_Scancode toScancode(keyboard key) {
         return keyToScancode[static_cast<size_t>(key)];
     }
 
-    constexpr keyboard fromScancode(SDL_Scancode sc) {
+    export constexpr keyboard fromScancode(SDL_Scancode sc) {
         return scancodeToKey[static_cast<size_t>(sc)];
+    }
+
+    // KeyDown, KeyUp의 mods 문자열. 좌우 구분 없음, 잠금 키 무시
+    export std::string modifierNames(SDL_Keymod mod) {
+        std::string out;
+        auto add = [&](bool on, std::string_view name) {
+            if (!on)
+                return;
+            if (!out.empty())
+                out += '+';
+            out += name;
+        };
+        add(mod & SDL_KMOD_CTRL, "Ctrl");
+        add(mod & SDL_KMOD_ALT, "Alt");
+        add(mod & SDL_KMOD_SHIFT, "Shift");
+        add(mod & SDL_KMOD_GUI, "Super");
+        return out;
     }
 
     bool isKeyPressed(input::keyboard key);
