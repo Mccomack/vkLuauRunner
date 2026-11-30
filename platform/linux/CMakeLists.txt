@@ -1,3 +1,12 @@
-add_executable(program main.cpp)
+file(GLOB SOURCES "*.cpp")
+file(GLOB MODULE_SOURCES "*.cppm" "*.ixx")
+
+add_executable(program ${SOURCES})
+
+if(MODULE_SOURCES)
+    target_sources(program PRIVATE
+        FILE_SET CXX_MODULES FILES ${MODULE_SOURCES}
+    )
+endif()
 
 target_link_libraries(program PRIVATE engine)
