@@ -232,7 +232,7 @@ void luau::pushObject(lua_State* L, const luau::objRegInfo& info) {
     if (luaL_newmetatable(L, mtName.c_str())) {
         lua_newtable(L);
         for (const luau::funcRegInfo& f : info.methods) {
-            lua_pushinteger(L, static_cast<int>(f.reqLevel));
+            lua_pushinteger(L, luau::encodeRequirement(f.reqLevel, f.cap));
             lua_pushcfunction(L, f.func, f.name.data());
             lua_pushcclosure(L, &luau::securityWrapper, f.name.data(), 2);
             lua_setfield(L, -2, f.name.data());
@@ -240,7 +240,7 @@ void luau::pushObject(lua_State* L, const luau::objRegInfo& info) {
         for (const luau::eventProp& ev : info.events) {
             if (!ev.event)
                 continue;
-            ev.event->pushLuau(L, ev.name, ev.connectLevel);
+            ev.event->pushLuau(L, ev.name, ev.connectLevel, ev.connectCap);
             lua_setfield(L, -2, ev.name.c_str());
         }
         lua_setreadonly(L, -1, true);
