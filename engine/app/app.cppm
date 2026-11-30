@@ -448,32 +448,15 @@ void app::app::drawOverlays() {
 }
 
 void app::app::reapClosed() {
-    bool lostFocus = false;
-
     for (Entry& s : entries) {
         if (!s.closing || !s.window)
             continue;
 
-        lostFocus = lostFocus || s.window->isFocused();
         renderer.removeTarget(s.target);
         s.impl.detach();
 
         std::scoped_lock lock(entriesMutex);
         s.window.reset();
-    }
-
-    // 포커스 창이 닫히면 macOS가 남은 창을 키 창으로 올리지 않아 클릭이 먹지 않음
-    if (!lostFocus || SDL_GetKeyboardFocus())
-        return;
-
-    std::scoped_lock lock(entriesMutex);
-    for (Entry& s : std::views::reverse(entries)) {
-        if (s.closing || !s.window)
-            continue;
-        if (s.window->visible() && !s.window->isMinimized()) {
-            s.window->focus();
-            break;
-        }
     }
 }
 
