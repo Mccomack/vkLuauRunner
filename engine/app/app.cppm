@@ -11,6 +11,8 @@ import graphic;
 import frameDriver;
 import luauWindowImpl;
 import luauAppImpl;
+import luauGamepadImpl;
+import pointerRouter;
 import input;
 import luau;
 import menu;
@@ -41,6 +43,17 @@ class app::app {
         Video() { Window::initVideo(); }
         ~Video() { Window::quitVideo(); }
     } video;
+
+    // 실패해도 게임패드 없이 계속. gamepadImpl보다 나중에 해제
+    struct GamepadSystem {
+        GamepadSystem() {
+            if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
+                Logger::Log(
+                    std::string("gamepad init failed: ") + SDL_GetError(), "Warn"
+                );
+        }
+        ~GamepadSystem() { SDL_QuitSubSystem(SDL_INIT_GAMEPAD); }
+    } gamepadSystem;
 
     graphic::app renderer;
     input::handler inputHandler;
@@ -120,6 +133,8 @@ class app::app {
     bool quitRequested = false;
     LuauAppImpl appImpl{[this] { quitRequested = true; }};
     luau::object::AppObject appObject{appImpl};
+    LuauGamepadImpl gamepadImpl;
+    luau::object::GamepadObject gamepadObject{gamepadImpl};
     std::chrono::steady_clock::time_point lastTick =
         std::chrono::steady_clock::now();
 
@@ -157,6 +172,7 @@ class app::app {
         luau::library::registerDefaultLibraries(*luaState);
         luau::object::registerDefaultObjects(*luaState);
         luau::registerObject(*luaState, appObject.info());
+        luau::registerObject(*luaState, gamepadObject.info());
 
         luau::object::WindowObject::registerLibrary(*luaState);
         luau::object::WindowObject::setFactory([this](const auto& spec) -> auto& {
@@ -524,6 +540,47 @@ void app::app::run() {
                                 e.drop.data, e.drop.x, e.drop.y
                             );
                         });
+                    break;
+                case SDL_EVENT_GAMEPAD_ADDED:
+                case SDL_EVENT_GAMEPAD_REMOVED:
+                case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+                case SDL_EVENT_GAMEPAD_BUTTON_UP:
+                case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+                    gamepadImpl.process(e, gamepadObject);
+                    break;
+                // 게임패드와 함께 오는 조이스틱 이벤트, 쓰지 않는 게임패드 이벤트
+                case SDL_EVENT_JOYSTICK_AXIS_MOTION:
+                case SDL_EVENT_JOYSTICK_BALL_MOTION:
+                case SDL_EVENT_JOYSTICK_HAT_MOTION:
+                case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+                case SDL_EVENT_JOYSTICK_BUTTON_UP:
+                case SDL_EVENT_JOYSTICK_ADDED:
+                case SDL_EVENT_JOYSTICK_REMOVED:
+                case SDL_EVENT_JOYSTICK_BATTERY_UPDATED:
+                case SDL_EVENT_JOYSTICK_UPDATE_COMPLETE:
+                case SDL_EVENT_GAMEPAD_REMAPPED:
+                case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
+                case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
+                case SDL_EVENT_GAMEPAD_TOUCHPAD_UP:
+                case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
+                case SDL_EVENT_GAMEPAD_UPDATE_COMPLETE:
+                case SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED:
+                case SDL_EVENT_PEN_PROXIMITY_IN:
+                case SDL_EVENT_PEN_PROXIMITY_OUT:
+                case SDL_EVENT_PEN_AXIS:
+                case SDL_EVENT_PEN_BUTTON_DOWN:
+                case SDL_EVENT_PEN_BUTTON_UP:
+                    break;
+                case SDL_EVENT_FINGER_DOWN:
+                case SDL_EVENT_FINGER_MOTION:
+                case SDL_EVENT_FINGER_UP:
+                case SDL_EVENT_FINGER_CANCELED:
+                case SDL_EVENT_PEN_DOWN:
+                case SDL_EVENT_PEN_UP:
+                case SDL_EVENT_PEN_MOTION:
+                    dispatch(pointer::windowOf(e), [&](Window& win, auto& obj) {
+                        pointer::route(e, win.size(), inputHandler, obj);
+                    });
                     break;
                 default:
                     if (e.type == menu::eventType()) {

@@ -128,6 +128,9 @@ namespace {
         void setRelativeMouse(bool v) override { relative = v; }
         bool cursorVisible() const override { return cursor; }
         void setCursorVisible(bool v) override { cursor = v; }
+
+        std::vector<luau::object::TouchPoint> fingers;
+        std::vector<luau::object::TouchPoint> touches() const override { live(); return fingers; }
     };
 
     struct Fixture {
@@ -1318,4 +1321,62 @@ TEST(Window, CloseAfterAcceptedDoesNotAskAgain) {
     EXPECT_EQ(f.closeCalls, 1);
     EXPECT_THAT(out, testing::HasSubstr("ask1"));
     EXPECT_THAT(out, testing::Not(testing::HasSubstr("ask2")));
+}
+
+TEST(WindowTouch, GetTouchesBuildsTables) {
+    Fixture f;
+    f.fake.fingers = {{7, 100, 50, 0.5f}, {9, 10.5f, 20, 1}};
+    EXPECT_THAT(
+        f.run(R"(
+            local t = Window:GetTouches()
+            print(#t, t[1].Id, t[1].X, t[1].Y, t[1].Pressure, t[2].Id, t[2].X)
+        )"),
+        testing::HasSubstr("2\t7\t100\t50\t0.5\t9\t10.5")
+    );
+    f.fake.fingers.clear();
+    EXPECT_THAT(f.run("print(#Window:GetTouches())"), testing::HasSubstr("0"));
+}
+
+TEST(WindowTouch, GetTouchesOnAClosedWindowIsAScriptError) {
+    Fixture f;
+    f.fake.gone = true;
+    EXPECT_THAT(f.error("Window:GetTouches()"), testing::HasSubstr("closed"));
+}
+
+TEST(WindowTouch, TouchAndPenEventsCarryTheirArguments) {
+    Fixture f;
+    f.run(R"(
+        Window.TouchDown:Connect(function(...) print('td', select('#', ...), ...) end)
+        Window.TouchMoved:Connect(function(...) print('tm', select('#', ...), ...) end)
+        Window.TouchUp:Connect(function(...) print('tu', select('#', ...), ...) end)
+        Window.PenDown:Connect(function(...) print('pd', select('#', ...), ...) end)
+        Window.PenMoved:Connect(function(...) print('pm', select('#', ...), ...) end)
+        Window.PenUp:Connect(function(...) print('pu', select('#', ...), ...) end)
+    )");
+
+    f.window.notifyTouchDown(3, 400, 150, 0.75f);
+    f.window.notifyTouchMoved(3, 200, 300, -200, -0.0f, 0.5f);
+    f.window.notifyTouchUp(3, 200, 300);
+    f.window.notifyPenDown(10, 20, 0.5f, true);
+    f.window.notifyPenMoved(12, 22, 0.25f, 45, -0.0f);
+    f.window.notifyPenUp(13, 23);
+
+    std::string out = Fixture::pump();
+    EXPECT_THAT(out, testing::HasSubstr("td\t4\t3\t400\t150\t0.75"));
+    EXPECT_THAT(out, testing::HasSubstr("tm\t6\t3\t200\t300\t-200\t0\t0.5"));
+    EXPECT_THAT(out, testing::HasSubstr("tu\t3\t3\t200\t300"));
+    EXPECT_THAT(out, testing::HasSubstr("pd\t4\t10\t20\t0.5\ttrue"));
+    EXPECT_THAT(out, testing::HasSubstr("pm\t5\t12\t22\t0.25\t45\t0"));
+    EXPECT_THAT(out, testing::HasSubstr("pu\t2\t13\t23"));
+}
+
+TEST(WindowTouch, UntrustedScriptsCanPollAndListen) {
+    Fixture low(luau::SecurityType::eUntrusted);
+    low.fake.fingers = {{1, 5, 6, 1}};
+    EXPECT_THAT(
+        low.run("Window.TouchDown:Connect(function(id) print('touch', id) end) print('n=' .. #Window:GetTouches())"),
+        testing::HasSubstr("n=1")
+    );
+    low.window.notifyTouchDown(1, 5, 6, 1);
+    EXPECT_THAT(Fixture::pump(), testing::HasSubstr("touch\t1"));
 }

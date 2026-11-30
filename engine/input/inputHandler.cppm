@@ -5,6 +5,8 @@ export module input;
 export import :common;
 export import :keyboard;
 export import :mouse;
+export import :gamepad;
+export import :pointer;
 
 import std;
 
@@ -36,9 +38,14 @@ class input::handler {
     SDL_WindowID keyboardFocus = 0;
 
     std::unordered_map<SDL_WindowID, Mouse> mice;
+    // 누른 순서 유지
+    std::unordered_map<SDL_WindowID, std::vector<touchPoint>> fingers;
+    std::unordered_map<SDL_PenID, penState> pens;
 
     void onKey(const SDL_KeyboardEvent& e);
     void onMouseButton(const SDL_MouseButtonEvent& e);
+    void onFinger(const SDL_Event& e);
+    void onPen(const SDL_Event& e);
 
    public:
     handler() = default;
@@ -61,6 +68,11 @@ class input::handler {
     bool isMouseDown(SDL_WindowID window, mouseButton button) const;
     std::pair<float, float> mousePosition(SDL_WindowID window) const;
     bool isMouseInside(SDL_WindowID window) const;
+
+    // 창에 닿아 있는 손가락. isWindowTouch를 통과한 이벤트만 추적
+    std::vector<touchPoint> touches(SDL_WindowID window) const;
+    // 모르는 펜은 기본값
+    penState pen(SDL_PenID pen) const;
 
     // 닫힌 창의 상태를 버림
     void forgetWindow(SDL_WindowID window);
@@ -100,8 +112,86 @@ void handler::onMouseButton(const SDL_MouseButtonEvent& e) {
     m.buttons[static_cast<size_t>(*button)] = e.down;
 }
 
+void handler::onFinger(const SDL_Event& e) {
+    const SDL_TouchFingerEvent& f = e.tfinger;
+    if (!isWindowTouch(f))
+        return;
+
+    std::vector<touchPoint>& list = fingers[f.windowID];
+    auto it = std::ranges::find_if(list, [&](const touchPoint& t) {
+        return t.device == f.touchID && t.finger == f.fingerID;
+    });
+
+    if (e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED) {
+        if (it != list.end())
+            list.erase(it);
+        if (list.empty())
+            fingers.erase(f.windowID);
+        return;
+    }
+
+    // 놓친 DOWN 뒤의 MOTION도 새 손가락으로 받음
+    if (it == list.end())
+        it = list.insert(list.end(), touchPoint{f.touchID, f.fingerID});
+    it->x = f.x;
+    it->y = f.y;
+    it->pressure = f.pressure;
+}
+
+void handler::onPen(const SDL_Event& e) {
+    switch (e.type) {
+        case SDL_EVENT_PEN_PROXIMITY_OUT:
+            pens.erase(e.pproximity.which);
+            break;
+        case SDL_EVENT_PEN_DOWN:
+        case SDL_EVENT_PEN_UP: {
+            penState& p = pens[e.ptouch.which];
+            p.window = e.ptouch.windowID;
+            p.x = e.ptouch.x;
+            p.y = e.ptouch.y;
+            p.down = e.ptouch.down;
+            break;
+        }
+        case SDL_EVENT_PEN_MOTION: {
+            penState& p = pens[e.pmotion.which];
+            p.window = e.pmotion.windowID;
+            p.x = e.pmotion.x;
+            p.y = e.pmotion.y;
+            break;
+        }
+        case SDL_EVENT_PEN_AXIS: {
+            penState& p = pens[e.paxis.which];
+            p.window = e.paxis.windowID;
+            p.x = e.paxis.x;
+            p.y = e.paxis.y;
+            if (e.paxis.axis == SDL_PEN_AXIS_PRESSURE)
+                p.pressure = e.paxis.value;
+            else if (e.paxis.axis == SDL_PEN_AXIS_XTILT)
+                p.tiltX = e.paxis.value;
+            else if (e.paxis.axis == SDL_PEN_AXIS_YTILT)
+                p.tiltY = e.paxis.value;
+            break;
+        }
+        default:
+            break;
+    }
+}
+
 void handler::process(const SDL_Event& e) {
     switch (e.type) {
+        case SDL_EVENT_FINGER_DOWN:
+        case SDL_EVENT_FINGER_MOTION:
+        case SDL_EVENT_FINGER_UP:
+        case SDL_EVENT_FINGER_CANCELED:
+            onFinger(e);
+            break;
+        case SDL_EVENT_PEN_PROXIMITY_OUT:
+        case SDL_EVENT_PEN_DOWN:
+        case SDL_EVENT_PEN_UP:
+        case SDL_EVENT_PEN_MOTION:
+        case SDL_EVENT_PEN_AXIS:
+            onPen(e);
+            break;
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP:
             onKey(e.key);
@@ -163,6 +253,18 @@ bool handler::isMouseInside(SDL_WindowID window) const {
     return it != mice.end() && it->second.inside;
 }
 
+std::vector<input::touchPoint> handler::touches(SDL_WindowID window) const {
+    auto it = fingers.find(window);
+    return it == fingers.end() ? std::vector<touchPoint>{} : it->second;
+}
+
+input::penState handler::pen(SDL_PenID id) const {
+    auto it = pens.find(id);
+    return it == pens.end() ? penState{} : it->second;
+}
+
 void handler::forgetWindow(SDL_WindowID window) {
     mice.erase(window);
+    fingers.erase(window);
+    std::erase_if(pens, [&](const auto& kv) { return kv.second.window == window; });
 }

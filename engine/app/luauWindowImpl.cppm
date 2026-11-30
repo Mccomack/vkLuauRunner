@@ -272,4 +272,17 @@ export class LuauWindowImpl : public luau::object::LuauWindow {
         copy.children.clear();
         return copy;
     }
+
+    std::vector<luau::object::TouchPoint> touches() const override {
+        auto [w, h] = live().size();
+        std::vector<luau::object::TouchPoint> out;
+        for (const input::touchPoint& t : inputs.touches(SDL_GetWindowID(live())))
+            out.push_back({
+                static_cast<double>(t.finger),
+                t.x * static_cast<float>(w),
+                t.y * static_cast<float>(h),
+                t.pressure,
+            });
+        return out;
+    }
 };
