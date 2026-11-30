@@ -120,6 +120,17 @@ export class Win32MenuBackend : public menu::Backend {
 
     static bool down(int vk) { return (GetKeyState(vk) & 0x8000) != 0; }
 
+    // AppendMenu와 ModifyMenu는 라디오 모양을 못 정해서 따로 덧붙임
+    static void markRadio(HMENU owner, int tag) {
+        MENUITEMINFOW info{};
+        info.cbSize = sizeof(info);
+        info.fMask = MIIM_FTYPE;
+        if (!GetMenuItemInfoW(owner, static_cast<UINT>(tag), FALSE, &info))
+            return;
+        info.fType |= MFT_RADIOCHECK;
+        SetMenuItemInfoW(owner, static_cast<UINT>(tag), FALSE, &info);
+    }
+
     static LRESULT CALLBACK subclassProc(
         HWND hwnd,
         UINT msg,
@@ -218,6 +229,8 @@ export class Win32MenuBackend : public menu::Backend {
                         static_cast<UINT_PTR>(tag),
                         toWide(label).c_str()
                     );
+                    if (item.radio)
+                        markRadio(parent, tag);
                     entry.owner[tag] = parent;
                     entry.enabled[tag] = item.enabled;
                     break;
@@ -305,8 +318,59 @@ export class Win32MenuBackend : public menu::Backend {
             static_cast<UINT_PTR>(tag),
             toWide(label).c_str()
         );
+        if (item.radio)
+            markRadio(owner->second, tag);
         entry.enabled[tag] = item.enabled;
         DrawMenuBar(entry.hwnd);
+    }
+
+    // TrackPopupMenu는 닫힐 때까지 돌아오지 않음. 그동안 스크립트는 멈춤
+    void showContextMenu(
+        SDL_Window* window,
+        const menu::Menu& menu,
+        float x,
+        float y
+    ) override {
+        HWND hwnd = hwndOf(window);
+        if (!hwnd)
+            throw std::runtime_error("the window has no native handle");
+        if (menu.items.empty())
+            throw std::invalid_argument("a context menu needs a root submenu");
+
+        Entry popup;
+        popup.hwnd = hwnd;
+        popup.window = SDL_GetWindowID(window);
+        popup.bar = CreatePopupMenu();
+        build(popup, popup.bar, menu.items[0].children, menu);
+
+        int w = 0, h = 0, pw = 0, ph = 0;
+        SDL_GetWindowSize(window, &w, &h);
+        SDL_GetWindowSizeInPixels(window, &pw, &ph);
+        float scale = w > 0 ? static_cast<float>(pw) / static_cast<float>(w)
+                            : 1.0f;
+        POINT at{
+            static_cast<LONG>(std::lround(x * scale)),
+            static_cast<LONG>(std::lround(y * scale))
+        };
+        ClientToScreen(hwnd, &at);
+
+        // 포그라운드가 아니면 바깥을 눌러도 팝업이 닫히지 않음
+        SetForegroundWindow(hwnd);
+        UINT tag = static_cast<UINT>(TrackPopupMenu(
+            popup.bar,
+            TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+            at.x,
+            at.y,
+            0,
+            hwnd,
+            nullptr
+        ));
+        PostMessageW(hwnd, WM_NULL, 0, 0);
+        DestroyMenu(popup.bar);
+
+        if (tag != 0)
+            menu::post(menu::Signal::ContextClick, popup.window, static_cast<int>(tag));
+        menu::post(menu::Signal::ContextClosed, popup.window);
     }
 
     void windowDestroyed(SDL_Window* window) override { drop(window); }

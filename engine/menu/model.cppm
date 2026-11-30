@@ -14,6 +14,9 @@ export namespace menu {
         std::string shortcut;
         bool enabled = true;
         bool checked = false;
+        // Check만 가짐. 같은 group 안에서 하나만 체크
+        bool radio = false;
+        std::string group;
         // Submenu만 가짐
         std::vector<Item> children;
     };
@@ -43,6 +46,10 @@ export namespace menu {
 
     // 클릭 가능한 항목(Item, Check)을 깊이 우선 순서로 나열. 태그 = 인덱스 + 1
     std::vector<const Item*> clickable(const Menu& menu);
+
+    // id 라디오 항목을 체크하고 같은 그룹의 나머지를 해제. 상태가 바뀐 항목만
+    // 돌려줌. 라디오가 아니거나 모르는 id면 빈 목록
+    std::vector<Item*> selectRadio(Menu& menu, std::string_view id);
 
     Item* find(Menu& menu, std::string_view id);
     const Item* find(const Menu& menu, std::string_view id);
@@ -74,10 +81,56 @@ namespace {
         return nullptr;
     }
 
+    struct RadioGroup {
+        const menu::Item* parent = nullptr;
+        int checked = 0;
+    };
+
+    struct Seen {
+        std::set<std::string, std::less<>> ids;
+        std::map<std::string, RadioGroup, std::less<>> groups;
+    };
+
+    void validateRadio(
+        const menu::Item& item,
+        const menu::Item* parent,
+        Seen& seen
+    ) {
+        if (!item.radio) {
+            if (!item.group.empty())
+                throw std::invalid_argument(std::format(
+                    "menu item '{}' has a Group but is not Radio", item.id
+                ));
+            return;
+        }
+        if (item.kind != menu::Kind::Check)
+            throw std::invalid_argument(
+                std::format("menu item '{}' cannot be Radio", item.id)
+            );
+        if (item.group.empty())
+            throw std::invalid_argument(
+                std::format("radio item '{}' needs a Group", item.id)
+            );
+
+        auto [it, added] = seen.groups.try_emplace(item.group);
+        RadioGroup& group = it->second;
+        if (added)
+            group.parent = parent;
+        else if (group.parent != parent)
+            throw std::invalid_argument(std::format(
+                "radio group '{}' spans more than one submenu", item.group
+            ));
+        if (item.checked && ++group.checked > 1)
+            throw std::invalid_argument(std::format(
+                "radio group '{}' has more than one checked item", item.group
+            ));
+    }
+
     void validateItem(
         const menu::Item& item,
         bool topLevel,
-        std::set<std::string, std::less<>>& ids
+        const menu::Item* parent,
+        Seen& seen
     ) {
         using menu::Kind;
 
@@ -94,8 +147,12 @@ namespace {
             case Kind::Submenu:
                 if (item.title.empty())
                     throw std::invalid_argument("a submenu needs a Title");
+                if (item.radio || !item.group.empty())
+                    throw std::invalid_argument(std::format(
+                        "submenu '{}' cannot be Radio", item.title
+                    ));
                 for (const menu::Item& child : item.children)
-                    validateItem(child, false, ids);
+                    validateItem(child, false, &item, seen);
                 return;
             case Kind::Item:
             case Kind::Check:
@@ -109,7 +166,7 @@ namespace {
                     throw std::invalid_argument(
                         std::format("menu item '{}' needs an Id", item.title)
                     );
-                if (!ids.insert(item.id).second)
+                if (!seen.ids.insert(item.id).second)
                     throw std::invalid_argument(
                         std::format("duplicate menu item Id '{}'", item.id)
                     );
@@ -120,6 +177,7 @@ namespace {
                         item.shortcut,
                         item.id
                     ));
+                validateRadio(item, parent, seen);
                 return;
         }
     }
@@ -219,9 +277,35 @@ std::optional<menu::Shortcut> menu::parseShortcut(std::string_view text) {
 }
 
 void menu::validate(const Menu& menu) {
-    std::set<std::string, std::less<>> ids;
+    Seen seen;
     for (const Item& item : menu.items)
-        validateItem(item, true, ids);
+        validateItem(item, true, nullptr, seen);
+}
+
+std::vector<menu::Item*> menu::selectRadio(Menu& menu, std::string_view id) {
+    std::vector<Item*> changed;
+    Item* chosen = find(menu, id);
+    if (!chosen || !chosen->radio)
+        return changed;
+
+    std::vector<Item*> stack;
+    for (Item& item : menu.items)
+        stack.push_back(&item);
+    while (!stack.empty()) {
+        Item* item = stack.back();
+        stack.pop_back();
+        for (Item& child : item->children)
+            stack.push_back(&child);
+
+        if (!item->radio || item->group != chosen->group)
+            continue;
+        bool want = item == chosen;
+        if (item->checked != want) {
+            item->checked = want;
+            changed.push_back(item);
+        }
+    }
+    return changed;
 }
 
 std::vector<const menu::Item*> menu::clickable(const Menu& menu) {

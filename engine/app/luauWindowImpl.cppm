@@ -17,6 +17,8 @@ export class LuauWindowImpl : public luau::object::LuauWindow {
     input::handler& inputs;
     menu::Backend& menus;
     std::optional<menu::Menu> menu_;
+    // 마지막으로 띄운 컨텍스트 메뉴. 닫힌 뒤에도 늦게 온 클릭을 풀려고 남김
+    std::optional<menu::Menu> context_;
 
     Window& live() const {
         if (!target)
@@ -44,6 +46,7 @@ export class LuauWindowImpl : public luau::object::LuauWindow {
         }
         target = nullptr;
         menu_.reset();
+        context_.reset();
     }
 
     struct MenuClick {
@@ -51,24 +54,54 @@ export class LuauWindowImpl : public luau::object::LuauWindow {
         bool checked;
     };
 
-    // 체크 항목이면 상태를 뒤집어 백엔드에 반영. 모르는 태그와 비활성 항목은
-    // nullopt: 비활성화 직전에 큐에 들어온 클릭이 늦게 도착할 수 있음
-    std::optional<MenuClick> onMenuClick(int tag) {
-        if (!menu_ || !target)
-            return std::nullopt;
-
-        const menu::Item* found = menu::itemForTag(*menu_, tag);
+   private:
+    // syncBackend: 메뉴바처럼 백엔드에 상태가 남아 있어 맞춰야 할 때
+    std::optional<MenuClick> click(menu::Menu& m, int tag, bool syncBackend) {
+        const menu::Item* found = menu::itemForTag(m, tag);
         if (!found)
             return std::nullopt;
 
-        menu::Item* item = menu::find(*menu_, found->id);
+        menu::Item* item = menu::find(m, found->id);
         if (!item->enabled)
             return std::nullopt;
-        if (item->kind == menu::Kind::Check) {
+        if (item->radio) {
+            for (menu::Item* changed : menu::selectRadio(m, item->id))
+                if (syncBackend)
+                    menus.updateItem(*target, menu::tagOf(m, changed->id), *changed);
+        } else if (item->kind == menu::Kind::Check) {
             item->checked = !item->checked;
-            menus.updateItem(*target, tag, *item);
+            if (syncBackend)
+                menus.updateItem(*target, tag, *item);
         }
         return MenuClick{item->id, item->kind == menu::Kind::Check && item->checked};
+    }
+
+   public:
+    // 체크 항목은 상태를 뒤집고 라디오는 그룹에서 하나만 남겨 백엔드에 반영.
+    // 모르는 태그와 비활성 항목은 nullopt: 비활성화 직전에 큐에 들어온 클릭이
+    // 늦게 도착할 수 있음
+    std::optional<MenuClick> onMenuClick(int tag) {
+        if (!menu_ || !target)
+            return std::nullopt;
+        return click(*menu_, tag, true);
+    }
+
+    std::optional<MenuClick> onContextMenuClick(int tag) {
+        if (!context_ || !target)
+            return std::nullopt;
+        return click(*context_, tag, false);
+    }
+
+    void showContextMenu(const menu::Menu& menu, float x, float y) override {
+        Window& window = live();
+        // 네이티브 팝업은 닫힐 때까지 돌아오지 않고 그동안 클릭이 큐에 들어감
+        context_ = menu;
+        try {
+            menus.showContextMenu(window, *context_, x, y);
+        } catch (...) {
+            context_.reset();
+            throw;
+        }
     }
 
     std::string title() const override { return live().title(); }
@@ -197,10 +230,18 @@ export class LuauWindowImpl : public luau::object::LuauWindow {
             item->title = *title;
         if (enabled)
             item->enabled = *enabled;
-        if (checked)
+        Window& window = live();
+        if (checked && *checked && item->radio) {
+            for (menu::Item* changed : menu::selectRadio(*menu_, id))
+                if (changed != item)
+                    menus.updateItem(
+                        window, menu::tagOf(*menu_, changed->id), *changed
+                    );
+        } else if (checked) {
             item->checked = *checked;
+        }
 
-        menus.updateItem(live(), menu::tagOf(*menu_, id), *item);
+        menus.updateItem(window, menu::tagOf(*menu_, id), *item);
     }
 
     bool textInput() const override { return SDL_TextInputActive(live()); }
