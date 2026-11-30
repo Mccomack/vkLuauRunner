@@ -14,6 +14,7 @@ import vfs;
 import luau;
 import win32MenuBackend;
 import win32ShortcutBackend;
+import win32NotifyBackend;
 
 namespace {
     Config& config = Config::getInstance();
@@ -47,8 +48,9 @@ int main(int argc, char** argv) {
 
         app::app app(
             manifest,
-            std::make_unique<Win32MenuBackend>(),
-            std::make_unique<Win32ShortcutBackend>()
+            {.menu = std::make_unique<Win32MenuBackend>(),
+             .notify = std::make_unique<Win32NotifyBackend>(),
+             .shortcuts = std::make_unique<Win32ShortcutBackend>()}
         );
         app.run();
     } catch (const std::exception& e) {

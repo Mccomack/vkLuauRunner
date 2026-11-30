@@ -309,4 +309,45 @@ declare Power: {
     Changed: Event<PowerState, number>,
     Suspend: Event<>,
     Resume: Event<>,
+-- 알림과 트레이
+
+export type NotificationOptions = {
+    Subtitle: string?,
+    Silent: boolean?,
+}
+
+declare Notification: {
+    Supported: boolean,
+
+    Show: (self: any, title: string, body: string?, options: NotificationOptions?) -> number,
+    Close: (self: any, id: number) -> (),
+
+    Clicked: Event<number>,
+    Closed: Event<number>,
+}
+
+export type TrayMenuItem = {
+    Id: string?,
+    Title: string?,
+    Enabled: boolean?,
+    Checked: boolean?,
+    Check: boolean?,
+    Separator: boolean?,
+    Items: { TrayMenuItem }?,
+}
+
+export type Tray = {
+    Tooltip: string,
+    IsDestroyed: boolean,
+
+    SetMenu: (self: any, menu: { TrayMenuItem }?) -> (),
+    SetMenuItem: (self: any, id: string, props: { Title: string?, Enabled: boolean?, Checked: boolean? }) -> (),
+    Destroy: (self: any) -> (),
+
+    Clicked: Event<>,
+    MenuClicked: Event<string, boolean>,
+}
+
+declare Tray: {
+    new: (iconPath: string?, tooltip: string?) -> Tray,
 }

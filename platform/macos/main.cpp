@@ -15,6 +15,7 @@ import luau;
 import menu;
 import cocoaMenuBackend;
 import macSystemHooks;
+import cocoaNotifyBackend;
 
 namespace {
     Config& config = Config::getInstance();
@@ -55,8 +56,9 @@ int main(int argc, char** argv) {
 
         app::app app(
             manifest,
-            std::move(menuBackend),
-            std::make_unique<CarbonShortcutBackend>()
+            {.menu = std::move(menuBackend),
+             .notify = std::make_unique<CocoaNotifyBackend>(),
+             .shortcuts = std::make_unique<CarbonShortcutBackend>()}
         );
         CocoaSleepWatcher sleepWatcher;
         app.run();

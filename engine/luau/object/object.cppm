@@ -10,6 +10,8 @@ export import :object.gamepad;
 export import :object.clipboard;
 export import :object.globalShortcut;
 export import :object.power;
+export import :object.tray;
+export import :object.notification;
 import :common;
 
 export namespace luau::object {
