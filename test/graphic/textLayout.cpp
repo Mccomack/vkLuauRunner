@@ -8,8 +8,8 @@ using graphic::text::GlyphAtlas;
 using graphic::text::TextVertex;
 
 namespace {
-    const GlyphAtlas& atlas() {
-        static const GlyphAtlas instance = [] {
+    GlyphAtlas& atlas() {
+        static GlyphAtlas instance = [] {
             std::ifstream file(TEST_FONT_PATH, std::ios::binary);
             std::vector<unsigned char> data(
                 (std::istreambuf_iterator<char>(file)),
