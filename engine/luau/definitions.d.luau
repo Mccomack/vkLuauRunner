@@ -270,6 +270,8 @@ end
 
 declare extern type ScreenGui extends Instance with
     Enabled: boolean
+    DisplayOrder: number
+    IgnoreGuiInset: boolean
 end
 
 declare extern type GuiObject extends Instance with
@@ -279,6 +281,7 @@ declare extern type GuiObject extends Instance with
     BackgroundColor3: Color3
     BackgroundTransparency: number
     Visible: boolean
+    Active: boolean
     ZIndex: number
     AbsolutePosition: Vector2
     AbsoluteSize: Vector2
