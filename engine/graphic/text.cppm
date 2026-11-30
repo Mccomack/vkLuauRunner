@@ -46,40 +46,96 @@ export namespace graphic::text {
 
     constexpr uint32_t MAX_QUADS = 8192;
 
+    struct GlyphBitmap {
+        int width = 0;
+        int height = 0;
+        // 펜 위치 기준(px, 아래로 +y)
+        glm::vec2 offset0{0.0f};
+        glm::vec2 offset1{0.0f};
+        float advance = 0.0f;
+        std::vector<unsigned char> pixels;
+    };
+
+    // 모든 값은 GlyphAtlas::BAKE_PIXEL_SIZE 기준 px
+    class GlyphRasterizer {
+       public:
+        virtual ~GlyphRasterizer() = default;
+
+        virtual float ascent() const = 0;
+        virtual float lineHeight() const = 0;
+        // 어느 폰트에도 없으면 nullopt
+        virtual std::optional<float> advance(char32_t codepoint) = 0;
+        virtual std::optional<GlyphBitmap> rasterize(
+            char32_t codepoint,
+            int oversample
+        ) = 0;
+    };
+
+    // bundledDir의 폰트 다음에 OS별 시스템 폰트. 없는 파일도 포함
+    std::vector<std::filesystem::path> fallbackFontPaths(
+        const std::filesystem::path& bundledDir
+    );
+
     class GlyphAtlas {
        public:
         // 아틀라스 글리프 크기(px), 그릴 때 스케일
         static constexpr float BAKE_PIXEL_SIZE = 48.0f;
-        static constexpr uint32_t ATLAS_SIZE = 1024;
+        static constexpr uint32_t ATLAS_SIZE = 2048;
         // 오른쪽 아래 구석에 구운 단색 블록 한 변(px). 사각형 그리기에 씀
         static constexpr uint32_t SOLID_SIZE = 4;
+        static constexpr uint32_t PADDING = 2;
 
        private:
-        struct Range {
-            char32_t first;
-            int count;
-            std::vector<stbtt_packedchar> chars;
+        struct Glyph {
+            glm::vec2 uv0{0.0f};
+            glm::vec2 uv1{0.0f};
+            glm::vec2 offset0{0.0f};
+            glm::vec2 offset1{0.0f};
+            float advance = 0.0f;
+            bool visible = false;
         };
 
-        std::vector<Range> ranges = {
-            {U' ', 95, {}},      // Basic Latin
-            {U' ', 96, {}}  // Latin-1 Supplement
-        };
+        // measure가 const라도 대체 폰트를 늦게 읽도록 포인터로 둠
+        std::unique_ptr<GlyphRasterizer> rasterizer;
+
+        std::unordered_map<char32_t, Glyph> glyphs;
+        std::unordered_set<char32_t> missing;
 
         float ascent = 0.0f;
         float lineHeight = 0.0f;
 
         std::vector<unsigned char> pixels;
 
-        std::vector<unsigned char> bakeAtlas(
-            const std::vector<unsigned char>& fontData
-        );
-        const stbtt_packedchar* findGlyph(char32_t codepoint) const;
+        uint32_t shelfX = 0;
+        uint32_t shelfY = 0;
+        uint32_t shelfHeight = 0;
+        bool full = false;
+
+        uint32_t dirtyBegin = 0;
+        uint32_t dirtyEnd = 0;
+
+        void reset();
+        std::optional<Glyph> pack(const GlyphBitmap& bitmap);
+        const Glyph* find(char32_t codepoint);
+        float advanceOf(char32_t codepoint) const;
 
        public:
-        explicit GlyphAtlas(const std::vector<unsigned char>& fontData);
+        explicit GlyphAtlas(
+            std::vector<unsigned char> fontData,
+            std::vector<std::filesystem::path> fallbackFonts = {}
+        );
+        explicit GlyphAtlas(std::unique_ptr<GlyphRasterizer> rasterizer);
 
         const std::vector<unsigned char>& getPixels() const { return pixels; }
+
+        std::size_t glyphCount() const { return glyphs.size(); }
+        bool isFull() const { return full; }
+
+        // 그리던 정점의 UV가 무효가 되므로 프레임 경계에서만
+        bool evictIfFull();
+
+        // 바뀐 행 [first, last). 꺼내면 비움
+        std::optional<std::pair<uint32_t, uint32_t>> takeDirtyRows();
 
         // pos: 좌상단 원점(px), pixelSize: 글자 높이(px)
         void layout(
@@ -88,7 +144,7 @@ export namespace graphic::text {
             glm::vec2 pos,
             float pixelSize,
             glm::vec4 color
-        ) const;
+        );
 
         glm::vec2 measure(std::string_view utf8, float pixelSize) const;
 
@@ -135,11 +191,14 @@ export namespace graphic::text {
 
         std::vector<TextVertex> vertices;
 
-        void createAtlasImage(
+        void createAtlasImage(const vk::raii::PhysicalDevice& physicalDevice);
+        void uploadAtlasRows(
             const vk::raii::PhysicalDevice& physicalDevice,
             const vk::raii::CommandPool& commandPool,
             const vk::raii::Queue& queue,
-            const std::vector<unsigned char>& pixels
+            uint32_t first,
+            uint32_t last,
+            vk::ImageLayout oldLayout
         );
         void createDescriptors();
         void createPipeline(vk::Format colorFormat);
@@ -178,7 +237,14 @@ export namespace graphic::text {
             float radius
         );
 
-        void clear() { vertices.clear(); }
+        void clear();
+
+        // 기록 전에 호출. 새로 구운 글리프를 이미지에 올림
+        void flushAtlas(
+            const vk::raii::PhysicalDevice& physicalDevice,
+            const vk::raii::CommandPool& commandPool,
+            const vk::raii::Queue& queue
+        );
 
         void record(
             const vk::raii::CommandBuffer& commandBuffer,
@@ -296,72 +362,414 @@ graphic::text::TextVertex::getAttributeDescriptions() {
     };
 }
 
-const stbtt_packedchar* graphic::text::GlyphAtlas::findGlyph(char32_t codepoint
-) const {
-    for (const Range& range : ranges) {
-        if (codepoint >= range.first &&
-            codepoint < range.first + static_cast<char32_t>(range.count))
-            return &range.chars[codepoint - range.first];
+namespace {
+    using FontBytes = std::shared_ptr<const std::vector<unsigned char>>;
+
+    // 창마다 렌더러가 있어 수십 MB 시스템 폰트를 한 벌만 둠
+    FontBytes loadSharedFont(const std::filesystem::path& path) {
+        static std::mutex mutex;
+        static std::map<
+            std::filesystem::path,
+            std::weak_ptr<const std::vector<unsigned char>>>
+            cache;
+
+        std::scoped_lock lock(mutex);
+
+        if (FontBytes hit = cache[path].lock())
+            return hit;
+
+        auto data = std::make_shared<const std::vector<unsigned char>>(
+            readBinaryFile(path)
+        );
+        cache[path] = data;
+
+        return data;
     }
 
-    return nullptr;
+    class FontRasterizer final : public graphic::text::GlyphRasterizer {
+        struct Face {
+            FontBytes data;
+            stbtt_fontinfo info{};
+            float scale = 0.0f;
+        };
+
+        std::vector<Face> faces;
+        std::vector<std::filesystem::path> pending;
+
+        float emPixels = 0.0f;
+        float ascentPx = 0.0f;
+        float lineHeightPx = 0.0f;
+
+        static std::optional<Face> open(FontBytes data) {
+            Face face{.data = std::move(data)};
+            const unsigned char* bytes = face.data->data();
+
+            if (face.data->size() < 12)
+                return std::nullopt;
+
+            int offset = stbtt_GetFontOffsetForIndex(bytes, 0);
+            if (offset < 0 || !stbtt_InitFont(&face.info, bytes, offset))
+                return std::nullopt;
+
+            return face;
+        }
+
+        bool loadNextFallback() {
+            while (!pending.empty()) {
+                std::filesystem::path path = std::move(pending.front());
+                pending.erase(pending.begin());
+
+                std::optional<Face> face;
+                try {
+                    face = open(loadSharedFont(path));
+                } catch (const std::exception&) {
+                    continue;
+                }
+
+                if (!face)
+                    continue;
+
+                // 기본 폰트와 em 크기를 맞춤
+                face->scale =
+                    stbtt_ScaleForMappingEmToPixels(&face->info, emPixels);
+                faces.push_back(std::move(*face));
+
+                return true;
+            }
+
+            return false;
+        }
+
+        // 반환 포인터는 다음 find 전까지만 유효
+        const Face* find(char32_t codepoint, int& glyph) {
+            for (std::size_t i = 0; i < faces.size() || loadNextFallback();
+                 i++) {
+                glyph = stbtt_FindGlyphIndex(
+                    &faces[i].info, static_cast<int>(codepoint)
+                );
+                if (glyph != 0)
+                    return &faces[i];
+            }
+
+            return nullptr;
+        }
+
+       public:
+        FontRasterizer(
+            std::vector<unsigned char> primary,
+            float pixelHeight,
+            std::vector<std::filesystem::path> fallbacks
+        )
+            : pending(std::move(fallbacks)) {
+            std::optional<Face> face = open(
+                std::make_shared<const std::vector<unsigned char>>(
+                    std::move(primary)
+                )
+            );
+            if (!face)
+                throw std::runtime_error("cannot parse font file");
+
+            face->scale = stbtt_ScaleForPixelHeight(&face->info, pixelHeight);
+            emPixels = face->scale /
+                       stbtt_ScaleForMappingEmToPixels(&face->info, 1.0f);
+
+            int ascentRaw, descentRaw, lineGapRaw;
+            stbtt_GetFontVMetrics(
+                &face->info, &ascentRaw, &descentRaw, &lineGapRaw
+            );
+            ascentPx = ascentRaw * face->scale;
+            lineHeightPx = (ascentRaw - descentRaw + lineGapRaw) * face->scale;
+
+            faces.push_back(std::move(*face));
+        }
+
+        float ascent() const override { return ascentPx; }
+        float lineHeight() const override { return lineHeightPx; }
+
+        std::optional<float> advance(char32_t codepoint) override {
+            int glyph = 0;
+            const Face* face = find(codepoint, glyph);
+            if (!face)
+                return std::nullopt;
+
+            int advanceRaw, bearing;
+            stbtt_GetGlyphHMetrics(&face->info, glyph, &advanceRaw, &bearing);
+
+            return advanceRaw * face->scale;
+        }
+
+        std::optional<graphic::text::GlyphBitmap> rasterize(
+            char32_t codepoint,
+            int oversample
+        ) override {
+            int glyph = 0;
+            const Face* face = find(codepoint, glyph);
+            if (!face)
+                return std::nullopt;
+
+            const float scale = face->scale * oversample;
+            const float recip = 1.0f / oversample;
+
+            int advanceRaw, bearing;
+            stbtt_GetGlyphHMetrics(&face->info, glyph, &advanceRaw, &bearing);
+
+            graphic::text::GlyphBitmap bitmap{
+                .advance = advanceRaw * face->scale
+            };
+
+            int x0, y0, x1, y1;
+            stbtt_GetGlyphBitmapBoxSubpixel(
+                &face->info, glyph, scale, scale, 0, 0, &x0, &y0, &x1, &y1
+            );
+            if (x1 <= x0 || y1 <= y0)
+                return bitmap;
+
+            // stbtt_PackFontRanges와 같은 크기와 오프셋 계산
+            bitmap.width = x1 - x0 + oversample - 1;
+            bitmap.height = y1 - y0 + oversample - 1;
+            bitmap.pixels.assign(
+                static_cast<std::size_t>(bitmap.width) * bitmap.height, 0
+            );
+
+            float subX, subY;
+            stbtt_MakeGlyphBitmapSubpixelPrefilter(
+                &face->info,
+                bitmap.pixels.data(),
+                bitmap.width,
+                bitmap.height,
+                bitmap.width,
+                scale,
+                scale,
+                0,
+                0,
+                oversample,
+                oversample,
+                &subX,
+                &subY,
+                glyph
+            );
+
+            bitmap.offset0 = {x0 * recip + subX, y0 * recip + subY};
+            bitmap.offset1 = {
+                (x0 + bitmap.width) * recip + subX,
+                (y0 + bitmap.height) * recip + subY
+            };
+
+            return bitmap;
+        }
+    };
+
+    // 라틴 문자만 오버샘플링. 나머지는 아틀라스 공간 우선
+    int oversampleFor(char32_t codepoint) {
+        return codepoint < 0x0250 ? 2 : 1;
+    }
+}
+
+std::vector<std::filesystem::path> graphic::text::fallbackFontPaths(
+    const std::filesystem::path& bundledDir
+) {
+    std::vector<std::filesystem::path> paths;
+
+    try {
+        for (const auto& entry :
+             std::filesystem::directory_iterator(bundledDir)) {
+            std::string ext = entry.path().extension().string();
+            std::ranges::transform(ext, ext.begin(), [](unsigned char c) {
+                return static_cast<char>(std::tolower(c));
+            });
+
+            if (ext == ".ttf" || ext == ".otf" || ext == ".ttc")
+                paths.push_back(entry.path());
+        }
+    } catch (const std::filesystem::filesystem_error&) {
+    }
+
+    std::ranges::sort(paths);
+
+#if defined(__APPLE__)
+    paths.emplace_back("/System/Library/Fonts/AppleSDGothicNeo.ttc");
+    paths.emplace_back("/System/Library/Fonts/Supplemental/Arial Unicode.ttf");
+#elif defined(_WIN32)
+    const char* windir = std::getenv("WINDIR");
+    std::filesystem::path fonts =
+        std::filesystem::path(windir ? windir : "C:\\Windows") / "Fonts";
+    paths.push_back(fonts / "malgun.ttf");
+    paths.push_back(fonts / "seguisym.ttf");
+#else
+    for (const char* path : {
+             "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+             "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+             "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+             "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
+             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+         })
+        paths.emplace_back(path);
+#endif
+
+    return paths;
 }
 
 graphic::text::GlyphAtlas::GlyphAtlas(
-    const std::vector<unsigned char>& fontData
+    std::vector<unsigned char> fontData,
+    std::vector<std::filesystem::path> fallbackFonts
 )
-    : pixels(bakeAtlas(fontData)) {}
+    : GlyphAtlas(
+          std::make_unique<FontRasterizer>(
+              std::move(fontData), BAKE_PIXEL_SIZE, std::move(fallbackFonts)
+          )
+      ) {}
 
-std::vector<unsigned char> graphic::text::GlyphAtlas::bakeAtlas(
-    const std::vector<unsigned char>& fontData
-) {
-    stbtt_fontinfo info;
-    int fontOffset = stbtt_GetFontOffsetForIndex(fontData.data(), 0);
+graphic::text::GlyphAtlas::GlyphAtlas(
+    std::unique_ptr<GlyphRasterizer> rasterizer_
+)
+    : rasterizer(std::move(rasterizer_)),
+      ascent(rasterizer->ascent()),
+      lineHeight(rasterizer->lineHeight()),
+      pixels(static_cast<std::size_t>(ATLAS_SIZE) * ATLAS_SIZE, 0) {
+    reset();
+}
 
-    if (fontOffset < 0 || !stbtt_InitFont(&info, fontData.data(), fontOffset))
-        throw std::runtime_error("cannot parse font file");
+void graphic::text::GlyphAtlas::reset() {
+    glyphs.clear();
+    missing.clear();
+    std::ranges::fill(pixels, 0);
 
-    int ascentRaw, descentRaw, lineGapRaw;
-    stbtt_GetFontVMetrics(&info, &ascentRaw, &descentRaw, &lineGapRaw);
-
-    float scale = stbtt_ScaleForPixelHeight(&info, BAKE_PIXEL_SIZE);
-    ascent = ascentRaw * scale;
-    lineHeight = (ascentRaw - descentRaw + lineGapRaw) * scale;
-
-    std::vector<unsigned char> pixels(ATLAS_SIZE * ATLAS_SIZE, 0);
-
-    stbtt_pack_context packContext;
-    if (!stbtt_PackBegin(
-            &packContext, pixels.data(), ATLAS_SIZE, ATLAS_SIZE, 0, 2, nullptr
-        ))
-        throw std::runtime_error("cannot begin font packing");
-
-    stbtt_PackSetOversampling(&packContext, 2, 2);
-
-    for (Range& range : ranges) {
-        range.chars.resize(range.count);
-
-        if (!stbtt_PackFontRange(
-                &packContext,
-                fontData.data(),
-                0,
-                BAKE_PIXEL_SIZE,
-                static_cast<int>(range.first),
-                range.count,
-                range.chars.data()
-            )) {
-            stbtt_PackEnd(&packContext);
-            throw std::runtime_error("font atlas is too small for glyphs");
-        }
-    }
-
-    stbtt_PackEnd(&packContext);
+    shelfX = 0;
+    shelfY = 0;
+    shelfHeight = 0;
+    full = false;
 
     for (uint32_t y = ATLAS_SIZE - SOLID_SIZE; y < ATLAS_SIZE; y++)
         for (uint32_t x = ATLAS_SIZE - SOLID_SIZE; x < ATLAS_SIZE; x++)
             pixels[y * ATLAS_SIZE + x] = 255;
 
-    return pixels;
+    dirtyBegin = 0;
+    dirtyEnd = ATLAS_SIZE;
+
+    // '?'는 대체 글리프라 항상 있어야 함
+    for (char32_t cp = U' '; cp <= U'~'; cp++)
+        find(cp);
+    for (char32_t cp = 0xA0; cp <= 0xFF; cp++)
+        find(cp);
+}
+
+std::optional<graphic::text::GlyphAtlas::Glyph>
+graphic::text::GlyphAtlas::pack(const GlyphBitmap& bitmap) {
+    Glyph glyph{
+        .offset0 = bitmap.offset0,
+        .offset1 = bitmap.offset1,
+        .advance = bitmap.advance
+    };
+
+    if (bitmap.width <= 0 || bitmap.height <= 0)
+        return glyph;
+
+    const auto w = static_cast<uint32_t>(bitmap.width);
+    const auto h = static_cast<uint32_t>(bitmap.height);
+
+    if (bitmap.pixels.size() < static_cast<std::size_t>(w) * h)
+        throw std::invalid_argument("glyph bitmap is smaller than its size");
+
+    // 아래쪽 단색 블록 줄은 비워 둠
+    constexpr uint32_t limit = ATLAS_SIZE - SOLID_SIZE - PADDING;
+
+    if (shelfX + w > ATLAS_SIZE) {
+        shelfY += shelfHeight + PADDING;
+        shelfX = 0;
+        shelfHeight = 0;
+    }
+
+    if (w > ATLAS_SIZE || shelfY + h > limit)
+        return std::nullopt;
+
+    for (uint32_t row = 0; row < h; row++)
+        std::memcpy(
+            &pixels[(shelfY + row) * ATLAS_SIZE + shelfX],
+            &bitmap.pixels[static_cast<std::size_t>(row) * w],
+            w
+        );
+
+    constexpr float inv = 1.0f / ATLAS_SIZE;
+    glyph.uv0 = glm::vec2(shelfX, shelfY) * inv;
+    glyph.uv1 = glm::vec2(shelfX + w, shelfY + h) * inv;
+    glyph.visible = true;
+
+    if (dirtyBegin >= dirtyEnd) {
+        dirtyBegin = shelfY;
+        dirtyEnd = shelfY + h;
+    } else {
+        dirtyBegin = std::min(dirtyBegin, shelfY);
+        dirtyEnd = std::max(dirtyEnd, shelfY + h);
+    }
+
+    shelfX += w + PADDING;
+    shelfHeight = std::max(shelfHeight, h);
+
+    return glyph;
+}
+
+const graphic::text::GlyphAtlas::Glyph* graphic::text::GlyphAtlas::find(
+    char32_t codepoint
+) {
+    if (auto it = glyphs.find(codepoint); it != glyphs.end())
+        return &it->second;
+
+    if (missing.contains(codepoint))
+        return nullptr;
+
+    std::optional<GlyphBitmap> bitmap =
+        rasterizer->rasterize(codepoint, oversampleFor(codepoint));
+    if (!bitmap) {
+        missing.insert(codepoint);
+        return nullptr;
+    }
+
+    std::optional<Glyph> glyph = pack(*bitmap);
+    if (!glyph) {
+        full = true;
+
+        // 다음 비우기까지 '?' 모양, 폭은 원래대로
+        auto fallback = glyphs.find(U'?');
+        glyph = fallback == glyphs.end() ? Glyph{} : fallback->second;
+        glyph->advance = bitmap->advance;
+    }
+
+    return &glyphs.emplace(codepoint, *glyph).first->second;
+}
+
+float graphic::text::GlyphAtlas::advanceOf(char32_t codepoint) const {
+    if (auto it = glyphs.find(codepoint); it != glyphs.end())
+        return it->second.advance;
+
+    if (!missing.contains(codepoint))
+        if (std::optional<float> advance = rasterizer->advance(codepoint))
+            return *advance;
+
+    if (auto it = glyphs.find(U'?'); it != glyphs.end())
+        return it->second.advance;
+
+    return 0.0f;
+}
+
+bool graphic::text::GlyphAtlas::evictIfFull() {
+    if (!full)
+        return false;
+
+    reset();
+
+    return true;
+}
+
+std::optional<std::pair<uint32_t, uint32_t>>
+graphic::text::GlyphAtlas::takeDirtyRows() {
+    if (dirtyBegin >= dirtyEnd)
+        return std::nullopt;
+
+    std::pair<uint32_t, uint32_t> rows{dirtyBegin, dirtyEnd};
+    dirtyBegin = 0;
+    dirtyEnd = 0;
+
+    return rows;
 }
 
 float graphic::text::clampCornerRadius(glm::vec2 size, float radius) {
@@ -416,26 +824,8 @@ void graphic::text::GlyphAtlas::layoutRoundedRect(
 }
 
 void graphic::text::Renderer::createAtlasImage(
-    const vk::raii::PhysicalDevice& physicalDevice,
-    const vk::raii::CommandPool& commandPool,
-    const vk::raii::Queue& queue,
-    const std::vector<unsigned char>& pixels
+    const vk::raii::PhysicalDevice& physicalDevice
 ) {
-    vk::DeviceSize size = pixels.size();
-
-    graphic::Buffer staging = graphic::buffer::createBuffer(
-        physicalDevice,
-        device,
-        size,
-        vk::BufferUsageFlagBits::eTransferSrc,
-        vk::MemoryPropertyFlagBits::eHostVisible |
-            vk::MemoryPropertyFlagBits::eHostCoherent
-    );
-
-    void* data = staging.bufferMemory.mapMemory(0, size);
-    std::memcpy(data, pixels.data(), pixels.size());
-    staging.bufferMemory.unmapMemory();
-
     vk::ImageCreateInfo imageInfo{
         .imageType = vk::ImageType::e2D,
         .format = vk::Format::eR8Unorm,
@@ -462,70 +852,6 @@ void graphic::text::Renderer::createAtlasImage(
     };
     atlasMemory = vk::raii::DeviceMemory(device, allocInfo);
     atlasImage.bindMemory(*atlasMemory, 0);
-
-    vk::CommandBufferAllocateInfo cmdAllocInfo{
-        .commandPool = *commandPool,
-        .level = vk::CommandBufferLevel::ePrimary,
-        .commandBufferCount = 1
-    };
-    vk::raii::CommandBuffer commandBuffer =
-        std::move(device.allocateCommandBuffers(cmdAllocInfo).front());
-
-    commandBuffer.begin(
-        vk::CommandBufferBeginInfo{
-            .flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit
-        }
-    );
-
-    transitionImage(
-        commandBuffer,
-        *atlasImage,
-        vk::ImageLayout::eUndefined,
-        vk::ImageLayout::eTransferDstOptimal,
-        {},
-        vk::AccessFlagBits::eTransferWrite,
-        vk::PipelineStageFlagBits::eTopOfPipe,
-        vk::PipelineStageFlagBits::eTransfer
-    );
-
-    vk::BufferImageCopy region{
-        .bufferOffset = 0,
-        .bufferRowLength = 0,
-        .bufferImageHeight = 0,
-        .imageSubresource = {
-            .aspectMask = vk::ImageAspectFlagBits::eColor,
-            .mipLevel = 0,
-            .baseArrayLayer = 0,
-            .layerCount = 1
-        },
-        .imageOffset = {0, 0, 0},
-        .imageExtent = {ATLAS_SIZE, ATLAS_SIZE, 1}
-    };
-    commandBuffer.copyBufferToImage(
-        *staging.buffer,
-        *atlasImage,
-        vk::ImageLayout::eTransferDstOptimal,
-        region
-    );
-
-    transitionImage(
-        commandBuffer,
-        *atlasImage,
-        vk::ImageLayout::eTransferDstOptimal,
-        vk::ImageLayout::eShaderReadOnlyOptimal,
-        vk::AccessFlagBits::eTransferWrite,
-        vk::AccessFlagBits::eShaderRead,
-        vk::PipelineStageFlagBits::eTransfer,
-        vk::PipelineStageFlagBits::eFragmentShader
-    );
-
-    commandBuffer.end();
-
-    vk::SubmitInfo submitInfo{
-        .commandBufferCount = 1, .pCommandBuffers = &*commandBuffer
-    };
-    queue.submit(submitInfo, nullptr);
-    queue.waitIdle();
 
     vk::ImageViewCreateInfo viewInfo{
         .image = *atlasImage,
@@ -556,6 +882,121 @@ void graphic::text::Renderer::createAtlasImage(
         .unnormalizedCoordinates = vk::False
     };
     atlasSampler = vk::raii::Sampler(device, samplerInfo);
+}
+
+void graphic::text::Renderer::uploadAtlasRows(
+    const vk::raii::PhysicalDevice& physicalDevice,
+    const vk::raii::CommandPool& commandPool,
+    const vk::raii::Queue& queue,
+    uint32_t first,
+    uint32_t last,
+    vk::ImageLayout oldLayout
+) {
+    const std::vector<unsigned char>& pixels = atlas.getPixels();
+    vk::DeviceSize offset = static_cast<vk::DeviceSize>(first) * ATLAS_SIZE;
+    vk::DeviceSize size =
+        static_cast<vk::DeviceSize>(last - first) * ATLAS_SIZE;
+
+    graphic::Buffer staging = graphic::buffer::createBuffer(
+        physicalDevice,
+        device,
+        size,
+        vk::BufferUsageFlagBits::eTransferSrc,
+        vk::MemoryPropertyFlagBits::eHostVisible |
+            vk::MemoryPropertyFlagBits::eHostCoherent
+    );
+
+    void* data = staging.bufferMemory.mapMemory(0, size);
+    std::memcpy(data, pixels.data() + offset, size);
+    staging.bufferMemory.unmapMemory();
+
+    vk::CommandBufferAllocateInfo cmdAllocInfo{
+        .commandPool = *commandPool,
+        .level = vk::CommandBufferLevel::ePrimary,
+        .commandBufferCount = 1
+    };
+    vk::raii::CommandBuffer commandBuffer =
+        std::move(device.allocateCommandBuffers(cmdAllocInfo).front());
+
+    commandBuffer.begin(
+        vk::CommandBufferBeginInfo{
+            .flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit
+        }
+    );
+
+    // 같은 큐의 앞선 프레임 샘플링이 끝난 뒤 덮어씀
+    const bool sampled = oldLayout == vk::ImageLayout::eShaderReadOnlyOptimal;
+    transitionImage(
+        commandBuffer,
+        *atlasImage,
+        oldLayout,
+        vk::ImageLayout::eTransferDstOptimal,
+        sampled ? vk::AccessFlagBits::eShaderRead : vk::AccessFlags{},
+        vk::AccessFlagBits::eTransferWrite,
+        sampled ? vk::PipelineStageFlagBits::eFragmentShader
+                : vk::PipelineStageFlagBits::eTopOfPipe,
+        vk::PipelineStageFlagBits::eTransfer
+    );
+
+    vk::BufferImageCopy region{
+        .bufferOffset = 0,
+        .bufferRowLength = 0,
+        .bufferImageHeight = 0,
+        .imageSubresource = {
+            .aspectMask = vk::ImageAspectFlagBits::eColor,
+            .mipLevel = 0,
+            .baseArrayLayer = 0,
+            .layerCount = 1
+        },
+        .imageOffset = {0, static_cast<int32_t>(first), 0},
+        .imageExtent = {ATLAS_SIZE, last - first, 1}
+    };
+    commandBuffer.copyBufferToImage(
+        *staging.buffer,
+        *atlasImage,
+        vk::ImageLayout::eTransferDstOptimal,
+        region
+    );
+
+    transitionImage(
+        commandBuffer,
+        *atlasImage,
+        vk::ImageLayout::eTransferDstOptimal,
+        vk::ImageLayout::eShaderReadOnlyOptimal,
+        vk::AccessFlagBits::eTransferWrite,
+        vk::AccessFlagBits::eShaderRead,
+        vk::PipelineStageFlagBits::eTransfer,
+        vk::PipelineStageFlagBits::eFragmentShader
+    );
+
+    commandBuffer.end();
+
+    vk::SubmitInfo submitInfo{
+        .commandBufferCount = 1, .pCommandBuffers = &*commandBuffer
+    };
+    queue.submit(submitInfo, nullptr);
+    queue.waitIdle();
+}
+
+void graphic::text::Renderer::flushAtlas(
+    const vk::raii::PhysicalDevice& physicalDevice,
+    const vk::raii::CommandPool& commandPool,
+    const vk::raii::Queue& queue
+) {
+    if (auto rows = atlas.takeDirtyRows())
+        uploadAtlasRows(
+            physicalDevice,
+            commandPool,
+            queue,
+            rows->first,
+            rows->second,
+            vk::ImageLayout::eShaderReadOnlyOptimal
+        );
+}
+
+void graphic::text::Renderer::clear() {
+    vertices.clear();
+    atlas.evictIfFull();
 }
 
 void graphic::text::Renderer::createDescriptors() {
@@ -785,8 +1226,21 @@ graphic::text::Renderer::Renderer(
     vk::Format colorFormat,
     const std::filesystem::path& fontPath
 )
-    : device(device_), atlas(readBinaryFile(fontPath)) {
-    createAtlasImage(physicalDevice, commandPool, queue, atlas.getPixels());
+    : device(device_),
+      atlas(
+          readBinaryFile(fontPath),
+          fallbackFontPaths(fontPath.parent_path() / "fallback")
+      ) {
+    createAtlasImage(physicalDevice);
+    atlas.takeDirtyRows();
+    uploadAtlasRows(
+        physicalDevice,
+        commandPool,
+        queue,
+        0,
+        ATLAS_SIZE,
+        vk::ImageLayout::eUndefined
+    );
     createDescriptors();
     createPipeline(colorFormat);
     createBuffers(physicalDevice, commandPool, queue);
@@ -798,10 +1252,10 @@ void graphic::text::GlyphAtlas::layout(
     glm::vec2 pos,
     float pixelSize,
     glm::vec4 color
-) const {
+) {
     const float scale = pixelSize / BAKE_PIXEL_SIZE;
 
-    const stbtt_packedchar* fallback = findGlyph(U'?');
+    const Glyph* fallback = find(U'?');
 
     float cursorX = 0.0f;
     float cursorY = ascent;
@@ -813,7 +1267,7 @@ void graphic::text::GlyphAtlas::layout(
             continue;
         }
 
-        const stbtt_packedchar* glyph = findGlyph(cp);
+        const Glyph* glyph = find(cp);
         if (!glyph)
             glyph = fallback;
         if (!glyph)
@@ -822,37 +1276,21 @@ void graphic::text::GlyphAtlas::layout(
         if (vertices.size() / 4 >= MAX_QUADS)
             return;
 
-        stbtt_aligned_quad quad;
-        float x = cursorX;
-        float y = cursorY;
-        stbtt_GetPackedQuad(
-            glyph,
-            ATLAS_SIZE,
-            ATLAS_SIZE,
-            // 상대 인덱스: 포인터 직접 전달이라 0
-            0,
-            &x,
-            &y,
-            &quad,
-            0
-        );
+        const glm::vec2 pen(cursorX, cursorY);
+        cursorX += glyph->advance;
 
-        cursorX = x;
-
-        if (cp == U' ')  // 패딩 구운 공백은 빈 사각형 아님
+        if (!glyph->visible)
             continue;
 
-        if (quad.x1 <= quad.x0 || quad.y1 <= quad.y0)
-            continue;
+        const glm::vec2 p0 = pos + (pen + glyph->offset0) * scale;
+        const glm::vec2 p1 = pos + (pen + glyph->offset1) * scale;
+        const glm::vec2 t0 = glyph->uv0;
+        const glm::vec2 t1 = glyph->uv1;
 
-        auto toScreen = [&](float px, float py) {
-            return pos + glm::vec2(px, py) * scale;
-        };
-
-        vertices.push_back({toScreen(quad.x0, quad.y0), {quad.s0, quad.t0}, color});
-        vertices.push_back({toScreen(quad.x1, quad.y0), {quad.s1, quad.t0}, color});
-        vertices.push_back({toScreen(quad.x1, quad.y1), {quad.s1, quad.t1}, color});
-        vertices.push_back({toScreen(quad.x0, quad.y1), {quad.s0, quad.t1}, color});
+        vertices.push_back({p0, t0, color});
+        vertices.push_back({{p1.x, p0.y}, {t1.x, t0.y}, color});
+        vertices.push_back({p1, t1, color});
+        vertices.push_back({{p0.x, p1.y}, {t0.x, t1.y}, color});
     }
 }
 
@@ -861,7 +1299,6 @@ glm::vec2 graphic::text::GlyphAtlas::measure(
     float pixelSize
 ) const {
     const float scale = pixelSize / BAKE_PIXEL_SIZE;
-    const stbtt_packedchar* fallback = findGlyph(U'?');
 
     float lineWidth = 0.0f;
     float maxWidth = 0.0f;
@@ -875,13 +1312,7 @@ glm::vec2 graphic::text::GlyphAtlas::measure(
             continue;
         }
 
-        const stbtt_packedchar* glyph = findGlyph(cp);
-        if (!glyph)
-            glyph = fallback;
-        if (!glyph)
-            continue;
-
-        lineWidth += glyph->xadvance;
+        lineWidth += advanceOf(cp);
     }
 
     maxWidth = std::max(maxWidth, lineWidth);

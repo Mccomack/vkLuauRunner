@@ -380,6 +380,11 @@ void graphic::app::drawTarget(Target& target) {
         .extent = target.swapChainExtent
     };
 
+    if (target.textRenderer)
+        target.textRenderer->flushAtlas(
+            physicalDevice, commandPool, graphicsQueue
+        );
+
     command::recordCommandBuffer(
         target.commandBuffers[currentFrame],
         renderState,
