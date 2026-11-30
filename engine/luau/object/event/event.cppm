@@ -91,6 +91,11 @@ export namespace luau {
         // 핸들러 수 (실행 전 Wait 포함)
         std::size_t handlerCount() const;
 
+        // 메인 스레드, GC 소멸자 안 금지(lua_unref)
+        void disconnectAll() const;
+        // 앞서 보낸 fire가 실행된 뒤 끊음
+        void disconnectAllLater() const;
+
         // State마다 하나만: objRegInfo::events 경유로만 호출
         void pushLuau(
             lua_State* L,
@@ -196,6 +201,30 @@ luau::Event::~Event() = default;
 
 std::size_t luau::Event::handlerCount() const {
     return impl->count.load();
+}
+
+void luau::Event::disconnectAll() const {
+    while (!impl->handlers.empty())
+        impl->remove(impl->handlers.back().id);
+}
+
+void luau::Event::disconnectAllLater() const {
+    if (impl->count.load() == 0)
+        return;
+
+    TaskScheduler::getInstance().post(
+        [weak = std::weak_ptr<Impl>(impl), limit = impl->nextId.load()] {
+            auto self = weak.lock();
+            if (!self)
+                return;
+            std::vector<std::uint64_t> ids;
+            for (const Impl::Handler& h : self->handlers)
+                if (h.id < limit)
+                    ids.push_back(h.id);
+            for (std::uint64_t id : ids)
+                self->remove(id);
+        }
+    );
 }
 
 void luau::Event::post(Pusher push) const {

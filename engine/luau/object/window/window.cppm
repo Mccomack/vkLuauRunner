@@ -10,6 +10,7 @@ import :object.registry;
 import logger;
 import property;
 import menumodel;
+import ui;
 
 import std;
 
@@ -119,6 +120,21 @@ export namespace luau::object {
         virtual void showContextMenu(const menu::Menu& menu, float x, float y) = 0;
     };
 
+    // 그리기 스레드도 읽음: tree는 mutex를 잡고 접근
+    struct GuiTree {
+        ui::Tree tree;
+        std::mutex mutex;
+    };
+
+    // 메인 스레드에서만 접근
+    struct GuiPointer {
+        ui::NodeId hovered;
+        ui::NodeId pressed;
+        // 마지막 포인터 위치(논리)
+        float x = 0.0f;
+        float y = 0.0f;
+    };
+
     class WindowObject {
        public:
         using Clock = TaskScheduler::Clock;
@@ -206,6 +222,11 @@ export namespace luau::object {
 
         bool accepted = false;
         std::function<void()> onClose;
+
+        GuiTree gui_;
+        GuiPointer pointer_;
+        std::vector<std::pair<const void*, std::function<void()>>> guiHooks;
+        void runGuiHooks();
         // 전역 Window.new가 부름. 메인 스레드에서만 접근
         static inline Factory factory;
         Clock::duration closeTimeout = std::chrono::seconds(30);
@@ -257,6 +278,14 @@ export namespace luau::object {
         void requestClose(bool force = false);
 
         bool closeHandlerBound() const { return handler.main != nullptr; }
+
+        GuiTree& gui() { return gui_; }
+        GuiPointer& guiPointer() { return pointer_; }
+        // 닫힌 창에는 GUI를 붙일 수 없음
+        bool guiClosed() const { return accepted; }
+        // 창이 닫히거나 파괴될 때 한 번씩. key가 같으면 교체
+        void setGuiCloseHook(const void* key, std::function<void()> fn);
+        void removeGuiCloseHook(const void* key);
         bool closePending() const { return pending != nullptr; }
 
         void notifyResized(int w, int h) { resized.fire(w, h); }
@@ -558,6 +587,7 @@ WindowObject::WindowObject(LuauWindow& window)
 }
 
 WindowObject::~WindowObject() {
+    runGuiHooks();
     removeStateCloseHook(this);
     TaskScheduler::getInstance().cancelOwner(this);
 
@@ -589,9 +619,31 @@ void WindowObject::accept() {
     accepted = true;
 
     closed.fire();
+    runGuiHooks();
 
     if (onClose)
         onClose();
+}
+
+void WindowObject::setGuiCloseHook(const void* key, std::function<void()> fn) {
+    for (auto& [k, f] : guiHooks)
+        if (k == key) {
+            f = std::move(fn);
+            return;
+        }
+    guiHooks.emplace_back(key, std::move(fn));
+}
+
+void WindowObject::removeGuiCloseHook(const void* key) {
+    std::erase_if(guiHooks, [&](const auto& e) { return e.first == key; });
+}
+
+void WindowObject::runGuiHooks() {
+    auto hooks = std::move(guiHooks);
+    guiHooks.clear();
+    for (auto& [key, fn] : hooks)
+        fn();
+    pointer_ = {};
 }
 
 void WindowObject::finish(const std::shared_ptr<Pending>& p, bool allowed) {

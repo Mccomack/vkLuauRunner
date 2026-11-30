@@ -12,6 +12,8 @@ import std;
 export namespace luau {
     void* checkObjectInstance(lua_State* L, int idx);
     void* checkObjectInstance(lua_State* L, int idx, const char* name);
+    // 그 이름의 객체가 아니면 nullptr
+    void* toObjectInstance(lua_State* L, int idx, const char* name);
 }
 
 namespace {
@@ -214,6 +216,14 @@ void* luau::checkObjectInstance(lua_State* L, int idx, const char* name) {
     return info->instance;
 }
 
+void* luau::toObjectInstance(lua_State* L, int idx, const char* name) {
+    auto* h =
+        static_cast<ObjectHandle*>(lua_touserdatatagged(L, idx, kObjectTag));
+    if (!h || h->info->name != name)
+        return nullptr;
+    return h->info->instance;
+}
+
 void luau::pushObject(lua_State* L, const luau::objRegInfo& info) {
     const std::string mtName = std::format(
         "luau.object.{}@{}", info.name, static_cast<const void*>(&info)
@@ -242,6 +252,19 @@ void luau::pushObject(lua_State* L, const luau::objRegInfo& info) {
 
         lua_pushcfunction(L, objectToString, "__tostring");
         lua_setfield(L, -2, "__tostring");
+
+        // pushObject마다 새 userdata: 같은 객체끼리 같게
+        lua_pushcfunction(
+            L,
+            [](lua_State* L) -> int {
+                lua_pushboolean(
+                    L, checkHandle(L, 1).info == checkHandle(L, 2).info
+                );
+                return 1;
+            },
+            "__eq"
+        );
+        lua_setfield(L, -2, "__eq");
 
         lua_pushlstring(L, info.name.data(), info.name.size());
         lua_setfield(L, -2, "__type");

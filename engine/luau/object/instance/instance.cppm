@@ -1,11 +1,1241 @@
 module;
 #include <lua.h>
+#include <lualib.h>
 
 export module luau:object.instance;
-import :object.base;
+import :common;
+import :taskScheduler;
+import :object.event;
+import :object.registry;
+import :object.window;
+import :object.instance.values;
+import ui;
 
-namespace luau::object {
-    class Instance : public Base {
-        //
+import std;
+
+export namespace luau::object {
+    // Instance, UDim, UDim2, Vector2, Color3 전역
+    void registerInstanceLibrary(lua_State* L);
+
+    // 메인 스레드. 창 논리 좌표, 마지막 layout 결과로 판정
+    void guiPointerMoved(WindowObject& window, float x, float y);
+    // 왼쪽 버튼만
+    void guiPointerButton(WindowObject& window, float x, float y, bool down);
+    void guiPointerLeft(WindowObject& window);
+
+    // 수거 전 Instance 수(파괴된 것 포함). 없으면 0
+    std::size_t instanceCountForTest(lua_State* L);
+}
+
+using luau::object::GuiTree;
+using luau::object::WindowObject;
+
+namespace {
+    enum class Class { ScreenGui, Frame, TextLabel, TextButton, UICorner };
+
+    constexpr std::array<const char*, 5> kClassNames{
+        "ScreenGui",
+        "Frame",
+        "TextLabel",
+        "TextButton",
+        "UICorner"
     };
+
+    const char* nameOf(Class c) {
+        return kClassNames[static_cast<std::size_t>(c)];
+    }
+
+    bool isGuiObject(Class c) {
+        return c == Class::Frame || c == Class::TextLabel ||
+               c == Class::TextButton;
+    }
+
+    bool hasText(Class c) {
+        return c == Class::TextLabel || c == Class::TextButton;
+    }
+
+    struct Context;
+
+    struct ButtonEvents {
+        luau::Event click;
+        luau::Event down;
+        luau::Event up;
+        luau::Event enter;
+        luau::Event leave;
+        luau::Event activated;
+    };
+
+    struct Inst {
+        Context* ctx = nullptr;
+        Class cls = Class::Frame;
+        std::string name;
+        Inst* parent = nullptr;
+        // ScreenGui가 창에 붙었을 때만
+        WindowObject* window = nullptr;
+        std::vector<Inst*> children;
+        // UICorner만 null
+        GuiTree* tree = nullptr;
+        ui::NodeId node;
+        ui::UDim corner{0.0f, 8.0f};
+        bool destroyed = false;
+        // 살아 있는 userdata 수. GC 소멸자가 줄임
+        int proxies = 0;
+        // 아직 실행 안 된 이벤트 인자
+        int pins = 0;
+
+        luau::Event childAdded;
+        luau::Event childRemoved;
+        luau::Event destroying;
+        luau::Event changed;
+        std::unique_ptr<ButtonEvents> button;
+
+        template <typename F>
+        void forEachEvent(F&& f) {
+            f(childAdded);
+            f(childRemoved);
+            f(destroying);
+            f(changed);
+            if (button) {
+                f(button->click);
+                f(button->down);
+                f(button->up);
+                f(button->enter);
+                f(button->leave);
+                f(button->activated);
+            }
+        }
+    };
+
+    // State마다 하나. 마지막 userdata가 사라질 때까지 남음(lua_close 중 소멸자)
+    struct Context : std::enable_shared_from_this<Context> {
+        lua_State* main = nullptr;
+        GuiTree detached;
+        std::unordered_map<std::uint64_t, std::unique_ptr<Inst>> insts;
+        std::uint64_t nextId = 1;
+        bool closed = false;
+        bool sweepPosted = false;
+        std::vector<WindowObject*> windows;
+    };
+
+    // 정적 소멸 순서 문제 회피로 해제 안 함
+    std::unordered_map<lua_State*, std::shared_ptr<Context>>& contexts() {
+        static auto* m =
+            new std::unordered_map<lua_State*, std::shared_ptr<Context>>;
+        return *m;
+    }
+
+    using OwnerMap = std::unordered_map<std::uint64_t, Inst*>;
+
+    std::unordered_map<const ui::Tree*, OwnerMap>& owners() {
+        static auto* m = new std::unordered_map<const ui::Tree*, OwnerMap>;
+        return *m;
+    }
+
+    std::uint64_t keyOf(ui::NodeId id) {
+        return (static_cast<std::uint64_t>(id.index) << 32) | id.generation;
+    }
+
+    void bindNode(Inst& i, GuiTree* t, ui::NodeId n) {
+        i.tree = t;
+        i.node = n;
+        owners()[&t->tree][keyOf(n)] = &i;
+    }
+
+    void forgetNode(Inst& i) {
+        if (!i.tree)
+            return;
+        auto it = owners().find(&i.tree->tree);
+        if (it == owners().end())
+            return;
+        it->second.erase(keyOf(i.node));
+        if (it->second.empty())
+            owners().erase(it);
+    }
+
+    Inst* ownerOf(GuiTree& t, ui::NodeId n) {
+        if (n.isNull())
+            return nullptr;
+        auto it = owners().find(&t.tree);
+        if (it == owners().end())
+            return nullptr;
+        auto found = it->second.find(keyOf(n));
+        if (found == it->second.end() || found->second->destroyed)
+            return nullptr;
+        return found->second;
+    }
+
+    template <typename F>
+    decltype(auto) withNode(Inst& i, F&& f) {
+        std::scoped_lock lock(i.tree->mutex);
+        return f(i.tree->tree.node(i.node));
+    }
+
+    void sweep(Context& c);
+
+    void requestSweep(Context& c) {
+        if (c.closed || c.sweepPosted)
+            return;
+        c.sweepPosted = true;
+        luau::TaskScheduler::getInstance().post(
+            [weak = c.weak_from_this()] {
+                if (auto self = weak.lock())
+                    sweep(*self);
+            },
+            c.main
+        );
+    }
+
+    // 지연 이벤트 인자: 실행 전 수거 방지
+    struct Pin {
+        std::shared_ptr<Context> ctx;
+        Inst* inst;
+
+        Pin(Inst& i)
+            : ctx(i.ctx->shared_from_this()),
+              inst(&i) {
+            inst->pins++;
+        }
+        ~Pin() {
+            inst->pins--;
+            requestSweep(*ctx);
+        }
+        Pin(const Pin&) = delete;
+        Pin& operator=(const Pin&) = delete;
+    };
+
+    struct InstRef {
+        std::shared_ptr<Pin> pin;
+    };
+
+    InstRef refOf(Inst& i) {
+        return InstRef{std::make_shared<Pin>(i)};
+    }
+
+    void pushInst(lua_State* L, Inst& i);
+
+    // Event::fire가 ADL로 찾음
+    void pushArg(lua_State* L, const InstRef& r) {
+        pushInst(L, *r.pin->inst);
+    }
+
+    ui::Kind kindOf(Class c) {
+        switch (c) {
+            case Class::ScreenGui:
+                return ui::Kind::Root;
+            case Class::TextLabel:
+                return ui::Kind::Text;
+            case Class::TextButton:
+                return ui::Kind::Button;
+            default:
+                return ui::Kind::Frame;
+        }
+    }
+
+    Inst& newInst(Context& c, Class cls) {
+        auto owned = std::make_unique<Inst>();
+        Inst& i = *owned;
+        i.ctx = &c;
+        i.cls = cls;
+        i.name = nameOf(cls);
+        if (cls == Class::TextButton)
+            i.button = std::make_unique<ButtonEvents>();
+
+        if (cls != Class::UICorner) {
+            std::scoped_lock lock(c.detached.mutex);
+            ui::NodeId n = c.detached.tree.create(kindOf(cls));
+            ui::Node& node = c.detached.tree.node(n);
+            if (cls == Class::Frame)
+                node.size = {{0.0f, 100.0f}, {0.0f, 100.0f}};
+            if (hasText(cls)) {
+                node.size = {{0.0f, 200.0f}, {0.0f, 50.0f}};
+                node.text = cls == Class::TextButton ? "Button" : "Label";
+            }
+            bindNode(i, &c.detached, n);
+        }
+
+        std::uint64_t id = c.nextId++;
+        c.insts.emplace(id, std::move(owned));
+        return i;
+    }
+
+    Inst* topOf(Inst* i) {
+        while (i->parent)
+            i = i->parent;
+        return i;
+    }
+
+    void applyCorner(Inst& p) {
+        if (!p.tree)
+            return;
+        ui::UDim radius{};
+        for (Inst* k : p.children)
+            if (k->cls == Class::UICorner) {
+                radius = k->corner;
+                break;
+            }
+        withNode(p, [&](ui::Node& n) { n.cornerRadius = radius; });
+    }
+
+    // 자손 노드를 target에 같은 순서로 다시 만들고 원래 노드는 지움
+    void migrate(Inst& top, GuiTree* target) {
+        GuiTree* from = top.tree;
+        std::scoped_lock lock(from->mutex, target->mutex);
+
+        ui::NodeId oldTop = top.node;
+        auto copy = [&](auto& self, Inst& i, ui::NodeId parent) -> void {
+            if (!i.tree)
+                return;
+            ui::Node data = from->tree.node(i.node);
+            ui::Kind kind = from->tree.kind(i.node);
+            ui::NodeId n = target->tree.create(kind);
+            target->tree.node(n) = std::move(data);
+            if (!parent.isNull())
+                target->tree.setParent(n, parent);
+            forgetNode(i);
+            bindNode(i, target, n);
+            for (Inst* k : i.children)
+                self(self, *k, n);
+        };
+        copy(copy, top, ui::NodeId{});
+        from->tree.destroy(oldTop);
+    }
+
+    void dropWindowHook(Context& c, WindowObject* w) {
+        bool used = std::ranges::any_of(c.insts, [&](const auto& e) {
+            return e.second->window == w;
+        });
+        if (used)
+            return;
+        w->removeGuiCloseHook(&c);
+        std::erase(c.windows, w);
+    }
+
+    // Inst 쪽 부모 관계만 끊음. 노드는 그 트리에 부모 없이 남음
+    void unlink(Inst& i) {
+        if (Inst* p = i.parent) {
+            std::erase(p->children, &i);
+            i.parent = nullptr;
+            if (i.cls == Class::UICorner) {
+                applyCorner(*p);
+            } else if (i.tree) {
+                std::scoped_lock lock(i.tree->mutex);
+                i.tree->tree.setParent(i.node, ui::NodeId{});
+            }
+            p->childRemoved.fire(refOf(i));
+        } else if (WindowObject* w = i.window) {
+            i.window = nullptr;
+            dropWindowHook(*i.ctx, w);
+        }
+    }
+
+    void destroyInst(Inst& i);
+
+    void onWindowClosed(Context& c, WindowObject* w) {
+        std::erase(c.windows, w);
+        std::vector<Inst*> roots;
+        for (auto& [id, owned] : c.insts)
+            if (owned->window == w)
+                roots.push_back(owned.get());
+        for (Inst* r : roots)
+            destroyInst(*r);
+    }
+
+    void watchWindow(Context& c, WindowObject* w) {
+        if (std::ranges::contains(c.windows, w))
+            return;
+        c.windows.push_back(w);
+        w->setGuiCloseHook(&c, [weak = c.weak_from_this(), w] {
+            if (auto self = weak.lock())
+                onWindowClosed(*self, w);
+        });
+    }
+
+    void setParent(Inst& i, Inst* np, WindowObject* nw) {
+        if (i.parent == np && i.window == nw)
+            return;
+        Context& c = *i.ctx;
+
+        unlink(i);
+
+        if (i.tree) {
+            GuiTree* target = np ? np->tree : nw ? &nw->gui() : &c.detached;
+            if (i.tree != target)
+                migrate(i, target);
+        }
+
+        if (np) {
+            np->children.push_back(&i);
+            i.parent = np;
+            if (i.cls == Class::UICorner) {
+                applyCorner(*np);
+            } else {
+                std::scoped_lock lock(i.tree->mutex);
+                i.tree->tree.setParent(i.node, np->node);
+            }
+            np->childAdded.fire(refOf(i));
+        } else if (nw) {
+            i.window = nw;
+            watchWindow(c, nw);
+        }
+
+        i.changed.fire("Parent");
+        requestSweep(c);
+    }
+
+    void destroyInst(Inst& i) {
+        if (i.destroyed)
+            return;
+
+        i.destroying.fire();
+        unlink(i);
+        std::vector<Inst*> kids = i.children;
+        for (Inst* k : kids)
+            destroyInst(*k);
+
+        i.destroyed = true;
+        if (i.tree) {
+            {
+                std::scoped_lock lock(i.tree->mutex);
+                if (i.tree->tree.valid(i.node))
+                    i.tree->tree.destroy(i.node);
+            }
+            forgetNode(i);
+            i.tree = nullptr;
+            i.node = {};
+        }
+        i.forEachEvent([](luau::Event& e) { e.disconnectAllLater(); });
+        requestSweep(*i.ctx);
+    }
+
+    // 창에 붙은 것, userdata나 지연 인자가 남은 것이 있는 덩어리는 살림
+    void sweep(Context& c) {
+        c.sweepPosted = false;
+        if (c.closed)
+            return;
+
+        auto held = [](auto& self, Inst* i) -> bool {
+            if (i->proxies > 0 || i->pins > 0)
+                return true;
+            return std::ranges::any_of(i->children, [&](Inst* k) {
+                return self(self, k);
+            });
+        };
+
+        std::unordered_map<Inst*, bool> alive;
+        for (auto& [id, owned] : c.insts) {
+            Inst* t = topOf(owned.get());
+            if (!alive.contains(t))
+                alive[t] = t->window != nullptr || held(held, t);
+        }
+
+        std::vector<std::uint64_t> dead;
+        for (auto& [id, owned] : c.insts)
+            if (!alive[topOf(owned.get())])
+                dead.push_back(id);
+        if (dead.empty())
+            return;
+
+        for (auto& [t, live] : alive) {
+            if (live || !t->tree)
+                continue;
+            std::scoped_lock lock(t->tree->mutex);
+            if (t->tree->tree.valid(t->node))
+                t->tree->tree.destroy(t->node);
+        }
+        for (std::uint64_t id : dead) {
+            Inst& i = *c.insts[id];
+            forgetNode(i);
+            i.forEachEvent([](luau::Event& e) { e.disconnectAll(); });
+        }
+        for (std::uint64_t id : dead)
+            c.insts.erase(id);
+    }
+
+    void closeContext(lua_State* main) {
+        auto it = contexts().find(main);
+        if (it == contexts().end())
+            return;
+        std::shared_ptr<Context> c = std::move(it->second);
+        contexts().erase(it);
+
+        c->closed = true;
+        luau::removeStateCloseHook(c.get());
+        for (WindowObject* w : c->windows)
+            w->removeGuiCloseHook(c.get());
+        c->windows.clear();
+
+        for (auto& [id, owned] : c->insts) {
+            Inst& i = *owned;
+            if (i.tree && i.tree != &c->detached) {
+                std::scoped_lock lock(i.tree->mutex);
+                if (i.tree->tree.valid(i.node))
+                    i.tree->tree.destroy(i.node);
+            }
+            forgetNode(i);
+            i.tree = nullptr;
+            i.window = nullptr;
+        }
+    }
+
+    Context& contextFor(lua_State* L) {
+        lua_State* main = lua_mainthread(L);
+        auto& map = contexts();
+        if (auto it = map.find(main); it != map.end())
+            return *it->second;
+
+        auto c = std::make_shared<Context>();
+        c->main = main;
+        map.emplace(main, c);
+        luau::addStateCloseHook(c.get(), [main](lua_State* closing) {
+            if (closing == main)
+                closeContext(main);
+        });
+        return *c;
+    }
+
+    constexpr int kInstanceTag = 99;
+    constexpr const char* kProxiesKey = "__vkluau_instances";
+
+    struct Proxy {
+        std::shared_ptr<Context> ctx;
+        Inst* inst;
+    };
+
+    // GC 중: Lua API 금지
+    void destroyProxy(lua_State*, void* p) {
+        auto* px = static_cast<Proxy*>(p);
+        px->inst->proxies--;
+        requestSweep(*px->ctx);
+        std::destroy_at(px);
+    }
+
+    Inst* toInst(lua_State* L, int idx) {
+        auto* px =
+            static_cast<Proxy*>(lua_touserdatatagged(L, idx, kInstanceTag));
+        return px ? px->inst : nullptr;
+    }
+
+    Inst& checkInst(lua_State* L, int idx) {
+        Inst* i = toInst(L, idx);
+        if (!i)
+            luaL_typeerror(L, idx, "Instance");
+        return *i;
+    }
+
+    Inst& checkLive(lua_State* L, int idx) {
+        Inst& i = checkInst(L, idx);
+        if (i.destroyed)
+            luaL_error(
+                L, "%s '%s' has been destroyed", nameOf(i.cls), i.name.c_str()
+            );
+        return i;
+    }
+
+    int currentLevel(lua_State* L) {
+        auto* env =
+            static_cast<luau::environmentContext*>(lua_getthreaddata(L));
+        return env ? static_cast<int>(env->secType) : 0;
+    }
+
+    void pushClassMeta(lua_State* L, Class cls);
+
+    void pushInst(lua_State* L, Inst& i) {
+        luaL_checkstack(L, 4, "Instance");
+        lua_getfield(L, LUA_REGISTRYINDEX, kProxiesKey);
+        if (lua_isnil(L, -1)) {
+            lua_pop(L, 1);
+            lua_newtable(L);
+            lua_createtable(L, 0, 1);
+            lua_pushstring(L, "v");
+            lua_setfield(L, -2, "__mode");
+            lua_setmetatable(L, -2);
+            lua_pushvalue(L, -1);
+            lua_setfield(L, LUA_REGISTRYINDEX, kProxiesKey);
+        }
+
+        lua_pushlightuserdata(L, &i);
+        lua_rawget(L, -2);
+        if (!lua_isnil(L, -1)) {
+            lua_remove(L, -2);
+            return;
+        }
+        lua_pop(L, 1);
+
+        lua_setuserdatadtor(L, kInstanceTag, destroyProxy);
+        std::construct_at(
+            static_cast<Proxy*>(
+                lua_newuserdatatagged(L, sizeof(Proxy), kInstanceTag)
+            ),
+            Proxy{i.ctx->shared_from_this(), &i}
+        );
+        i.proxies++;
+        pushClassMeta(L, i.cls);
+        lua_setmetatable(L, -2);
+
+        lua_pushlightuserdata(L, &i);
+        lua_pushvalue(L, -2);
+        lua_rawset(L, -4);
+        lua_remove(L, -2);
+    }
+
+    void pushString(lua_State* L, std::string_view s) {
+        lua_pushlstring(L, s.data(), s.size());
+    }
+
+    void pushParent(lua_State* L, Inst& i) {
+        if (i.parent)
+            pushInst(L, *i.parent);
+        else if (i.window)
+            luau::pushObject(L, i.window->info());
+        else
+            lua_pushnil(L);
+    }
+
+    void checkParent(lua_State* L, Inst& i, Inst* np, WindowObject* nw) {
+        if (np) {
+            if (np->destroyed)
+                luaL_error(L, "cannot parent to a destroyed Instance");
+            if (np->ctx != i.ctx)
+                luaL_error(L, "cannot parent to an Instance of another State");
+            for (Inst* p = np; p; p = p->parent)
+                if (p == &i)
+                    luaL_error(
+                        L,
+                        "Attempt to set parent of %s to %s would result in "
+                        "circular reference",
+                        i.name.c_str(),
+                        np->name.c_str()
+                    );
+            if (i.cls == Class::ScreenGui)
+                luaL_error(
+                    L, "ScreenGui can only be parented to a Window or nil"
+                );
+            if (np->cls == Class::UICorner)
+                luaL_error(L, "UICorner cannot have children");
+        }
+        if (nw) {
+            if (i.cls != Class::ScreenGui)
+                luaL_error(L, "only a ScreenGui can be parented to a Window");
+            if (nw->guiClosed())
+                luaL_error(L, "the Window is closed");
+        }
+    }
+
+    void setParentFromLua(lua_State* L, Inst& i, int idx) {
+        Inst* np = nullptr;
+        WindowObject* nw = nullptr;
+        if (!lua_isnil(L, idx)) {
+            np = toInst(L, idx);
+            if (!np)
+                nw = static_cast<WindowObject*>(
+                    luau::toObjectInstance(L, idx, "Window")
+                );
+            if (!np && !nw)
+                luaL_error(L, "Parent must be an Instance, a Window or nil");
+        }
+        checkParent(L, i, np, nw);
+        setParent(i, np, nw);
+    }
+
+    ui::AlignX checkAlignX(lua_State* L, int idx) {
+        std::string_view s = luaL_checkstring(L, idx);
+        if (s == "Left")
+            return ui::AlignX::Left;
+        if (s == "Center")
+            return ui::AlignX::Center;
+        if (s == "Right")
+            return ui::AlignX::Right;
+        luaL_error(
+            L, "TextXAlignment must be \"Left\", \"Center\" or \"Right\""
+        );
+        std::unreachable();
+    }
+
+    ui::AlignY checkAlignY(lua_State* L, int idx) {
+        std::string_view s = luaL_checkstring(L, idx);
+        if (s == "Top")
+            return ui::AlignY::Top;
+        if (s == "Center")
+            return ui::AlignY::Center;
+        if (s == "Bottom")
+            return ui::AlignY::Bottom;
+        luaL_error(
+            L, "TextYAlignment must be \"Top\", \"Center\" or \"Bottom\""
+        );
+        std::unreachable();
+    }
+
+    const char* alignName(ui::AlignX a) {
+        constexpr std::array<const char*, 3> names{"Left", "Center", "Right"};
+        return names[static_cast<std::size_t>(a)];
+    }
+
+    const char* alignName(ui::AlignY a) {
+        constexpr std::array<const char*, 3> names{"Top", "Center", "Bottom"};
+        return names[static_cast<std::size_t>(a)];
+    }
+
+    bool checkBool(lua_State* L, int idx) {
+        luaL_checktype(L, idx, LUA_TBOOLEAN);
+        return lua_toboolean(L, idx) != 0;
+    }
+
+    float checkNumber(lua_State* L, int idx) {
+        return static_cast<float>(luaL_checknumber(L, idx));
+    }
+
+    enum class Group { GuiObject, Text, ScreenGui };
+
+    struct NodeProp {
+        const char* name;
+        Group group;
+        void (*get)(lua_State*, const ui::Node&);
+        // null이면 읽기 전용. 값이 바뀌면 true
+        bool (*set)(lua_State*, ui::Node&, int idx);
+    };
+
+    template <typename T>
+    bool assign(T& field, T value) {
+        if (field == value)
+            return false;
+        field = std::move(value);
+        return true;
+    }
+
+    constexpr NodeProp kNodeProps[] = {
+        {"Position",
+         Group::GuiObject,
+         [](lua_State* L, const ui::Node& n) {
+             luau::object::pushUDim2(L, n.position);
+         },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.position, luau::object::checkUDim2(L, i));
+         }},
+        {"Size",
+         Group::GuiObject,
+         [](lua_State* L, const ui::Node& n) {
+             luau::object::pushUDim2(L, n.size);
+         },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.size, luau::object::checkUDim2(L, i));
+         }},
+        {"AnchorPoint",
+         Group::GuiObject,
+         [](lua_State* L, const ui::Node& n) {
+             luau::object::pushVector2(L, n.anchorPoint);
+         },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.anchorPoint, luau::object::checkVector2(L, i));
+         }},
+        {"BackgroundColor3",
+         Group::GuiObject,
+         [](lua_State* L, const ui::Node& n) {
+             luau::object::pushColor3(L, n.backgroundColor);
+         },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.backgroundColor, luau::object::checkColor3(L, i));
+         }},
+        {"BackgroundTransparency",
+         Group::GuiObject,
+         [](lua_State* L, const ui::Node& n) {
+             lua_pushnumber(L, n.backgroundTransparency);
+         },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.backgroundTransparency, checkNumber(L, i));
+         }},
+        {"Visible",
+         Group::GuiObject,
+         [](lua_State* L, const ui::Node& n) { lua_pushboolean(L, n.visible); },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.visible, checkBool(L, i));
+         }},
+        {"ZIndex",
+         Group::GuiObject,
+         [](lua_State* L, const ui::Node& n) { lua_pushinteger(L, n.zIndex); },
+         [](lua_State* L, ui::Node& n, int i) {
+             double d = luaL_checknumber(L, i);
+             if (d != std::trunc(d) ||
+                 !(d >= -2147483648.0 && d < 2147483648.0))
+                 luaL_error(L, "ZIndex must be an integer");
+             return assign(n.zIndex, static_cast<int>(d));
+         }},
+        {"AbsolutePosition",
+         Group::GuiObject,
+         [](lua_State* L, const ui::Node& n) {
+             luau::object::pushVector2(L, ui::Vec2{n.abs.x, n.abs.y});
+         },
+         nullptr},
+        {"AbsoluteSize",
+         Group::GuiObject,
+         [](lua_State* L, const ui::Node& n) {
+             luau::object::pushVector2(L, ui::Vec2{n.abs.w, n.abs.h});
+         },
+         nullptr},
+        {"Text",
+         Group::Text,
+         [](lua_State* L, const ui::Node& n) { pushString(L, n.text); },
+         [](lua_State* L, ui::Node& n, int i) {
+             std::size_t len;
+             const char* s = luaL_checklstring(L, i, &len);
+             return assign(n.text, std::string(s, len));
+         }},
+        {"TextColor3",
+         Group::Text,
+         [](lua_State* L, const ui::Node& n) {
+             luau::object::pushColor3(L, n.textColor);
+         },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.textColor, luau::object::checkColor3(L, i));
+         }},
+        {"TextTransparency",
+         Group::Text,
+         [](lua_State* L, const ui::Node& n) {
+             lua_pushnumber(L, n.textTransparency);
+         },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.textTransparency, checkNumber(L, i));
+         }},
+        {"TextSize",
+         Group::Text,
+         [](lua_State* L, const ui::Node& n) { lua_pushnumber(L, n.textSize); },
+         [](lua_State* L, ui::Node& n, int i) {
+             float v = checkNumber(L, i);
+             if (!(v >= 0.0f && v <= 1000.0f))
+                 luaL_error(L, "TextSize must be between 0 and 1000");
+             return assign(n.textSize, v);
+         }},
+        {"TextXAlignment",
+         Group::Text,
+         [](lua_State* L, const ui::Node& n) {
+             lua_pushstring(L, alignName(n.textAlignX));
+         },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.textAlignX, checkAlignX(L, i));
+         }},
+        {"TextYAlignment",
+         Group::Text,
+         [](lua_State* L, const ui::Node& n) {
+             lua_pushstring(L, alignName(n.textAlignY));
+         },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.textAlignY, checkAlignY(L, i));
+         }},
+        {"Enabled",
+         Group::ScreenGui,
+         [](lua_State* L, const ui::Node& n) { lua_pushboolean(L, n.visible); },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.visible, checkBool(L, i));
+         }},
+    };
+
+    const NodeProp* findNodeProp(Class cls, std::string_view key) {
+        for (const NodeProp& p : kNodeProps) {
+            if (key != p.name)
+                continue;
+            bool applies = p.group == Group::GuiObject ? isGuiObject(cls)
+                           : p.group == Group::Text ? hasText(cls)
+                                                    : cls == Class::ScreenGui;
+            return applies ? &p : nullptr;
+        }
+        return nullptr;
+    }
+
+    luau::Event* findEvent(Inst& i, std::string_view key) {
+        if (key == "ChildAdded")
+            return &i.childAdded;
+        if (key == "ChildRemoved")
+            return &i.childRemoved;
+        if (key == "Destroying")
+            return &i.destroying;
+        if (key == "Changed")
+            return &i.changed;
+        if (!i.button)
+            return nullptr;
+        if (key == "MouseButton1Click")
+            return &i.button->click;
+        if (key == "MouseButton1Down")
+            return &i.button->down;
+        if (key == "MouseButton1Up")
+            return &i.button->up;
+        if (key == "MouseEnter")
+            return &i.button->enter;
+        if (key == "MouseLeave")
+            return &i.button->leave;
+        if (key == "Activated")
+            return &i.button->activated;
+        return nullptr;
+    }
+
+    std::string_view checkKey(lua_State* L) {
+        std::size_t len;
+        const char* k = lua_tolstring(L, 2, &len);
+        if (!k)
+            luaL_error(L, "Instance: member name must be a string");
+        return {k, len};
+    }
+
+    [[noreturn]] void badMember(lua_State* L, Inst& i, std::string_view key) {
+        std::string k(key);
+        luaL_error(
+            L, "'%s' is not a valid member of %s", k.c_str(), nameOf(i.cls)
+        );
+        std::unreachable();
+    }
+
+    // upvalue 1: 메서드 테이블. Name과 ClassName은 파괴 뒤에도 읽힘
+    int instIndex(lua_State* L) {
+        Inst& i = checkInst(L, 1);
+        std::string_view key = checkKey(L);
+
+        if (key == "Name") {
+            pushString(L, i.name);
+            return 1;
+        }
+        if (key == "ClassName") {
+            lua_pushstring(L, nameOf(i.cls));
+            return 1;
+        }
+        checkLive(L, 1);
+
+        if (key == "Parent") {
+            pushParent(L, i);
+            return 1;
+        }
+        if (luau::Event* e = findEvent(i, key)) {
+            e->pushLuau(L, key, luau::SecurityType::eNone);
+            return 1;
+        }
+        if (const NodeProp* p = findNodeProp(i.cls, key)) {
+            withNode(i, [&](const ui::Node& n) { p->get(L, n); });
+            return 1;
+        }
+        if (i.cls == Class::UICorner && key == "CornerRadius") {
+            luau::object::pushUDim(L, i.corner);
+            return 1;
+        }
+
+        lua_pushlstring(L, key.data(), key.size());
+        lua_rawget(L, lua_upvalueindex(1));
+        if (lua_isnil(L, -1))
+            badMember(L, i, key);
+        return 1;
+    }
+
+    int instNewIndex(lua_State* L) {
+        Inst& i = checkInst(L, 1);
+        std::string_view key = checkKey(L);
+
+        int cur = currentLevel(L);
+        constexpr int required = static_cast<int>(luau::SecurityType::eDefault);
+        if (cur < required) {
+            std::string k(key);
+            luaL_error(
+                L,
+                "Cannot write property '%s'. required level: %d, current "
+                "level: %d. ",
+                k.c_str(),
+                required,
+                cur
+            );
+        }
+        checkLive(L, 1);
+
+        if (key == "Name") {
+            std::size_t len;
+            const char* s = luaL_checklstring(L, 3, &len);
+            if (assign(i.name, std::string(s, len)))
+                i.changed.fire("Name");
+            return 0;
+        }
+        if (key == "Parent") {
+            setParentFromLua(L, i, 3);
+            return 0;
+        }
+        if (const NodeProp* p = findNodeProp(i.cls, key)) {
+            if (!p->set)
+                luaL_error(L, "property '%s' is read-only", p->name);
+            bool changed =
+                withNode(i, [&](ui::Node& n) { return p->set(L, n, 3); });
+            if (changed)
+                i.changed.fire(p->name);
+            return 0;
+        }
+        if (i.cls == Class::UICorner && key == "CornerRadius") {
+            if (assign(i.corner, luau::object::checkUDim(L, 3))) {
+                if (i.parent)
+                    applyCorner(*i.parent);
+                i.changed.fire("CornerRadius");
+            }
+            return 0;
+        }
+        if (key == "ClassName")
+            luaL_error(L, "property 'ClassName' is read-only");
+        if (findEvent(i, key))
+            luaL_error(
+                L, "cannot assign to event '%s'", std::string(key).c_str()
+            );
+
+        lua_pushlstring(L, key.data(), key.size());
+        lua_rawget(L, lua_upvalueindex(1));
+        if (!lua_isnil(L, -1))
+            luaL_error(
+                L, "cannot assign to method '%s'", std::string(key).c_str()
+            );
+        badMember(L, i, key);
+    }
+
+    int instToString(lua_State* L) {
+        pushString(L, checkInst(L, 1).name);
+        return 1;
+    }
+
+    int lDestroy(lua_State* L) {
+        destroyInst(checkLive(L, 1));
+        return 0;
+    }
+
+    Inst& cloneInto(Inst& src, Inst* parent) {
+        Context& c = *src.ctx;
+        Inst& n = newInst(c, src.cls);
+        n.name = src.name;
+        n.corner = src.corner;
+        if (src.tree) {
+            ui::Node data = withNode(src, [](const ui::Node& d) { return d; });
+            withNode(n, [&](ui::Node& d) { d = std::move(data); });
+        }
+        if (parent) {
+            parent->children.push_back(&n);
+            n.parent = parent;
+            if (n.tree) {
+                std::scoped_lock lock(n.tree->mutex);
+                n.tree->tree.setParent(n.node, parent->node);
+            }
+        }
+        for (Inst* k : src.children)
+            cloneInto(*k, &n);
+        return n;
+    }
+
+    int lClone(lua_State* L) {
+        Inst& copy = cloneInto(checkLive(L, 1), nullptr);
+        pushInst(L, copy);
+        return 1;
+    }
+
+    int lGetChildren(lua_State* L) {
+        Inst& i = checkLive(L, 1);
+        std::vector<Inst*> kids = i.children;
+        lua_createtable(L, static_cast<int>(kids.size()), 0);
+        int n = 1;
+        for (Inst* k : kids) {
+            pushInst(L, *k);
+            lua_rawseti(L, -2, n++);
+        }
+        return 1;
+    }
+
+    Inst* findChild(Inst& i, std::string_view name, bool recursive) {
+        for (Inst* k : i.children)
+            if (k->name == name)
+                return k;
+        if (!recursive)
+            return nullptr;
+        for (Inst* k : i.children)
+            if (Inst* found = findChild(*k, name, true))
+                return found;
+        return nullptr;
+    }
+
+    int lFindFirstChild(lua_State* L) {
+        Inst& i = checkLive(L, 1);
+        std::size_t len;
+        const char* s = luaL_checklstring(L, 2, &len);
+        bool recursive = lua_toboolean(L, 3) != 0;
+        if (Inst* found = findChild(i, {s, len}, recursive))
+            pushInst(L, *found);
+        else
+            lua_pushnil(L);
+        return 1;
+    }
+
+    bool isA(Class cls, std::string_view name) {
+        if (name == nameOf(cls) || name == "Instance")
+            return true;
+        if (name == "GuiBase2d")
+            return cls != Class::UICorner;
+        if (name == "LayerCollector")
+            return cls == Class::ScreenGui;
+        if (name == "GuiObject")
+            return isGuiObject(cls);
+        if (name == "GuiButton")
+            return cls == Class::TextButton;
+        if (name == "UIComponent")
+            return cls == Class::UICorner;
+        return false;
+    }
+
+    int lIsA(lua_State* L) {
+        Inst& i = checkLive(L, 1);
+        lua_pushboolean(L, isA(i.cls, luaL_checkstring(L, 2)));
+        return 1;
+    }
+
+    int lGetFullName(lua_State* L) {
+        Inst& i = checkLive(L, 1);
+        std::string full = i.name;
+        for (Inst* p = i.parent; p; p = p->parent)
+            full = p->name + "." + full;
+        pushString(L, full);
+        return 1;
+    }
+
+    int lIsDescendantOf(lua_State* L) {
+        Inst& i = checkLive(L, 1);
+        if (Inst* other = toInst(L, 2)) {
+            bool found = false;
+            for (Inst* p = i.parent; p && !found; p = p->parent)
+                found = p == other;
+            lua_pushboolean(L, found);
+            return 1;
+        }
+        auto* w =
+            static_cast<WindowObject*>(luau::toObjectInstance(L, 2, "Window"));
+        if (!w)
+            luaL_typeerror(L, 2, "Instance or Window");
+        lua_pushboolean(L, topOf(&i)->window == w);
+        return 1;
+    }
+
+    constexpr luau::funcRegInfo kMethods[] = {
+        {"Destroy", luau::SecurityType::eDefault, lDestroy},
+        {"Clone", luau::SecurityType::eDefault, lClone},
+        {"GetChildren", luau::SecurityType::eNone, lGetChildren},
+        {"FindFirstChild", luau::SecurityType::eNone, lFindFirstChild},
+        {"IsA", luau::SecurityType::eNone, lIsA},
+        {"GetFullName", luau::SecurityType::eNone, lGetFullName},
+        {"IsDescendantOf", luau::SecurityType::eNone, lIsDescendantOf},
+    };
+
+    void pushClassMeta(lua_State* L, Class cls) {
+        const std::string mtName = std::string("luau.Instance.") + nameOf(cls);
+        if (!luaL_newmetatable(L, mtName.c_str()))
+            return;
+
+        lua_newtable(L);
+        for (const luau::funcRegInfo& f : kMethods) {
+            lua_pushinteger(L, static_cast<int>(f.reqLevel));
+            lua_pushcfunction(L, f.func, f.name.data());
+            lua_pushcclosure(L, &luau::securityWrapper, f.name.data(), 2);
+            lua_setfield(L, -2, f.name.data());
+        }
+        lua_setreadonly(L, -1, true);
+        lua_pushvalue(L, -1);
+        lua_pushcclosure(L, instIndex, "__index", 1);
+        lua_setfield(L, -3, "__index");
+        lua_pushcclosure(L, instNewIndex, "__newindex", 1);
+        lua_setfield(L, -2, "__newindex");
+
+        lua_pushcfunction(L, instToString, "__tostring");
+        lua_setfield(L, -2, "__tostring");
+        lua_pushstring(L, "Instance");
+        lua_setfield(L, -2, "__type");
+        lua_pushstring(L, "The metatable is locked");
+        lua_setfield(L, -2, "__metatable");
+        lua_setreadonly(L, -1, true);
+    }
+
+    int lNew(lua_State* L) {
+        std::string_view name = luaL_checkstring(L, 1);
+        auto found = std::ranges::find_if(kClassNames, [&](const char* n) {
+            return name == n;
+        });
+        if (found == kClassNames.end())
+            luaL_error(
+                L,
+                "Unable to create an Instance of type \"%s\"",
+                std::string(name).c_str()
+            );
+
+        Class cls = static_cast<Class>(found - kClassNames.begin());
+        lua_settop(L, 2);
+        Inst& i = newInst(contextFor(L), cls);
+        pushInst(L, i);
+        if (!lua_isnoneornil(L, 2))
+            setParentFromLua(L, i, 2);
+        return 1;
+    }
+}
+
+void luau::object::registerInstanceLibrary(lua_State* L) {
+    registerValueTypes(L);
+
+    static constexpr funcRegInfo kLib[] = {
+        {"new", SecurityType::eDefault, lNew},
+    };
+    luau::registerLibrary(L, libRegInfo{"Instance", kLib});
+}
+
+void luau::object::guiPointerMoved(WindowObject& window, float x, float y) {
+    GuiTree& g = window.gui();
+    GuiPointer& p = window.guiPointer();
+    p.x = x;
+    p.y = y;
+
+    ui::NodeId hit;
+    {
+        std::scoped_lock lock(g.mutex);
+        hit = g.tree.hitTest({x, y});
+    }
+    if (hit == p.hovered)
+        return;
+
+    Inst* old = ownerOf(g, p.hovered);
+    p.hovered = hit;
+    if (old && old->button)
+        old->button->leave.fire(x, y);
+    if (Inst* now = ownerOf(g, hit); now && now->button)
+        now->button->enter.fire(x, y);
+}
+
+void luau::object::guiPointerButton(
+    WindowObject& window,
+    float x,
+    float y,
+    bool down
+) {
+    guiPointerMoved(window, x, y);
+
+    GuiPointer& p = window.guiPointer();
+    Inst* target = ownerOf(window.gui(), p.hovered);
+    ButtonEvents* ev = target ? target->button.get() : nullptr;
+
+    if (down) {
+        p.pressed = p.hovered;
+        if (ev)
+            ev->down.fire(x, y);
+        return;
+    }
+
+    bool click = !p.pressed.isNull() && p.pressed == p.hovered;
+    p.pressed = {};
+    if (!ev)
+        return;
+    ev->up.fire(x, y);
+    if (click) {
+        ev->click.fire();
+        ev->activated.fire();
+    }
+}
+
+void luau::object::guiPointerLeft(WindowObject& window) {
+    GuiPointer& p = window.guiPointer();
+    Inst* old = ownerOf(window.gui(), p.hovered);
+    p.hovered = {};
+    if (old && old->button)
+        old->button->leave.fire(p.x, p.y);
+}
+
+std::size_t luau::object::instanceCountForTest(lua_State* L) {
+    auto it = contexts().find(lua_mainthread(L));
+    return it == contexts().end() ? 0 : it->second->insts.size();
 }
