@@ -12,6 +12,8 @@ export module graphic:text;
 import :common;
 import :buffer;
 import :pipeline;
+import :drawBatch;
+import :image;
 import content;
 import utf8;
 
@@ -29,11 +31,16 @@ export namespace graphic::text {
         glm::vec2 halfSize{0.0f};
         // 음수면 SDF 없이 아틀라스 샘플(글자)
         float radius = GLYPH_RADIUS;
+        // 사각형 바깥쪽 테두리(px)
+        float strokeWidth = 0.0f;
+        glm::vec4 strokeColor{0.0f};
+        // 이미지가 아니면 흰 텍스처라 무관
+        glm::vec2 imageUV{0.0f};
 
         static constexpr float GLYPH_RADIUS = -1.0f;
 
         static vk::VertexInputBindingDescription getBindingDescription();
-        static std::array<vk::VertexInputAttributeDescription, 6>
+        static std::array<vk::VertexInputAttributeDescription, 9>
         getAttributeDescriptions();
     };
 
@@ -156,8 +163,19 @@ export namespace graphic::text {
             glm::vec4 color
         );
 
-        // 반지름이 0보다 크면 안티앨리어싱 가장자리용으로 쿼드를 1px 넓힘
+        // 반지름이나 테두리가 있으면 쿼드를 테두리 + 1px 넓힘
         static void layoutRoundedRect(
+            std::vector<TextVertex>& vertices,
+            glm::vec2 pos,
+            glm::vec2 size,
+            glm::vec4 color,
+            float radius,
+            float strokeWidth = 0.0f,
+            glm::vec4 strokeColor = glm::vec4(0.0f)
+        );
+
+        // imageUV는 pos에서 (0, 0), pos + size에서 (1, 1)
+        static void layoutImage(
             std::vector<TextVertex>& vertices,
             glm::vec2 pos,
             glm::vec2 size,
@@ -190,6 +208,11 @@ export namespace graphic::text {
         std::vector<TextVertex*> vertexMapped;
 
         std::vector<TextVertex> vertices;
+        BatchList batches;
+
+        std::uint32_t quadCount() const {
+            return static_cast<std::uint32_t>(vertices.size() / 4);
+        }
 
         void createAtlasImage(const vk::raii::PhysicalDevice& physicalDevice);
         void uploadAtlasRows(
@@ -201,7 +224,10 @@ export namespace graphic::text {
             vk::ImageLayout oldLayout
         );
         void createDescriptors();
-        void createPipeline(vk::Format colorFormat);
+        void createPipeline(
+            vk::Format colorFormat,
+            const vk::raii::DescriptorSetLayout& imageLayout
+        );
         void createBuffers(
             const vk::raii::PhysicalDevice& physicalDevice,
             const vk::raii::CommandPool& commandPool,
@@ -215,7 +241,8 @@ export namespace graphic::text {
             const vk::raii::CommandPool& commandPool,
             const vk::raii::Queue& queue,
             vk::Format colorFormat,
-            const std::filesystem::path& fontPath
+            const std::filesystem::path& fontPath,
+            const vk::raii::DescriptorSetLayout& imageLayout
         );
 
         // pos: 좌상단 원점(px), pixelSize: 글자 높이(px)
@@ -234,8 +261,22 @@ export namespace graphic::text {
             glm::vec2 pos,
             glm::vec2 size,
             glm::vec4 color,
+            float radius,
+            float strokeWidth = 0.0f,
+            glm::vec4 strokeColor = glm::vec4(0.0f)
+        );
+        // image: image::Cache 번호
+        void drawImage(
+            std::uint32_t image,
+            glm::vec2 pos,
+            glm::vec2 size,
+            glm::vec4 color,
             float radius
         );
+        // 이후 그리기에 적용. x, y, 폭, 높이(px)
+        void setClip(std::optional<glm::vec4> clip) {
+            batches.setClip(quadCount(), clip);
+        }
 
         void clear();
 
@@ -249,7 +290,8 @@ export namespace graphic::text {
         void record(
             const vk::raii::CommandBuffer& commandBuffer,
             uint32_t frameIndex,
-            vk::Extent2D extent
+            vk::Extent2D extent,
+            const image::Cache& images
         );
     };
 }
@@ -320,7 +362,7 @@ graphic::text::TextVertex::getBindingDescription() {
     };
 }
 
-std::array<vk::VertexInputAttributeDescription, 6>
+std::array<vk::VertexInputAttributeDescription, 9>
 graphic::text::TextVertex::getAttributeDescriptions() {
     return {
         vk::VertexInputAttributeDescription{
@@ -358,6 +400,24 @@ graphic::text::TextVertex::getAttributeDescriptions() {
             .binding = 0,
             .format = vk::Format::eR32Sfloat,
             .offset = offsetof(TextVertex, radius)
+        },
+        vk::VertexInputAttributeDescription{
+            .location = 6,
+            .binding = 0,
+            .format = vk::Format::eR32Sfloat,
+            .offset = offsetof(TextVertex, strokeWidth)
+        },
+        vk::VertexInputAttributeDescription{
+            .location = 7,
+            .binding = 0,
+            .format = vk::Format::eR32G32B32A32Sfloat,
+            .offset = offsetof(TextVertex, strokeColor)
+        },
+        vk::VertexInputAttributeDescription{
+            .location = 8,
+            .binding = 0,
+            .format = vk::Format::eR32G32Sfloat,
+            .offset = offsetof(TextVertex, imageUV)
         },
     };
 }
@@ -791,36 +851,74 @@ void graphic::text::GlyphAtlas::layoutRect(
     layoutRoundedRect(vertices, pos, size, color, 0.0f);
 }
 
+namespace {
+    void layoutBox(
+        std::vector<graphic::text::TextVertex>& vertices,
+        glm::vec2 pos,
+        glm::vec2 size,
+        glm::vec4 color,
+        float radius,
+        float strokeWidth,
+        glm::vec4 strokeColor,
+        bool image
+    ) {
+        using graphic::text::GlyphAtlas;
+        if (vertices.size() / 4 >= graphic::text::MAX_QUADS)
+            return;
+
+        // 블록 한가운데: 선형 보간이 가장자리 밖을 읽지 않음
+        const float c =
+            (GlyphAtlas::ATLAS_SIZE - GlyphAtlas::SOLID_SIZE * 0.5f) /
+            GlyphAtlas::ATLAS_SIZE;
+        const glm::vec2 uv(c, c);
+
+        const float r = graphic::text::clampCornerRadius(size, radius);
+        const float stroke = strokeWidth > 0.0f ? strokeWidth : 0.0f;
+        const float pad = r > 0.0f || stroke > 0.0f ? stroke + 1.0f : 0.0f;
+
+        const glm::vec2 half = glm::abs(size) * 0.5f;
+        const glm::vec2 boxLo = glm::min(pos, pos + size);
+        const glm::vec2 lo = boxLo - pad;
+        const glm::vec2 hi = glm::max(pos, pos + size) + pad;
+        const glm::vec2 center = (lo + hi) * 0.5f;
+        const glm::vec2 extent = glm::max(glm::abs(size), glm::vec2(1e-6f));
+
+        auto push = [&](glm::vec2 p) {
+            glm::vec2 imageUV = image ? (p - boxLo) / extent : glm::vec2(0.0f);
+            vertices.push_back(
+                {p, uv, color, p - center, half, r, stroke, strokeColor, imageUV}
+            );
+        };
+
+        push(lo);
+        push({hi.x, lo.y});
+        push(hi);
+        push({lo.x, hi.y});
+    }
+}
+
 void graphic::text::GlyphAtlas::layoutRoundedRect(
+    std::vector<TextVertex>& vertices,
+    glm::vec2 pos,
+    glm::vec2 size,
+    glm::vec4 color,
+    float radius,
+    float strokeWidth,
+    glm::vec4 strokeColor
+) {
+    layoutBox(
+        vertices, pos, size, color, radius, strokeWidth, strokeColor, false
+    );
+}
+
+void graphic::text::GlyphAtlas::layoutImage(
     std::vector<TextVertex>& vertices,
     glm::vec2 pos,
     glm::vec2 size,
     glm::vec4 color,
     float radius
 ) {
-    if (vertices.size() / 4 >= MAX_QUADS)
-        return;
-
-    // 블록 한가운데: 선형 보간이 가장자리 밖을 읽지 않음
-    const float c = (ATLAS_SIZE - SOLID_SIZE * 0.5f) / ATLAS_SIZE;
-    const glm::vec2 uv(c, c);
-
-    const float r = clampCornerRadius(size, radius);
-    const float pad = r > 0.0f ? 1.0f : 0.0f;
-
-    const glm::vec2 half = glm::abs(size) * 0.5f;
-    const glm::vec2 lo = glm::min(pos, pos + size) - pad;
-    const glm::vec2 hi = glm::max(pos, pos + size) + pad;
-    const glm::vec2 center = (lo + hi) * 0.5f;
-
-    auto push = [&](glm::vec2 p) {
-        vertices.push_back({p, uv, color, p - center, half, r});
-    };
-
-    push(lo);
-    push({hi.x, lo.y});
-    push(hi);
-    push({lo.x, hi.y});
+    layoutBox(vertices, pos, size, color, radius, 0.0f, glm::vec4(0.0f), true);
 }
 
 void graphic::text::Renderer::createAtlasImage(
@@ -996,6 +1094,7 @@ void graphic::text::Renderer::flushAtlas(
 
 void graphic::text::Renderer::clear() {
     vertices.clear();
+    batches.clear();
     atlas.evictIfFull();
 }
 
@@ -1048,16 +1147,22 @@ void graphic::text::Renderer::createDescriptors() {
     device.updateDescriptorSets(write, {});
 }
 
-void graphic::text::Renderer::createPipeline(vk::Format colorFormat) {
+void graphic::text::Renderer::createPipeline(
+    vk::Format colorFormat,
+    const vk::raii::DescriptorSetLayout& imageLayout
+) {
     vk::PushConstantRange pushRange{
         .stageFlags = vk::ShaderStageFlagBits::eVertex,
         .offset = 0,
         .size = sizeof(PushConstants)
     };
 
+    std::array<vk::DescriptorSetLayout, 2> setLayouts{
+        *descriptorSetLayout, *imageLayout
+    };
     vk::PipelineLayoutCreateInfo layoutInfo{
-        .setLayoutCount = 1,
-        .pSetLayouts = &*descriptorSetLayout,
+        .setLayoutCount = static_cast<uint32_t>(setLayouts.size()),
+        .pSetLayouts = setLayouts.data(),
         .pushConstantRangeCount = 1,
         .pPushConstantRanges = &pushRange
     };
@@ -1224,7 +1329,8 @@ graphic::text::Renderer::Renderer(
     const vk::raii::CommandPool& commandPool,
     const vk::raii::Queue& queue,
     vk::Format colorFormat,
-    const std::filesystem::path& fontPath
+    const std::filesystem::path& fontPath,
+    const vk::raii::DescriptorSetLayout& imageLayout
 )
     : device(device_),
       atlas(
@@ -1242,7 +1348,7 @@ graphic::text::Renderer::Renderer(
         vk::ImageLayout::eUndefined
     );
     createDescriptors();
-    createPipeline(colorFormat);
+    createPipeline(colorFormat, imageLayout);
     createBuffers(physicalDevice, commandPool, queue);
 }
 
@@ -1341,9 +1447,25 @@ void graphic::text::Renderer::drawRoundedRect(
     glm::vec2 pos,
     glm::vec2 size,
     glm::vec4 color,
+    float radius,
+    float strokeWidth,
+    glm::vec4 strokeColor
+) {
+    GlyphAtlas::layoutRoundedRect(
+        vertices, pos, size, color, radius, strokeWidth, strokeColor
+    );
+}
+
+void graphic::text::Renderer::drawImage(
+    std::uint32_t image,
+    glm::vec2 pos,
+    glm::vec2 size,
+    glm::vec4 color,
     float radius
 ) {
-    GlyphAtlas::layoutRoundedRect(vertices, pos, size, color, radius);
+    batches.setImage(quadCount(), image);
+    GlyphAtlas::layoutImage(vertices, pos, size, color, radius);
+    batches.setImage(quadCount(), 0);
 }
 
 glm::vec2 graphic::text::Renderer::measure(
@@ -1356,12 +1478,11 @@ glm::vec2 graphic::text::Renderer::measure(
 void graphic::text::Renderer::record(
     const vk::raii::CommandBuffer& commandBuffer,
     uint32_t frameIndex,
-    vk::Extent2D extent
+    vk::Extent2D extent,
+    const image::Cache& images
 ) {
     if (vertices.empty())
         return;
-
-    std::size_t quadCount = vertices.size() / 4;
 
     std::memcpy(
         vertexMapped[frameIndex],
@@ -1372,7 +1493,6 @@ void graphic::text::Renderer::record(
     commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, *pipeline);
 
     commandBuffer.setViewport(0, graphic::newViewport(extent));
-    commandBuffer.setScissor(0, graphic::newScissor(extent));
 
     PushConstants pc{
         .screenSize = glm::vec2(
@@ -1396,5 +1516,15 @@ void graphic::text::Renderer::record(
     );
     commandBuffer.bindIndexBuffer(*indexBuffer.buffer, 0, vk::IndexType::eUint32);
 
-    commandBuffer.drawIndexed(static_cast<uint32_t>(quadCount * 6), 1, 0, 0, 0);
+    for (const Batch& b : batches.finish(quadCount())) {
+        commandBuffer.setScissor(0, toScissor(b.clip, extent));
+        commandBuffer.bindDescriptorSets(
+            vk::PipelineBindPoint::eGraphics,
+            *pipelineLayout,
+            1,
+            {images.set(b.image)},
+            {}
+        );
+        commandBuffer.drawIndexed(b.quadCount * 6, 1, b.firstQuad * 6, 0, 0);
+    }
 }

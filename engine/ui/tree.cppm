@@ -4,6 +4,20 @@ import std;
 import :types;
 
 export namespace ui {
+    struct TextLine {
+        std::string text;
+        Rect rect;
+    };
+
+    // 공백에서 끊고, width를 넘는 단어는 글자 단위로 끊음.
+    // width가 0 이하거나 NaN이면 줄바꿈 문자로만 나눔
+    std::vector<std::string> wrapText(
+        std::string_view text,
+        float size,
+        float width,
+        const TextMeasure& measure
+    );
+
     struct Node {
         UDim2 position;
         UDim2 size;
@@ -27,10 +41,23 @@ export namespace ui {
         int displayOrder = 0;
         // Root만: false면 topInset만큼 아래에서 시작
         bool ignoreGuiInset = true;
+        bool textWrapped = false;
+        int layoutOrder = 0;
+        bool clipsDescendants = false;
+        std::optional<ListLayout> listLayout;
+        Padding padding;
+        std::optional<Stroke> stroke;
+        std::string image;
+        Color imageColor{1.0f, 1.0f, 1.0f};
+        float imageTransparency = 0.0f;
 
         // 마지막 layout 결과. Root에 닿지 않는 노드는 갱신 안 됨
         Rect abs;
         Rect textAbs;
+        // textWrapped일 때 줄별 위치
+        std::vector<TextLine> textLines;
+        // listLayout이 있을 때 자식이 차지한 크기
+        Vec2 contentSize;
     };
 
     // 파괴된 id를 받는 연산은 std::invalid_argument. valid()만 던지지 않음
@@ -73,6 +100,9 @@ export namespace ui {
         Slot& slot(NodeId id);
         const Slot& slot(NodeId id) const;
         std::vector<NodeId> paintOrder() const;
+        void placeChildren(Slot& s, Rect area);
+        // 조상 ClipsDescendants의 교집합. 없으면 nullopt
+        std::optional<Rect> clipOf(NodeId parent) const;
 
         std::vector<Slot> slots_;
         std::vector<std::uint32_t> free_;
@@ -106,6 +136,150 @@ namespace ui {
         bool drawsText(Kind kind) {
             return kind == Kind::Text || kind == Kind::Button;
         }
+
+        bool drawsImage(Kind kind) {
+            return kind == Kind::Image || kind == Kind::ImageButton;
+        }
+
+        Rect inset(const Rect& r, const Padding& p) {
+            float left = p.left.scale * r.w + p.left.offset;
+            float right = p.right.scale * r.w + p.right.offset;
+            float top = p.top.scale * r.h + p.top.offset;
+            float bottom = p.bottom.scale * r.h + p.bottom.offset;
+            return Rect{
+                r.x + left,
+                r.y + top,
+                std::max(r.w - left - right, 0.0f),
+                std::max(r.h - top - bottom, 0.0f),
+            };
+        }
+
+        Rect intersect(const Rect& a, const Rect& b) {
+            float x0 = std::max(a.x, b.x);
+            float y0 = std::max(a.y, b.y);
+            float x1 = std::min(a.x + a.w, b.x + b.w);
+            float y1 = std::min(a.y + a.h, b.y + b.h);
+            return Rect{
+                x0, y0, std::max(x1 - x0, 0.0f), std::max(y1 - y0, 0.0f)
+            };
+        }
+
+        bool contains(const Rect& r, Vec2 p) {
+            return p.x >= r.x && p.x < r.x + r.w && p.y >= r.y &&
+                   p.y < r.y + r.h;
+        }
+
+        Vec2 sizeIn(const Node& n, const Rect& area) {
+            return {
+                n.size.x.scale * area.w + n.size.x.offset,
+                n.size.y.scale * area.h + n.size.y.offset,
+            };
+        }
+
+        // 다음 UTF-8 글자 시작
+        std::size_t nextChar(std::string_view s, std::size_t i) {
+            i++;
+            while (i < s.size() &&
+                   (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80)
+                i++;
+            return i;
+        }
+
+        void wrapParagraph(
+            std::string_view para,
+            float size,
+            float width,
+            const TextMeasure& measure,
+            std::vector<std::string>& out
+        ) {
+            auto fits = [&](std::string_view s) {
+                return measure(s, size).x <= width;
+            };
+            const std::size_t before = out.size();
+            std::string line;
+            for (auto part : std::views::split(para, ' ')) {
+                std::string_view word(part.begin(), part.end());
+                if (word.empty())
+                    continue;
+                if (!line.empty()) {
+                    std::string joined = line + " " + std::string(word);
+                    if (fits(joined)) {
+                        line = std::move(joined);
+                        continue;
+                    }
+                    out.push_back(std::move(line));
+                    line.clear();
+                }
+                // 한 줄에 최소 한 글자
+                while (!word.empty() && !fits(word)) {
+                    std::size_t cut = nextChar(word, 0);
+                    while (cut < word.size() &&
+                           fits(word.substr(0, nextChar(word, cut))))
+                        cut = nextChar(word, cut);
+                    out.emplace_back(word.substr(0, cut));
+                    word.remove_prefix(cut);
+                }
+                line = std::string(word);
+            }
+            if (!line.empty() || out.size() == before)
+                out.push_back(std::move(line));
+        }
+
+        void layoutText(Node& n, const Rect& area, const TextMeasure& measure) {
+            n.textLines.clear();
+            if (n.textWrapped && !n.text.empty() && measure) {
+                float height = 0.0f;
+                for (std::string& t :
+                     wrapText(n.text, n.textSize, area.w, measure)) {
+                    Vec2 m = measure(t, n.textSize);
+                    n.textLines.push_back(
+                        {std::move(t), Rect{0.0f, height, m.x, m.y}}
+                    );
+                    height += m.y;
+                }
+                float top = place(
+                    area.y, area.h, height, static_cast<int>(n.textAlignY)
+                );
+                float left = std::numeric_limits<float>::max();
+                float right = std::numeric_limits<float>::lowest();
+                for (TextLine& l : n.textLines) {
+                    l.rect.x = place(
+                        area.x, area.w, l.rect.w, static_cast<int>(n.textAlignX)
+                    );
+                    l.rect.y += top;
+                    left = std::min(left, l.rect.x);
+                    right = std::max(right, l.rect.x + l.rect.w);
+                }
+                n.textAbs = Rect{left, top, right - left, height};
+                return;
+            }
+            Vec2 m{};
+            if (!n.text.empty() && measure)
+                m = measure(n.text, n.textSize);
+            n.textAbs = Rect{
+                place(area.x, area.w, m.x, static_cast<int>(n.textAlignX)),
+                place(area.y, area.h, m.y, static_cast<int>(n.textAlignY)),
+                m.x,
+                m.y
+            };
+        }
+    }
+
+    std::vector<std::string> wrapText(
+        std::string_view text,
+        float size,
+        float width,
+        const TextMeasure& measure
+    ) {
+        std::vector<std::string> out;
+        for (auto part : std::views::split(text, '\n')) {
+            std::string_view para(part.begin(), part.end());
+            if (!(width > 0.0f) || !measure)
+                out.emplace_back(para);
+            else
+                wrapParagraph(para, size, width, measure, out);
+        }
+        return out;
     }
 
     NodeId Tree::create(Kind kind) {
@@ -121,7 +295,7 @@ namespace ui {
         }
         Slot& s = slots_[index];
         s.node = Node{};
-        s.node.interactive = kind == Kind::Button;
+        s.node.interactive = kind == Kind::Button || kind == Kind::ImageButton;
         if (kind == Kind::Root)
             s.node.backgroundTransparency = 1.0f;
         s.kind = kind;
@@ -208,37 +382,101 @@ namespace ui {
         const TextMeasure& measure,
         float topInset
     ) {
+        for (NodeId r : roots_) {
+            Node& n = slots_[r.index].node;
+            float top = n.ignoreGuiInset ? 0.0f : topInset;
+            n.abs = Rect{0.0f, top, viewport.x,
+                          std::max(viewport.y - top, 0.0f)};
+        }
         std::vector<NodeId> stack(roots_.rbegin(), roots_.rend());
         while (!stack.empty()) {
             NodeId cur = stack.back();
             stack.pop_back();
             Slot& s = slots_[cur.index];
-            Node& n = s.node;
-            if (s.kind == Kind::Root) {
-                float top = n.ignoreGuiInset ? 0.0f : topInset;
-                n.abs = Rect{0.0f, top, viewport.x,
-                              std::max(viewport.y - top, 0.0f)};
-            } else {
-                const Rect& pa = slots_[s.parent.index].node.abs;
-                float w = n.size.x.scale * pa.w + n.size.x.offset;
-                float h = n.size.y.scale * pa.h + n.size.y.offset;
-                float x = pa.x + n.position.x.scale * pa.w +
-                          n.position.x.offset - n.anchorPoint.x * w;
-                float y = pa.y + n.position.y.scale * pa.h +
-                          n.position.y.offset - n.anchorPoint.y * h;
-                n.abs = Rect{x, y, w, h};
-            }
-            if (drawsText(s.kind)) {
-                Vec2 m{};
-                if (!n.text.empty() && measure)
-                    m = measure(n.text, n.textSize);
-                n.textAbs = Rect{
-                    place(n.abs.x, n.abs.w, m.x, static_cast<int>(n.textAlignX)),
-                    place(n.abs.y, n.abs.h, m.y, static_cast<int>(n.textAlignY)),
-                    m.x, m.y};
-            }
+            Rect area = inset(s.node.abs, s.node.padding);
+            if (drawsText(s.kind))
+                layoutText(s.node, area, measure);
+            placeChildren(s, area);
             stack.insert(stack.end(), s.children.rbegin(), s.children.rend());
         }
+    }
+
+    void Tree::placeChildren(Slot& s, Rect area) {
+        Node& parent = s.node;
+        parent.contentSize = {};
+        if (!parent.listLayout) {
+            for (NodeId c : s.children) {
+                Node& n = slots_[c.index].node;
+                Vec2 size = sizeIn(n, area);
+                n.abs = Rect{
+                    area.x + n.position.x.scale * area.w + n.position.x.offset -
+                        n.anchorPoint.x * size.x,
+                    area.y + n.position.y.scale * area.h + n.position.y.offset -
+                        n.anchorPoint.y * size.y,
+                    size.x,
+                    size.y,
+                };
+            }
+            return;
+        }
+
+        const ListLayout& list = *parent.listLayout;
+        std::vector<NodeId> order(s.children.begin(), s.children.end());
+        if (list.sortOrder == SortOrder::LayoutOrder)
+            std::ranges::stable_sort(order, {}, [&](NodeId c) {
+                return slots_[c.index].node.layoutOrder;
+            });
+
+        bool vertical = list.direction == FillDirection::Vertical;
+        float gap =
+            list.padding.scale * (vertical ? area.h : area.w) +
+            list.padding.offset;
+        float total = 0.0f;
+        float cross = 0.0f;
+        int shown = 0;
+        for (NodeId c : order) {
+            const Node& n = slots_[c.index].node;
+            if (!n.visible)
+                continue;
+            Vec2 size = sizeIn(n, area);
+            total += vertical ? size.y : size.x;
+            cross = std::max(cross, vertical ? size.x : size.y);
+            shown++;
+        }
+        if (shown > 1)
+            total += gap * static_cast<float>(shown - 1);
+        parent.contentSize = vertical ? Vec2{cross, total} : Vec2{total, cross};
+
+        int alignX = static_cast<int>(list.alignX);
+        int alignY = static_cast<int>(list.alignY);
+        float cursor = vertical ? place(area.y, area.h, total, alignY)
+                                : place(area.x, area.w, total, alignX);
+        // 보이지 않는 자식은 자리를 차지하지 않음
+        for (NodeId c : order) {
+            Node& n = slots_[c.index].node;
+            Vec2 size = sizeIn(n, area);
+            if (vertical) {
+                float x = place(area.x, area.w, size.x, alignX);
+                n.abs = Rect{x, cursor, size.x, size.y};
+                if (n.visible)
+                    cursor += size.y + gap;
+            } else {
+                float y = place(area.y, area.h, size.y, alignY);
+                n.abs = Rect{cursor, y, size.x, size.y};
+                if (n.visible)
+                    cursor += size.x + gap;
+            }
+        }
+    }
+
+    std::optional<Rect> Tree::clipOf(NodeId parent) const {
+        std::optional<Rect> clip;
+        for (NodeId p = parent; !p.isNull(); p = slots_[p.index].parent) {
+            const Node& n = slots_[p.index].node;
+            if (n.clipsDescendants)
+                clip = clip ? intersect(*clip, n.abs) : n.abs;
+        }
+        return clip;
     }
 
     std::vector<NodeId> Tree::paintOrder() const {
@@ -273,28 +511,70 @@ namespace ui {
             const Node& n = s.node;
             if (s.kind == Kind::Root)
                 continue;
+            std::optional<Rect> clip = clipOf(s.parent);
+            if (clip && (clip->w <= 0.0f || clip->h <= 0.0f))
+                continue;
+            bool hasArea = n.abs.w > 0.0f && n.abs.h > 0.0f;
+            float shorter = std::min(n.abs.w, n.abs.h);
+            float radius = std::max(
+                n.cornerRadius.scale * shorter + n.cornerRadius.offset, 0.0f
+            );
+
             float bgAlpha = alphaOf(n.backgroundTransparency);
-            if (bgAlpha > 0.0f && n.abs.w > 0.0f && n.abs.h > 0.0f) {
+            float strokeAlpha = 0.0f;
+            if (n.stroke && n.stroke->thickness > 0.0f)
+                strokeAlpha = alphaOf(n.stroke->transparency);
+            if (hasArea && (bgAlpha > 0.0f || strokeAlpha > 0.0f)) {
                 const Color& c = n.backgroundColor;
-                float shorter = std::min(n.abs.w, n.abs.h);
-                float radius = n.cornerRadius.scale * shorter + n.cornerRadius.offset;
-                out.push_back(DrawCmd{
+                DrawCmd cmd{
                     .kind = DrawKind::Rect,
                     .rect = n.abs,
                     .rgba = {c.r, c.g, c.b, bgAlpha},
-                    .radius = std::max(radius, 0.0f),
+                    .radius = radius,
+                    .clip = clip,
+                };
+                if (strokeAlpha > 0.0f) {
+                    const Color& sc = n.stroke->color;
+                    cmd.strokeWidth = n.stroke->thickness;
+                    cmd.strokeRgba = {sc.r, sc.g, sc.b, strokeAlpha};
+                }
+                out.push_back(std::move(cmd));
+            }
+
+            float imageAlpha = alphaOf(n.imageTransparency);
+            if (drawsImage(s.kind) && hasArea && !n.image.empty() &&
+                imageAlpha > 0.0f) {
+                const Color& c = n.imageColor;
+                out.push_back(DrawCmd{
+                    .kind = DrawKind::Image,
+                    .rect = n.abs,
+                    .rgba = {c.r, c.g, c.b, imageAlpha},
+                    .radius = radius,
+                    .image = n.image,
+                    .clip = clip,
                 });
             }
+
             float textAlpha = alphaOf(n.textTransparency);
             if (drawsText(s.kind) && !n.text.empty() && textAlpha > 0.0f) {
                 const Color& c = n.textColor;
-                out.push_back(DrawCmd{
-                    .kind = DrawKind::Text,
-                    .rect = n.textAbs,
-                    .rgba = {c.r, c.g, c.b, textAlpha},
-                    .text = n.text,
-                    .textSize = n.textSize,
-                });
+                auto pushText = [&](const std::string& t, const Rect& r) {
+                    if (t.empty())
+                        return;
+                    out.push_back(DrawCmd{
+                        .kind = DrawKind::Text,
+                        .rect = r,
+                        .rgba = {c.r, c.g, c.b, textAlpha},
+                        .text = t,
+                        .textSize = n.textSize,
+                        .clip = clip,
+                    });
+                };
+                if (n.textWrapped)
+                    for (const TextLine& l : n.textLines)
+                        pushText(l.text, l.rect);
+                else
+                    pushText(n.text, n.textAbs);
             }
         }
         return out;
@@ -303,13 +583,14 @@ namespace ui {
     NodeId Tree::hitTest(Vec2 point) const {
         std::vector<NodeId> order = paintOrder();
         for (NodeId id : std::views::reverse(order)) {
-            const Node& n = slots_[id.index].node;
-            if (!n.interactive && !n.active)
+            const Slot& s = slots_[id.index];
+            if ((!s.node.interactive && !s.node.active) ||
+                !contains(s.node.abs, point))
                 continue;
-            const Rect& r = n.abs;
-            if (point.x >= r.x && point.x < r.x + r.w && point.y >= r.y &&
-                point.y < r.y + r.h)
-                return id;
+            std::optional<Rect> clip = clipOf(s.parent);
+            if (clip && !contains(*clip, point))
+                continue;
+            return id;
         }
         return NodeId{};
     }

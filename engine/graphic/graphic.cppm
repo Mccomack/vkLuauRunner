@@ -18,6 +18,8 @@ import :descriptor;
 import :uniformBufferObject;
 export import :common;
 export import :text;
+export import :drawBatch;
+import :image;
 
 import projinfo;
 import osinfo;
@@ -103,6 +105,9 @@ class graphic::app {
     graphic::Buffer indexBuffers;
     graphic::Buffer vertexBuffers;
 
+    // targets 다음, 장치보다 먼저 해제
+    std::optional<image::Cache> images;
+
     // 해제가 인스턴스와 장치보다 먼저여야 해서 맨 아래에 선언
     std::map<TargetId, std::unique_ptr<Target>> targets;
     TargetId nextTargetId = 0;
@@ -146,14 +151,27 @@ class graphic::app {
     );
     // 글자와 같은 목록에 쌓여서 그린 순서대로 겹침. 좌표는 swapchain 픽셀
     void drawRect(TargetId id, glm::vec2 pos, glm::vec2 size, glm::vec4 color);
-    // 반지름(px)은 짧은 변의 절반으로 자름
+    // 반지름(px)은 짧은 변의 절반으로 자름. 테두리는 바깥쪽
     void drawRoundedRect(
         TargetId id,
         glm::vec2 pos,
         glm::vec2 size,
         glm::vec4 color,
+        float radius,
+        float strokeWidth = 0.0f,
+        glm::vec4 strokeColor = glm::vec4(0.0f)
+    );
+    // 콘텐츠 루트 기준 PNG. 처음 그릴 때 읽어 올리고, 못 읽으면 그리지 않음
+    void drawImage(
+        TargetId id,
+        std::string_view path,
+        glm::vec2 pos,
+        glm::vec2 size,
+        glm::vec4 color,
         float radius
     );
+    // 이후 그리기를 x, y, 폭, 높이(px)로 자름. clearText가 풂
+    void setClip(TargetId id, std::optional<glm::vec4> clip);
     void clearText();
     glm::vec2 measureText(std::string_view utf8, float pixelSize) const;
 
@@ -389,10 +407,10 @@ void graphic::app::drawTarget(Target& target) {
         target.commandBuffers[currentFrame],
         renderState,
         frameTarget,
-        [&target, currentFrame](const vk::raii::CommandBuffer& commandBuffer) {
+        [this, &target, currentFrame](const vk::raii::CommandBuffer& commandBuffer) {
             if (target.textRenderer)
                 target.textRenderer->record(
-                    commandBuffer, currentFrame, target.swapChainExtent
+                    commandBuffer, currentFrame, target.swapChainExtent, *images
                 );
         }
     );
@@ -486,7 +504,8 @@ void graphic::app::initFrameResources(Target& target, bool withText) {
                 commandPool,
                 graphicsQueue,
                 target.swapChainSurfaceFormat.format,
-                content::root() / "asset" / "font" / "Inter.ttf"
+                content::root() / "asset" / "font" / "Inter.ttf",
+                images->layout()
             );
         } catch (const std::exception& e) {
             Logger::Debug(std::format("text rendering disabled: {}", e.what()));
@@ -551,6 +570,8 @@ void graphic::app::initDevice(const vk::raii::SurfaceKHR& firstSurface) {
     );
 
     descriptorSetLayout = descriptor::createDescriptorSetLayout(device);
+
+    images.emplace(physicalDevice, device, commandPool, graphicsQueue);
 
     deviceReady = true;
 }
@@ -661,13 +682,42 @@ void graphic::app::drawRoundedRect(
     glm::vec2 pos,
     glm::vec2 size,
     glm::vec4 color,
-    float radius
+    float radius,
+    float strokeWidth,
+    glm::vec4 strokeColor
 ) {
     std::scoped_lock lock(renderMutex);
 
     auto it = targets.find(id);
     if (it != targets.end() && it->second->textRenderer)
-        it->second->textRenderer->drawRoundedRect(pos, size, color, radius);
+        it->second->textRenderer->drawRoundedRect(
+            pos, size, color, radius, strokeWidth, strokeColor
+        );
+}
+
+void graphic::app::drawImage(
+    TargetId id,
+    std::string_view path,
+    glm::vec2 pos,
+    glm::vec2 size,
+    glm::vec4 color,
+    float radius
+) {
+    std::scoped_lock lock(renderMutex);
+
+    auto it = targets.find(id);
+    if (it == targets.end() || !it->second->textRenderer || !images)
+        return;
+    if (std::optional<std::uint32_t> image = images->load(path))
+        it->second->textRenderer->drawImage(*image, pos, size, color, radius);
+}
+
+void graphic::app::setClip(TargetId id, std::optional<glm::vec4> clip) {
+    std::scoped_lock lock(renderMutex);
+
+    auto it = targets.find(id);
+    if (it != targets.end() && it->second->textRenderer)
+        it->second->textRenderer->setClip(clip);
 }
 
 void graphic::app::clearText() {

@@ -361,7 +361,7 @@ TEST(TextRect, VertexAttributesCoverRoundedRectFields) {
     auto attrs = TextVertex::getAttributeDescriptions();
 
     EXPECT_EQ(b.stride, sizeof(TextVertex));
-    ASSERT_EQ(attrs.size(), 6u);
+    ASSERT_EQ(attrs.size(), 9u);
     for (uint32_t i = 0; i < attrs.size(); i++)
         EXPECT_EQ(attrs[i].location, i);
 
@@ -371,4 +371,10 @@ TEST(TextRect, VertexAttributesCoverRoundedRectFields) {
     EXPECT_EQ(attrs[4].offset, offsetof(TextVertex, halfSize));
     EXPECT_EQ(attrs[5].format, vk::Format::eR32Sfloat);
     EXPECT_EQ(attrs[5].offset, offsetof(TextVertex, radius));
+    EXPECT_EQ(attrs[6].format, vk::Format::eR32Sfloat);
+    EXPECT_EQ(attrs[6].offset, offsetof(TextVertex, strokeWidth));
+    EXPECT_EQ(attrs[7].format, vk::Format::eR32G32B32A32Sfloat);
+    EXPECT_EQ(attrs[7].offset, offsetof(TextVertex, strokeColor));
+    EXPECT_EQ(attrs[8].format, vk::Format::eR32G32Sfloat);
+    EXPECT_EQ(attrs[8].offset, offsetof(TextVertex, imageUV));
 }
