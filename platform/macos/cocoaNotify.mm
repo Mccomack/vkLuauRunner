@@ -108,11 +108,12 @@ static NSString* str(const char* s) {
 
 static int showWithScript(NSString* title, NSString* subtitle, NSString* body) {
     // 문자열은 argv로만 넘김: AppleScript 소스에 넣지 않음
+    NSString* display =
+        @"display notification (item 2 of argv) with title (item 1 of argv) "
+        @"subtitle (item 3 of argv)";
     NSArray<NSString*>* args = @[
         @"-e", @"on run argv",
-        @"-e",
-        @"display notification (item 2 of argv) with title (item 1 of argv) "
-        @"subtitle (item 3 of argv)",
+        @"-e", display,
         @"-e", @"end run",
         title, body, subtitle
     ];
