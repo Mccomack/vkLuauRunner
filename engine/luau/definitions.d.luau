@@ -173,3 +173,45 @@ declare App: {
 declare Window: {
     new: (title: string?, width: number?, height: number?) -> Window,
 }
+
+-- Process와 Ipc
+export type SpawnOptions = {
+    Cwd: string?,
+    Env: { [string]: string | false }?,
+    Stdin: boolean?,
+    MergeStderr: boolean?,
+}
+
+export type Child = {
+    Pid: number,
+    Running: boolean,
+    ExitCode: number?,
+
+    Write: (self: Child, data: string) -> boolean,
+    CloseStdin: (self: Child) -> (),
+    Kill: (self: Child, force: boolean?) -> boolean,
+
+    Output: Event<string, boolean>,
+    Exited: Event<number>,
+}
+
+declare Process: {
+    Pid: number,
+    Cwd: string,
+
+    GetEnv: (name: string) -> string?,
+    SetEnv: (name: string, value: string?) -> (),
+    Spawn: (command: { string }, options: SpawnOptions?) -> Child,
+}
+
+export type IpcValue = nil | boolean | number | string | { [string | number]: IpcValue }
+
+export type Channel = {
+    Name: string,
+    Send: (self: Channel, value: IpcValue) -> (),
+    Message: Event<IpcValue>,
+}
+
+declare Ipc: {
+    Channel: (name: string) -> Channel,
+}
