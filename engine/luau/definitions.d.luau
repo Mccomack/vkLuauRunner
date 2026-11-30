@@ -173,3 +173,49 @@ declare App: {
 declare Window: {
     new: (title: string?, width: number?, height: number?) -> Window,
 }
+
+-- 클립보드 확장, 전역 단축키, 전원 정보 (docs/system.md)
+
+type ClipboardImage = {
+    Width: number,
+    Height: number,
+    Pixels: string,
+}
+
+declare Clipboard: {
+    HasText: (self: any) -> boolean,
+    GetText: (self: any) -> string,
+    SetText: (self: any, text: string) -> (),
+    Clear: (self: any) -> (),
+    GetImage: (self: any) -> ClipboardImage?,
+    SetImage: (self: any, width: number, height: number, pixels: string) -> (),
+    GetFormats: (self: any) -> { string },
+
+    Changed: Event<>,
+}
+
+declare GlobalShortcut: {
+    Supported: boolean,
+
+    Register: (self: any, accelerator: string) -> boolean,
+    Unregister: (self: any, accelerator: string) -> (),
+    UnregisterAll: (self: any) -> (),
+    IsRegistered: (self: any, accelerator: string) -> boolean,
+
+    Triggered: Event<string>,
+}
+
+type PowerState = "OnBattery" | "NoBattery" | "Charging" | "Charged" | "Unknown"
+
+declare Power: {
+    State: PowerState,
+    Percent: number,
+    SecondsLeft: number,
+    OnBattery: boolean,
+
+    GetInfo: (self: any) -> { State: PowerState, Percent: number?, SecondsLeft: number?, OnBattery: boolean },
+
+    Changed: Event<PowerState, number>,
+    Suspend: Event<>,
+    Resume: Event<>,
+}

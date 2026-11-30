@@ -14,6 +14,10 @@ import luauAppImpl;
 import input;
 import luau;
 import menu;
+import globalshortcut;
+import luauClipboardImpl;
+import luauGlobalShortcutImpl;
+import luauPowerImpl;
 
 import osinfo;
 import logger;
@@ -120,6 +124,16 @@ class app::app {
     bool quitRequested = false;
     LuauAppImpl appImpl{[this] { quitRequested = true; }};
     luau::object::AppObject appObject{appImpl};
+    // shortcutImpl보다 오래 살아야 함
+    std::unique_ptr<globalshortcut::Backend> shortcutBackend;
+    LuauGlobalShortcutImpl shortcutImpl{*shortcutBackend, os::os == os::macOS};
+    luau::object::GlobalShortcutObject shortcutObject{shortcutImpl};
+    LuauClipboardImpl clipboardImpl;
+    luau::object::ClipboardObject clipboardObject{clipboardImpl};
+    LuauPowerImpl powerImpl;
+    luau::object::PowerObject powerObject{powerImpl};
+    std::chrono::steady_clock::time_point lastPowerPoll =
+        std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point lastTick =
         std::chrono::steady_clock::now();
 
@@ -138,11 +152,16 @@ class app::app {
     // menuBackend는 OS별 구현(platform/). 없으면 메뉴를 쓸 수 없음
     explicit app(
         const content::Manifest& manifest,
-        std::unique_ptr<menu::Backend> menuBackend = nullptr
+        std::unique_ptr<menu::Backend> menuBackend = nullptr,
+        std::unique_ptr<globalshortcut::Backend> shortcuts = nullptr
     )
         : menus(
               menuBackend ? std::move(menuBackend)
                           : std::make_unique<menu::NullBackend>()
+          ),
+          shortcutBackend(
+              shortcuts ? std::move(shortcuts)
+                        : std::make_unique<globalshortcut::NullBackend>()
           ) {
         frameDriver.setFpsLimit(Config::getInstance().Get<int>("fpsLimit", 60));
 
@@ -157,6 +176,9 @@ class app::app {
         luau::library::registerDefaultLibraries(*luaState);
         luau::object::registerDefaultObjects(*luaState);
         luau::registerObject(*luaState, appObject.info());
+        luau::registerObject(*luaState, shortcutObject.info());
+        luau::registerObject(*luaState, clipboardObject.info());
+        luau::registerObject(*luaState, powerObject.info());
 
         luau::object::WindowObject::registerLibrary(*luaState);
         luau::object::WindowObject::setFactory([this](const auto& spec) -> auto& {
@@ -525,9 +547,24 @@ void app::app::run() {
                             );
                         });
                     break;
+                case SDL_EVENT_CLIPBOARD_UPDATE:
+                    clipboardObject.notifyChanged();
+                    break;
                 default:
                     if (e.type == menu::eventType()) {
                         onMenuClick(e.user.windowID, e.user.code);
+                        break;
+                    }
+                    if (e.type == globalshortcut::eventType()) {
+                        if (auto a = shortcutImpl.acceleratorFor(e.user.code))
+                            shortcutObject.notifyTriggered(*a);
+                        break;
+                    }
+                    if (e.type == power::eventType()) {
+                        if (e.user.code == power::kSuspend)
+                            powerObject.notifySuspend();
+                        else
+                            powerObject.notifyResume();
                         break;
                     }
                     Logger::Debugf(
@@ -541,6 +578,10 @@ void app::app::run() {
         appImpl.lastDelta =
             std::chrono::duration<double>(tick - lastTick).count();
         lastTick = tick;
+        if (tick - lastPowerPoll >= luau::object::kPowerPollInterval) {
+            lastPowerPoll = tick;
+            powerObject.poll();
+        }
         appObject.notifyFrame(appImpl.lastDelta);
 
         if (quitRequested) {

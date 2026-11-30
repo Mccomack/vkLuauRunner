@@ -16,6 +16,7 @@ target_compile_options(program PRIVATE
 )
 
 target_link_libraries(program PRIVATE "-framework Cocoa")
+target_link_libraries(program PRIVATE "-framework Carbon")
 
 target_link_libraries(program PRIVATE engine)
 

@@ -6,6 +6,9 @@ export import :object.base;
 export import :object.registry;
 export import :object.window;
 export import :object.app;
+export import :object.clipboard;
+export import :object.globalShortcut;
+export import :object.power;
 import :common;
 
 export namespace luau::object {
