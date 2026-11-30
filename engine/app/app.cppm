@@ -372,11 +372,12 @@ void app::app::drawOverlays() {
             glm::vec2 pos(c.rect.x * density, c.rect.y * density);
 
             if (c.kind == menu::DrawCommand::Kind::Rect)
-                renderer.drawRect(
+                renderer.drawRoundedRect(
                     entry.target,
                     pos,
                     glm::vec2(c.rect.w * density, c.rect.h * density),
-                    color
+                    color,
+                    c.radius * density
                 );
             else
                 renderer.drawText(

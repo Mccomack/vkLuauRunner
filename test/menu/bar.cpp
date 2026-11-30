@@ -108,6 +108,19 @@ TEST(MenuBar, ClosedBarDrawsTitlesOnly) {
     EXPECT_FALSE(bar.isOpen());
 }
 
+TEST(MenuBar, DrawnRectsHaveSquareCorners) {
+    Bar bar(sample());
+    move(bar, FILE_X, TITLE_Y);
+    bar.mouseButton(true, SDL_BUTTON_LEFT, FILE_X, TITLE_Y, W, measure);
+    ASSERT_TRUE(bar.isOpen());
+
+    auto cmds = draw(bar);
+    ASSERT_FALSE(cmds.empty());
+    EXPECT_EQ(DrawCommand{}.radius, 0.0f);
+    for (const DrawCommand& c : cmds)
+        EXPECT_EQ(c.radius, 0.0f);
+}
+
 TEST(MenuBar, OnlyTheBarAreaIsConsumedWhenClosed) {
     Bar bar(sample());
     EXPECT_TRUE(move(bar, 300, 10).consumed);

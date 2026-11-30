@@ -146,6 +146,14 @@ class graphic::app {
     );
     // 글자와 같은 목록에 쌓여서 그린 순서대로 겹침. 좌표는 swapchain 픽셀
     void drawRect(TargetId id, glm::vec2 pos, glm::vec2 size, glm::vec4 color);
+    // 반지름(px)은 짧은 변의 절반으로 자름
+    void drawRoundedRect(
+        TargetId id,
+        glm::vec2 pos,
+        glm::vec2 size,
+        glm::vec4 color,
+        float radius
+    );
     void clearText();
     glm::vec2 measureText(std::string_view utf8, float pixelSize) const;
 
@@ -640,11 +648,21 @@ void graphic::app::drawRect(
     glm::vec2 size,
     glm::vec4 color
 ) {
+    drawRoundedRect(id, pos, size, color, 0.0f);
+}
+
+void graphic::app::drawRoundedRect(
+    TargetId id,
+    glm::vec2 pos,
+    glm::vec2 size,
+    glm::vec4 color,
+    float radius
+) {
     std::scoped_lock lock(renderMutex);
 
     auto it = targets.find(id);
     if (it != targets.end() && it->second->textRenderer)
-        it->second->textRenderer->drawRect(pos, size, color);
+        it->second->textRenderer->drawRoundedRect(pos, size, color, radius);
 }
 
 void graphic::app::clearText() {
