@@ -316,12 +316,45 @@ declare extern type UICorner extends Instance with
     CornerRadius: UDim
 end
 
+-- 네이티브 대화상자 (docs/luau.md#대화상자)
+export type FileDialogFilter = {
+    Name: string,
+    Pattern: string,
+}
+
+declare extern type FileDialog extends Instance with
+    Title: string
+    Mode: "Open" | "Save" | "Folder"
+    AllowMultiple: boolean
+    DefaultPath: string
+    Filters: { FileDialogFilter }
+
+    function Show(self): ()
+
+    Selected: Event<{ string }>
+    Canceled: Event<>
+end
+
+declare extern type MessageDialog extends Instance with
+    Title: string
+    Message: string
+    Kind: "Info" | "Warning" | "Error"
+    Buttons: { string }
+    DefaultButton: number
+
+    function Show(self): ()
+
+    Result: Event<number, string>
+end
+
 declare Instance: {
     new: ((className: "ScreenGui", parent: Window?) -> ScreenGui)
         & ((className: "Frame", parent: Instance?) -> Frame)
         & ((className: "TextLabel", parent: Instance?) -> TextLabel)
         & ((className: "TextButton", parent: Instance?) -> TextButton)
-        & ((className: "UICorner", parent: Instance?) -> UICorner),
+        & ((className: "UICorner", parent: Instance?) -> UICorner)
+        & ((className: "FileDialog", parent: Window?) -> FileDialog)
+        & ((className: "MessageDialog", parent: Window?) -> MessageDialog),
 }
 
 -- Process와 Ipc
@@ -364,6 +397,7 @@ export type Channel = {
 
 declare Ipc: {
     Channel: (name: string) -> Channel,
+}
 
 -- 게임패드, 터치
 type Touch = {
@@ -400,6 +434,8 @@ declare Gamepad: {
     ButtonDown: Event<number, GamepadButton>,
     ButtonUp: Event<number, GamepadButton>,
     AxisMoved: Event<number, GamepadAxis, number>,
+}
+
 -- 클립보드 확장, 전역 단축키, 전원 정보 (docs/system.md)
 
 type ClipboardImage = {
@@ -444,6 +480,8 @@ declare Power: {
     Changed: Event<PowerState, number>,
     Suspend: Event<>,
     Resume: Event<>,
+}
+
 -- 알림과 트레이
 
 export type NotificationOptions = {
