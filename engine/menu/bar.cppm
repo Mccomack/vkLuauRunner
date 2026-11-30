@@ -65,6 +65,16 @@ export namespace menu {
         Color separator{0.34f, 0.34f, 0.38f, 1};
     };
 
+    // (x, y)에 둘 w x h 패널을 bounds 안으로 밀어 넣은 좌상단. 넘치면 0
+    std::pair<float, float> fitInside(
+        float x,
+        float y,
+        float w,
+        float h,
+        float boundsW,
+        float boundsH
+    );
+
     // 글자 폭(논리 단위). size는 글자 높이
     using Measure = std::function<float(std::string_view text, float size)>;
 
@@ -80,7 +90,12 @@ export namespace menu {
        public:
         explicit Bar(Menu menu, Theme theme = {});
 
+        // 창 안 (x, y)의 팝업. menu.items[0]의 자식이 첫 패널이고 열린 채로
+        // 시작. 메뉴바 줄이 없고 닫히면 다시 열리지 않음
+        static Bar popup(Menu menu, float x, float y, Theme theme = {});
+
         const Menu& menu() const { return model; }
+        bool isPopup() const { return popupMode; }
 
         // 태그 항목의 제목, 활성, 체크를 item 값으로 맞춤
         void updateItem(int tag, const Item& item);
@@ -89,12 +104,14 @@ export namespace menu {
         // 창 맨 위를 덮는 높이
         float height() const { return theme.barHeight; }
 
-        // windowWidth: 창 폭(논리). 패널이 오른쪽 끝을 넘지 않게 하는 데 씀
+        // windowWidth: 창 폭(논리). 패널이 오른쪽 끝을 넘지 않게 하는 데 씀.
+        // windowHeight: 팝업만 씀. 0 이하면 아래로 제한 없음
         Result mouseMotion(
             float x,
             float y,
             float windowWidth,
-            const Measure& measure
+            const Measure& measure,
+            float windowHeight = 0
         );
         // button: SDL_BUTTON_LEFT 등
         Result mouseButton(
@@ -103,7 +120,8 @@ export namespace menu {
             float x,
             float y,
             float windowWidth,
-            const Measure& measure
+            const Measure& measure,
+            float windowHeight = 0
         );
         Result keyDown(const SDL_KeyboardEvent& e);
 
@@ -114,7 +132,8 @@ export namespace menu {
         void draw(
             std::vector<DrawCommand>& out,
             float windowWidth,
-            const Measure& measure
+            const Measure& measure,
+            float windowHeight = 0
         ) const;
 
         // 테스트와 단축키 문구용
@@ -142,6 +161,9 @@ export namespace menu {
         Theme theme;
 
         bool active = false;
+        bool popupMode = false;
+        float originX = 0;
+        float originY = 0;
         // path[0]: 최상위 항목, 이후는 각 패널에서 고른 행
         std::vector<int> path;
         int hoverTop = -1;
@@ -150,7 +172,11 @@ export namespace menu {
         float textY(float top, float height) const;
         const Item* nodeAt(std::size_t depth) const;
         const std::vector<Item>& childrenOf(std::size_t panelIndex) const;
-        Layout layout(float windowWidth, const Measure& measure) const;
+        Layout layout(
+            float windowWidth,
+            const Measure& measure,
+            float windowHeight
+        ) const;
 
         static bool selectable(const Item& item);
         void clampPath();
@@ -194,9 +220,35 @@ namespace {
     }
 }
 
+std::pair<float, float> menu::fitInside(
+    float x,
+    float y,
+    float w,
+    float h,
+    float boundsW,
+    float boundsH
+) {
+    return {
+        std::max(0.0f, std::min(x, boundsW - w)),
+        std::max(0.0f, std::min(y, boundsH - h))
+    };
+}
+
 menu::Bar::Bar(Menu m, Theme t)
     : model(std::move(m)),
       theme(std::move(t)) {}
+
+menu::Bar menu::Bar::popup(Menu m, float x, float y, Theme t) {
+    Bar bar(std::move(m), std::move(t));
+    bar.popupMode = true;
+    bar.originX = x;
+    bar.originY = y;
+    if (!bar.model.items.empty()) {
+        bar.active = true;
+        bar.path = {0};
+    }
+    return bar;
+}
 
 void menu::Bar::updateItem(int tag, const Item& item) {
     const Item* found = itemForTag(model, tag);
@@ -274,12 +326,17 @@ const menu::Item* menu::Bar::nodeAt(std::size_t depth) const {
 
 menu::Bar::Layout menu::Bar::layout(
     float windowWidth,
-    const Measure& measure
+    const Measure& measure,
+    float windowHeight
 ) const {
     Layout out;
+    float boundsH = windowHeight > 0 ? windowHeight
+                                     : std::numeric_limits<float>::max();
 
     float x = 4;
     for (const Item& top : model.items) {
+        if (popupMode)
+            break;
         float w = measure(top.title, theme.fontSize) + theme.titlePadX * 2;
         out.titles.push_back({x, 0, w, theme.barHeight});
         x += w;
@@ -315,7 +372,11 @@ menu::Bar::Layout menu::Bar::layout(
 
         float px;
         float py;
-        if (k == 0) {
+        if (k == 0 && popupMode) {
+            std::tie(px, py) = fitInside(
+                originX, originY, width, height, windowWidth, boundsH
+            );
+        } else if (k == 0) {
             const Rect& title = out.titles[path[0]];
             px = title.x;
             py = theme.barHeight;
@@ -327,8 +388,13 @@ menu::Bar::Layout menu::Bar::layout(
             // 오른쪽에 자리가 없으면 왼쪽으로
             if (px + width > windowWidth)
                 px = up.rect.x - width + 2;
+            if (popupMode) {
+                px = std::max(0.0f, px);
+                py = fitInside(px, py, width, height, windowWidth, boundsH)
+                         .second;
+            }
         }
-        if (k == 0 && px + width > windowWidth)
+        if (k == 0 && !popupMode && px + width > windowWidth)
             px = std::max(0.0f, windowWidth - width);
 
         panel.rect = {px, py, width, height};
@@ -369,10 +435,13 @@ menu::Result menu::Bar::mouseMotion(
     float x,
     float y,
     float windowWidth,
-    const Measure& measure
+    const Measure& measure,
+    float windowHeight
 ) {
-    Layout l = layout(windowWidth, measure);
+    Layout l = layout(windowWidth, measure, windowHeight);
 
+    if (!active && popupMode)
+        return {};
     if (!active) {
         hoverTop = -1;
         for (std::size_t i = 0; i < l.titles.size(); i++)
@@ -413,7 +482,8 @@ menu::Result menu::Bar::mouseButton(
     float x,
     float y,
     float windowWidth,
-    const Measure& measure
+    const Measure& measure,
+    float windowHeight
 ) {
     if (!down) {
         bool swallow = swallowUp;
@@ -421,7 +491,7 @@ menu::Result menu::Bar::mouseButton(
         return {swallow, 0};
     }
 
-    Layout l = layout(windowWidth, measure);
+    Layout l = layout(windowWidth, measure, windowHeight);
 
     auto consume = [&](Result r) {
         swallowUp = true;
@@ -429,7 +499,7 @@ menu::Result menu::Bar::mouseButton(
     };
 
     if (button != SDL_BUTTON_LEFT) {
-        if (active || y < theme.barHeight) {
+        if (active || (!popupMode && y < theme.barHeight)) {
             if (active)
                 close();
             return consume({true, 0});
@@ -437,7 +507,7 @@ menu::Result menu::Bar::mouseButton(
         return {};
     }
 
-    if (y < theme.barHeight) {
+    if (!popupMode && y < theme.barHeight) {
         for (std::size_t i = 0; i < l.titles.size(); i++) {
             if (!l.titles[i].contains(x, y))
                 continue;
@@ -514,6 +584,11 @@ void menu::Bar::openFirstChild() {
 }
 
 menu::Result menu::Bar::keyDown(const SDL_KeyboardEvent& e) {
+    // 팝업은 path[0]이 루트라 한 단계 더 남겨 둠
+    std::size_t rootDepth = popupMode ? 2 : 1;
+
+    if (!active && popupMode)
+        return {};
     if (!active) {
         if (e.key == SDLK_F10 && !e.repeat && !model.items.empty()) {
             active = true;
@@ -537,7 +612,7 @@ menu::Result menu::Bar::keyDown(const SDL_KeyboardEvent& e) {
 
     switch (e.key) {
         case SDLK_ESCAPE:
-            if (path.size() > 1)
+            if (path.size() > rootDepth)
                 path.pop_back();
             else
                 close();
@@ -558,9 +633,9 @@ menu::Result menu::Bar::keyDown(const SDL_KeyboardEvent& e) {
                 moveHighlight(-1);
             return {true, 0};
         case SDLK_LEFT:
-            if (path.size() > 1) {
+            if (path.size() > rootDepth) {
                 path.pop_back();
-            } else if (!model.items.empty()) {
+            } else if (!popupMode && !model.items.empty()) {
                 int n = static_cast<int>(model.items.size());
                 path = {(path[0] + n - 1) % n};
             }
@@ -569,7 +644,7 @@ menu::Result menu::Bar::keyDown(const SDL_KeyboardEvent& e) {
             const Item* node = nodeAt(path.size() - 1);
             if (node && node->kind == Kind::Submenu && path.size() > 1) {
                 openFirstChild();
-            } else if (!model.items.empty()) {
+            } else if (!popupMode && !model.items.empty()) {
                 int n = static_cast<int>(model.items.size());
                 path = {(path[0] + 1) % n};
             }
@@ -595,9 +670,10 @@ menu::Result menu::Bar::keyDown(const SDL_KeyboardEvent& e) {
 void menu::Bar::draw(
     std::vector<DrawCommand>& out,
     float windowWidth,
-    const Measure& measure
+    const Measure& measure,
+    float windowHeight
 ) const {
-    Layout l = layout(windowWidth, measure);
+    Layout l = layout(windowWidth, measure, windowHeight);
 
     auto rect = [&](Rect r, Color c) {
         out.push_back({DrawCommand::Kind::Rect, r, 0, c, {}});
@@ -609,10 +685,12 @@ void menu::Bar::draw(
         );
     };
 
-    rect({0, 0, windowWidth, theme.barHeight}, theme.barBackground);
-    rect({0, theme.barHeight - 1, windowWidth, 1}, theme.barBorder);
+    if (!popupMode) {
+        rect({0, 0, windowWidth, theme.barHeight}, theme.barBackground);
+        rect({0, theme.barHeight - 1, windowWidth, 1}, theme.barBorder);
+    }
 
-    for (std::size_t i = 0; i < model.items.size(); i++) {
+    for (std::size_t i = 0; !popupMode && i < model.items.size(); i++) {
         const Rect& r = l.titles[i];
         bool open = active && !path.empty() && path[0] == static_cast<int>(i);
         if (open || hoverTop == static_cast<int>(i))
@@ -652,7 +730,9 @@ void menu::Bar::draw(
 
             Color color = enabled ? theme.text : theme.textDisabled;
 
-            if (item.kind == Kind::Check && item.checked)
+            if (item.kind == Kind::Check && item.checked && item.radio)
+                rect({row.x + 8, row.y + row.h / 2 - 2, 4, 4}, color);
+            else if (item.kind == Kind::Check && item.checked)
                 rect({row.x + 7, row.y + row.h / 2 - 3, 6, 6}, color);
 
             text(

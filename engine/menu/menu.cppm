@@ -15,6 +15,21 @@ export namespace menu {
     // 어느 스레드에서든 호출 가능
     void postClick(SDL_WindowID window, int tag);
 
+    // 같은 사용자 이벤트의 종류. user.data1에 실림. postClick은 Click
+    enum class Signal {
+        Click,
+        // 컨텍스트 메뉴의 tagOf 태그
+        ContextClick,
+        // 고르지 않고 닫아도 옴. ContextClick보다 나중
+        ContextClosed,
+        // macOS 앱 메뉴의 About. 창 id는 0
+        AboutClick
+    };
+
+    // 어느 스레드에서든 호출 가능
+    void post(Signal signal, SDL_WindowID window, int tag = 0);
+    Signal signalOf(const SDL_Event& e);
+
     enum class BackendKind {
         // 메뉴를 지원하지 않음
         None,
@@ -43,6 +58,23 @@ export namespace menu {
 
         // 창을 파괴하기 직전
         virtual void windowDestroyed(SDL_Window* window) { (void)window; }
+
+        // menu.items[0]의 자식을 창 논리 좌표 (x, y)에 팝업. 태그는 menu 기준
+        // tagOf. 창마다 하나뿐이라 열린 팝업은 닫힘. 미지원이면
+        // std::runtime_error
+        virtual void showContextMenu(
+            SDL_Window* window,
+            const Menu& menu,
+            float x,
+            float y
+        );
+
+        // macOS 앱 메뉴의 About 제목. nullopt면 기본 About 패널, 값이 있으면
+        // 누를 때 AboutClick. 앱 메뉴가 없는 OS는 false
+        virtual bool setAboutItem(const std::optional<std::string>& title) {
+            (void)title;
+            return false;
+        }
 
         // 아래 셋은 창 안에 직접 그리는 백엔드만 구현. 네이티브는 비워 둠
 
@@ -84,6 +116,12 @@ export namespace menu {
         void clearMenu(SDL_Window* window) override;
         void updateItem(SDL_Window* window, int tag, const Item& item) override;
         void windowDestroyed(SDL_Window* window) override;
+        void showContextMenu(
+            SDL_Window* window,
+            const Menu& menu,
+            float x,
+            float y
+        ) override;
 
         void setTextMeasure(Measure measure) override;
         void collectDraw(
@@ -104,14 +142,31 @@ export namespace menu {
             std::set<SDL_Scancode> swallowedKeys;
         };
 
+        struct Popup {
+            Popup(Menu menu, float x, float y, Theme theme)
+                : bar(Bar::popup(std::move(menu), x, y, std::move(theme))) {}
+
+            Bar bar;
+            SDL_WindowID id = 0;
+        };
+
+        // 팝업이 쓴 눌림. 팝업이 닫힌 뒤에 오는 뗌도 스크립트에 보내지 않음
+        struct Swallowed {
+            std::set<SDL_Scancode> keys;
+            std::set<Uint8> buttons;
+        };
+
         Entry* entryFor(SDL_WindowID id, SDL_Window** window = nullptr);
         Measure measureFor(SDL_Window* window);
         void post(Entry& entry, const Result& result);
+        bool handlePopup(SDL_Window* window, Popup& popup, const SDL_Event& e);
 
         std::mutex mutex;
         Theme theme;
         Measure rawMeasure;
         std::unordered_map<SDL_Window*, std::unique_ptr<Entry>> entries;
+        std::unordered_map<SDL_Window*, std::unique_ptr<Popup>> popups;
+        std::unordered_map<SDL_WindowID, Swallowed> popupSwallowed;
         std::unordered_map<std::string, float> widthCache;
     };
 
@@ -139,11 +194,26 @@ Uint32 menu::eventType() {
 }
 
 void menu::postClick(SDL_WindowID window, int tag) {
+    post(Signal::Click, window, tag);
+}
+
+void menu::post(Signal signal, SDL_WindowID window, int tag) {
     SDL_Event e{};
     e.type = eventType();
     e.user.windowID = window;
     e.user.code = tag;
+    e.user.data1 = reinterpret_cast<void*>(static_cast<std::intptr_t>(signal));
     SDL_PushEvent(&e);
+}
+
+menu::Signal menu::signalOf(const SDL_Event& e) {
+    return static_cast<Signal>(reinterpret_cast<std::intptr_t>(e.user.data1));
+}
+
+void menu::Backend::showContextMenu(SDL_Window*, const Menu&, float, float) {
+    throw std::runtime_error(
+        "context menus are not supported on this platform"
+    );
 }
 
 menu::DrawnBackend::DrawnBackend(bool primaryIsMeta) {
@@ -177,6 +247,30 @@ void menu::DrawnBackend::updateItem(
 
 void menu::DrawnBackend::windowDestroyed(SDL_Window* window) {
     clearMenu(window);
+
+    std::scoped_lock lock(mutex);
+    popups.erase(window);
+    popupSwallowed.erase(SDL_GetWindowID(window));
+}
+
+void menu::DrawnBackend::showContextMenu(
+    SDL_Window* window,
+    const Menu& menu,
+    float x,
+    float y
+) {
+    if (menu.items.empty() || menu.items[0].kind != Kind::Submenu)
+        throw std::invalid_argument("a context menu needs a root submenu");
+
+    std::scoped_lock lock(mutex);
+
+    SDL_WindowID id = SDL_GetWindowID(window);
+    if (popups.contains(window))
+        menu::post(Signal::ContextClosed, id);
+
+    auto popup = std::make_unique<Popup>(menu, x, y, theme);
+    popup->id = id;
+    popups[window] = std::move(popup);
 }
 
 void menu::DrawnBackend::setTextMeasure(Measure measure) {
@@ -225,13 +319,22 @@ void menu::DrawnBackend::collectDraw(
     std::scoped_lock lock(mutex);
 
     auto it = entries.find(window);
-    if (it == entries.end())
+    auto popup = popups.find(window);
+    if (it == entries.end() && popup == popups.end())
         return;
 
     int w = 0;
     int h = 0;
     SDL_GetWindowSize(window, &w, &h);
-    it->second->bar.draw(out, static_cast<float>(w), measureFor(window));
+    if (it != entries.end())
+        it->second->bar.draw(out, static_cast<float>(w), measureFor(window));
+    if (popup != popups.end())
+        popup->second->bar.draw(
+            out,
+            static_cast<float>(w),
+            measureFor(window),
+            static_cast<float>(h)
+        );
 }
 
 float menu::DrawnBackend::topInset(SDL_Window* window) {
@@ -274,6 +377,19 @@ bool menu::DrawnBackend::handleEvent(const SDL_Event& e) {
             break;
         default:
             return false;
+    }
+
+    for (auto& [w, popup] : popups)
+        if (popup->id == id)
+            return handlePopup(w, *popup, e);
+
+    if (auto left = popupSwallowed.find(id); left != popupSwallowed.end()) {
+        if (e.type == SDL_EVENT_KEY_UP &&
+            left->second.keys.erase(e.key.scancode) > 0)
+            return true;
+        if (e.type == SDL_EVENT_MOUSE_BUTTON_UP &&
+            left->second.buttons.erase(e.button.button) > 0)
+            return true;
     }
 
     SDL_Window* window = nullptr;
@@ -322,4 +438,71 @@ bool menu::DrawnBackend::handleEvent(const SDL_Event& e) {
         default:
             return false;
     }
+}
+
+// 열린 동안 그 창의 입력을 모두 씀. 뗌은 팝업이 쓴 눌림의 짝만 씀
+bool menu::DrawnBackend::handlePopup(
+    SDL_Window* window,
+    Popup& popup,
+    const SDL_Event& e
+) {
+    int w = 0;
+    int h = 0;
+    SDL_GetWindowSize(window, &w, &h);
+    float width = static_cast<float>(w);
+    float height = static_cast<float>(h);
+    Measure measure = measureFor(window);
+    Bar& bar = popup.bar;
+    Swallowed& swallowed = popupSwallowed[popup.id];
+
+    Result r;
+    switch (e.type) {
+        case SDL_EVENT_MOUSE_MOTION:
+            r = bar.mouseMotion(e.motion.x, e.motion.y, width, measure, height);
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            r = bar.mouseButton(
+                true, e.button.button, e.button.x, e.button.y, width, measure,
+                height
+            );
+            if (r.consumed)
+                swallowed.buttons.insert(e.button.button);
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            bar.mouseButton(
+                false, e.button.button, e.button.x, e.button.y, width, measure,
+                height
+            );
+            r.consumed = swallowed.buttons.erase(e.button.button) > 0;
+            break;
+        case SDL_EVENT_MOUSE_WHEEL:
+        case SDL_EVENT_TEXT_INPUT:
+            r.consumed = true;
+            break;
+        case SDL_EVENT_KEY_DOWN:
+            r = bar.keyDown(e.key);
+            if (r.consumed)
+                swallowed.keys.insert(e.key.scancode);
+            break;
+        case SDL_EVENT_KEY_UP:
+            r.consumed = swallowed.keys.erase(e.key.scancode) > 0;
+            break;
+        case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+            bar.mouseLeft();
+            break;
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+            bar.close();
+            break;
+        default:
+            break;
+    }
+
+    SDL_WindowID id = popup.id;
+    if (r.clickedTag != 0)
+        menu::post(Signal::ContextClick, id, r.clickedTag);
+    if (!bar.isOpen()) {
+        menu::post(Signal::ContextClosed, id);
+        popups.erase(window);
+    }
+    return r.consumed;
 }

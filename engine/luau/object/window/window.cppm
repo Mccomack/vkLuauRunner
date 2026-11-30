@@ -114,6 +114,9 @@ export namespace luau::object {
 
         // 지금 닿아 있는 손가락, 누른 순서
         virtual std::vector<TouchPoint> touches() const = 0;
+        // menu.items[0]이 루트 하위 메뉴. 창 논리 좌표. 지원하지 않으면
+        // std::runtime_error. 구조는 menu::validate 통과 후
+        virtual void showContextMenu(const menu::Menu& menu, float x, float y) = 0;
     };
 
     class WindowObject {
@@ -183,6 +186,8 @@ export namespace luau::object {
         Event penDown;
         Event penMoved;
         Event penUp;
+        Event contextMenuClicked;
+        Event contextMenuClosed;
 
         objRegInfo regInfo;
 
@@ -224,6 +229,7 @@ export namespace luau::object {
         static int lSetMenu(lua_State* L);
         static int lSetMenuItem(lua_State* L);
         static int lGetMenuItem(lua_State* L);
+        static int lShowContextMenu(lua_State* L);
         static int lIsKeyDown(lua_State* L);
         static int lIsMouseDown(lua_State* L);
         static int lGetTouches(lua_State* L);
@@ -291,6 +297,10 @@ export namespace luau::object {
         void notifyMenuClicked(std::string_view id, bool checked) {
             menuClicked.fire(id, checked);
         }
+        void notifyContextMenuClicked(std::string_view id, bool checked) {
+            contextMenuClicked.fire(id, checked);
+        }
+        void notifyContextMenuClosed() { contextMenuClosed.fire(); }
         void notifyMouseEntered() { mouseEntered.fire(); }
         void notifyMouseLeft() { mouseLeft.fire(); }
 
@@ -471,6 +481,7 @@ WindowObject::WindowObject(LuauWindow& window)
         funcRegInfo{"SetMenu", kWrite, lSetMenu},
         funcRegInfo{"SetMenuItem", kWrite, lSetMenuItem},
         funcRegInfo{"GetMenuItem", kRead, lGetMenuItem},
+        funcRegInfo{"ShowContextMenu", kWrite, lShowContextMenu},
         funcRegInfo{"IsKeyDown", kRead, lIsKeyDown},
         funcRegInfo{"IsMouseDown", kRead, lIsMouseDown},
         funcRegInfo{"GetTouches", kRead, lGetTouches},
@@ -530,6 +541,8 @@ WindowObject::WindowObject(LuauWindow& window)
         eventProp{"PenDown", kRead, &penDown},
         eventProp{"PenMoved", kRead, &penMoved},
         eventProp{"PenUp", kRead, &penUp},
+        eventProp{"ContextMenuClicked", kRead, &contextMenuClicked},
+        eventProp{"ContextMenuClosed", kRead, &contextMenuClosed},
     };
 
     addStateCloseHook(this, [this](lua_State* main) {
@@ -779,6 +792,8 @@ namespace {
         item.enabled = optBool(L, idx, "Enabled", path).value_or(true);
         item.checked = optBool(L, idx, "Checked", path).value_or(false);
         bool check = optBool(L, idx, "Check", path).value_or(false);
+        item.radio = optBool(L, idx, "Radio", path).value_or(false);
+        item.group = optString(L, idx, "Group", path).value_or("");
 
         lua_getfield(L, idx, "Items");
         bool hasItems = lua_type(L, -1) != LUA_TNIL;
@@ -803,11 +818,15 @@ namespace {
         lua_pop(L, 1);
 
         if (!hasItems)
-            item.kind = check ? menu::Kind::Check : menu::Kind::Item;
+            item.kind = check || item.radio ? menu::Kind::Check : menu::Kind::Item;
         else if (!item.id.empty() || check)
             throw std::invalid_argument(std::format(
                 "{}: a submenu cannot have an Id or Check", path
             ));
+        else if (item.radio || !item.group.empty())
+            throw std::invalid_argument(
+                std::format("{}: a submenu cannot be Radio", path)
+            );
 
         return item;
     }
@@ -885,18 +904,53 @@ int WindowObject::lGetMenuItem(lua_State* L) {
         return 1;
     }
 
-    lua_createtable(L, 0, 4);
+    lua_createtable(L, 0, 7);
     lua_pushlstring(L, item->title.data(), item->title.size());
     lua_setfield(L, -2, "Title");
     lua_pushboolean(L, item->enabled);
     lua_setfield(L, -2, "Enabled");
-    lua_pushboolean(L, item->kind == menu::Kind::Check);
+    lua_pushboolean(L, item->kind == menu::Kind::Check && !item->radio);
     lua_setfield(L, -2, "Check");
+    lua_pushboolean(L, item->radio);
+    lua_setfield(L, -2, "Radio");
+    if (item->radio) {
+        lua_pushlstring(L, item->group.data(), item->group.size());
+        lua_setfield(L, -2, "Group");
+    }
     lua_pushboolean(L, item->kind == menu::Kind::Check && item->checked);
     lua_setfield(L, -2, "Checked");
     lua_pushlstring(L, item->shortcut.data(), item->shortcut.size());
     lua_setfield(L, -2, "Shortcut");
     return 1;
+}
+
+int WindowObject::lShowContextMenu(lua_State* L) {
+    WindowObject& w = self(L);
+
+    luaL_checktype(L, 2, LUA_TTABLE);
+    bool atMouse = lua_isnoneornil(L, 3) && lua_isnoneornil(L, 4);
+    double x = atMouse ? 0 : luaL_checknumber(L, 3);
+    double y = atMouse ? 0 : luaL_checknumber(L, 4);
+    if (!std::isfinite(x) || !std::isfinite(y))
+        luaL_error(L, "context menu position must be finite");
+
+    menu::Menu parsed;
+    menu::Item& root = parsed.items.emplace_back();
+    root.kind = menu::Kind::Submenu;
+    root.title = "Context";
+    size_t count = 0;
+    parseEntries(L, 2, "items", 1, count, root.children);
+    menu::validate(parsed);
+
+    if (atMouse) {
+        auto [mx, my] = w.win.mousePosition();
+        x = mx;
+        y = my;
+    }
+    w.win.showContextMenu(
+        parsed, static_cast<float>(x), static_cast<float>(y)
+    );
+    return 0;
 }
 
 int WindowObject::lIsKeyDown(lua_State* L) {

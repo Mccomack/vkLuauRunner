@@ -19,6 +19,52 @@
 // SDL이 만든 메뉴: 메뉴가 없는 창이 포커스를 얻으면 복원
 static NSMenu* gDefaultMenu = nil;
 
+@interface VkAboutTarget : NSObject
+- (void)aboutClicked:(id)sender;
+@end
+
+// nil이면 기본 About 패널
+static NSString* gAboutTitle = nil;
+static VkCocoaAboutFn gAboutFn = nullptr;
+// About 항목 -> 원래 제목. 메뉴가 해제되면 항목도 빠짐
+static NSMapTable<NSMenuItem*, NSString*>* gAboutItems = nil;
+
+@implementation VkAboutTarget
+- (void)aboutClicked:(id)sender {
+    if (gAboutTitle && gAboutFn)
+        gAboutFn();
+    else
+        [NSApp orderFrontStandardAboutPanel:sender];
+}
+@end
+
+static VkAboutTarget* aboutTarget() {
+    static VkAboutTarget* target = [[VkAboutTarget alloc] init];
+    return target;
+}
+
+static void adoptAboutItem(NSMenuItem* item) {
+    if (!gAboutItems)
+        gAboutItems = [NSMapTable weakToStrongObjectsMapTable];
+    if (![gAboutItems objectForKey:item])
+        [gAboutItems setObject:item.title forKey:item];
+
+    item.target = aboutTarget();
+    item.action = @selector(aboutClicked:);
+    item.title = gAboutTitle ?: [gAboutItems objectForKey:item];
+}
+
+// SDL 기본 메뉴의 About도 같은 규칙을 따르게
+static void adoptDefaultAbout() {
+    if (!gDefaultMenu)
+        gDefaultMenu = [NSApp mainMenu];
+    NSMenu* appMenu = gDefaultMenu.itemArray.firstObject.submenu;
+    for (NSMenuItem* item in appMenu.itemArray)
+        if (item.action == @selector(orderFrontStandardAboutPanel:) ||
+            item.target == aboutTarget())
+            adoptAboutItem(item);
+}
+
 static VkMenuHandle* handleOf(VkCocoaMenu menu) {
     return (__bridge VkMenuHandle*)menu;
 }
@@ -85,6 +131,12 @@ static void addApplicationMenu(NSMenu* mainMenu) {
     NSString* appName = [[NSProcessInfo processInfo] processName];
 
     NSMenu* appMenu = [[NSMenu alloc] initWithTitle:appName];
+    NSMenuItem* about =
+        [appMenu addItemWithTitle:[@"About " stringByAppendingString:appName]
+                           action:nil
+                    keyEquivalent:@""];
+    adoptAboutItem(about);
+    [appMenu addItem:[NSMenuItem separatorItem]];
     [appMenu addItemWithTitle:[@"Hide " stringByAppendingString:appName]
                        action:@selector(hide:)
                 keyEquivalent:@"h"];
@@ -114,8 +166,7 @@ static void addApplicationMenu(NSMenu* mainMenu) {
 extern "C" {
 
 VkCocoaMenu vkCocoaMenuNew(VkCocoaClickFn onClick, void* user) {
-    if (!gDefaultMenu)
-        gDefaultMenu = [NSApp mainMenu];
+    adoptDefaultAbout();
 
     VkMenuHandle* handle = [[VkMenuHandle alloc] init];
     handle.mainMenu = [[NSMenu alloc] initWithTitle:@""];
@@ -190,6 +241,46 @@ void vkCocoaMenuFree(VkCocoaMenu menu) {
     VkMenuHandle* handle = (__bridge_transfer VkMenuHandle*)menu;
     if ([NSApp mainMenu] == handle.mainMenu && gDefaultMenu)
         [NSApp setMainMenu:gDefaultMenu];
+}
+
+}
+
+extern "C" {
+
+VkCocoaMenu vkCocoaPopupNew(VkCocoaClickFn onClick, void* user) {
+    VkMenuHandle* handle = [[VkMenuHandle alloc] init];
+    handle.mainMenu = [[NSMenu alloc] initWithTitle:@""];
+    handle.mainMenu.autoenablesItems = NO;
+    handle.onClick = onClick;
+    handle.user = user;
+    return (__bridge_retained void*)handle;
+}
+
+VkCocoaSubmenu vkCocoaMenuRoot(VkCocoaMenu menu) {
+    return (__bridge void*)handleOf(menu).mainMenu;
+}
+
+int vkCocoaPopUp(VkCocoaMenu menu, void* nsWindow, float x, float y) {
+    NSWindow* window = (__bridge NSWindow*)nsWindow;
+    NSView* view = window.contentView;
+    if (!view)
+        return 0;
+
+    NSPoint at = NSMakePoint(x, view.isFlipped ? y : view.bounds.size.height - y);
+    return [handleOf(menu).mainMenu popUpMenuPositioningItem:nil
+                                                  atLocation:at
+                                                      inView:view]
+               ? 1
+               : 0;
+}
+
+void vkCocoaSetAbout(const char* title, VkCocoaAboutFn onClick) {
+    gAboutTitle = title ? str(title) : nil;
+    gAboutFn = onClick;
+
+    adoptDefaultAbout();
+    for (NSMenuItem* item in [[gAboutItems keyEnumerator] allObjects])
+        adoptAboutItem(item);
 }
 
 }

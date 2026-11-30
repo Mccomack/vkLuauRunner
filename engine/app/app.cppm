@@ -129,6 +129,7 @@ class app::app {
     );
     void reapClosed();
     void onMenuClick(SDL_WindowID window, int tag);
+    void onMenuSignal(const SDL_Event& event);
     void drawOverlays();
     bool hasLiveWindow();
     void requestCloseAll(bool force = false);
@@ -183,6 +184,9 @@ class app::app {
         menus->setTextMeasure([this](std::string_view text, float size) {
             return renderer.measureText(text, size).x;
         });
+        appImpl.setAboutMenu = [this](const std::optional<std::string>& t) {
+            return menus->setAboutItem(t);
+        };
 
         SDL_AddEventWatch(resizingEventWatcher, this);
         frameDriver.start();
@@ -279,6 +283,40 @@ void app::app::onMenuClick(SDL_WindowID window, int tag) {
 
     if (auto click = impl->onMenuClick(tag))
         obj->notifyMenuClicked(click->id, click->checked);
+}
+
+void app::app::onMenuSignal(const SDL_Event& event) {
+    const SDL_UserEvent& e = event.user;
+    switch (menu::signalOf(event)) {
+        case menu::Signal::AboutClick:
+            appObject.notifyAboutMenuClicked();
+            return;
+        case menu::Signal::ContextClick: {
+            LuauWindowImpl* impl = nullptr;
+            luau::object::WindowObject* obj = nullptr;
+            {
+                std::scoped_lock lock(entriesMutex);
+                for (Entry& s : entries)
+                    if (s.window && s.id == e.windowID) {
+                        impl = &s.impl;
+                        obj = &s.object;
+                    }
+            }
+            if (!impl)
+                return;
+            if (auto click = impl->onContextMenuClick(e.code))
+                obj->notifyContextMenuClicked(click->id, click->checked);
+            return;
+        }
+        case menu::Signal::ContextClosed:
+            dispatch(e.windowID, [](Window&, auto& obj) {
+                obj.notifyContextMenuClosed();
+            });
+            return;
+        case menu::Signal::Click:
+            onMenuClick(e.windowID, e.code);
+            return;
+    }
 }
 
 namespace {
@@ -608,6 +646,11 @@ void app::app::run() {
                     clipboardObject.notifyChanged();
                     break;
                 default:
+                    if (e.type == menu::eventType() &&
+                        menu::signalOf(e) != menu::Signal::Click) {
+                        onMenuSignal(e);
+                        break;
+                    }
                     if (e.type == menu::eventType()) {
                         onMenuClick(e.user.windowID, e.user.code);
                         break;

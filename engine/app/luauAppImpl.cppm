@@ -16,6 +16,8 @@ export class LuauAppImpl : public luau::object::LuauApp {
     // 메인 스레드에서만 갱신: 그린 프레임 수(1초 단위)와 직전 프레임 간격
     std::atomic<int> currentFps{0};
     double lastDelta = 0;
+    // 메뉴 백엔드로 이어 줌. 비면 앱 메뉴 없음
+    std::function<bool(const std::optional<std::string>&)> setAboutMenu;
 
     explicit LuauAppImpl(std::function<void()> onQuit)
         : quitRequest(std::move(onQuit)) {}
@@ -92,5 +94,9 @@ export class LuauAppImpl : public luau::object::LuauApp {
     std::vector<std::string> args() const override { return content::args(); }
     std::string dataPath() const override {
         return os::appPath.generic_string();
+    }
+
+    bool setAboutMenuItem(const std::optional<std::string>& title) override {
+        return setAboutMenu && setAboutMenu(title);
     }
 };

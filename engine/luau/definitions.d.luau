@@ -66,6 +66,8 @@ export type MenuItem = {
     Check: boolean?,
     Separator: boolean?,
     Items: { MenuItem }?,
+    Radio: boolean?,
+    Group: string?,
 }
 
 export type Window = {
@@ -117,7 +119,8 @@ export type Window = {
     SetMenu: (self: any, menu: { MenuItem }?) -> (),
     SetMenuItem: (self: any, id: string, props: { Title: string?, Enabled: boolean?, Checked: boolean? }) -> (),
 
-    GetMenuItem: (self: any, id: string) -> { Title: string, Enabled: boolean, Check: boolean, Checked: boolean, Shortcut: string }?,
+    GetMenuItem: (self: any, id: string) -> { Title: string, Enabled: boolean, Check: boolean, Checked: boolean, Shortcut: string, Radio: boolean, Group: string? }?,
+    ShowContextMenu: (self: any, items: { MenuItem }, x: number?, y: number?) -> (),
 
     IsKeyDown: (self: any, key: Key) -> boolean,
     IsMouseDown: (self: any, button: MouseButton) -> boolean,
@@ -140,6 +143,8 @@ export type Window = {
     PenDown: Event<number, number, number, boolean>,
     PenMoved: Event<number, number, number, number, number>,
     PenUp: Event<number, number>,
+    ContextMenuClicked: Event<string, boolean>,
+    ContextMenuClosed: Event<>,
 }
 
 type Display = {
@@ -175,6 +180,9 @@ declare App: {
 
     Frame: Event<number>,
     ThemeChanged: Event<string>,
+
+    SetAboutMenuItem: (self: any, title: string?) -> boolean,
+    AboutMenuClicked: Event<>,
 }
 
 declare Window: {

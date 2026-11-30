@@ -46,6 +46,12 @@ export namespace luau::object {
 
         virtual std::vector<std::string> args() const = 0;
         virtual std::string dataPath() const = 0;
+
+        // macOS 앱 메뉴의 About 제목. nullopt면 기본 동작. 앱 메뉴 없으면 false
+        virtual bool setAboutMenuItem(const std::optional<std::string>& title) {
+            (void)title;
+            return false;
+        }
     };
 
     class AppObject {
@@ -64,6 +70,7 @@ export namespace luau::object {
 
         Event frame;
         Event themeChanged;
+        Event aboutMenuClicked;
 
         objRegInfo regInfo;
 
@@ -74,6 +81,7 @@ export namespace luau::object {
         static int lQuit(lua_State* L);
         static int lGetDisplays(lua_State* L);
         static int lGetArgs(lua_State* L);
+        static int lSetAboutMenuItem(lua_State* L);
 
        public:
         explicit AppObject(LuauApp& impl);
@@ -86,6 +94,7 @@ export namespace luau::object {
 
         void notifyFrame(double dt) { frame.fire(dt); }
         void notifyThemeChanged(std::string_view t) { themeChanged.fire(t); }
+        void notifyAboutMenuClicked() { aboutMenuClicked.fire(); }
     };
 }
 
@@ -119,6 +128,7 @@ AppObject::AppObject(LuauApp& impl)
         funcRegInfo{"Quit", kWrite, lQuit},
         funcRegInfo{"GetDisplays", kRead, lGetDisplays},
         funcRegInfo{"GetArgs", kRead, lGetArgs},
+        funcRegInfo{"SetAboutMenuItem", kWrite, lSetAboutMenuItem},
     };
 
     regInfo.properties = {
@@ -136,6 +146,7 @@ AppObject::AppObject(LuauApp& impl)
     regInfo.events = {
         eventProp{"Frame", kRead, &frame},
         eventProp{"ThemeChanged", kRead, &themeChanged},
+        eventProp{"AboutMenuClicked", kRead, &aboutMenuClicked},
     };
 }
 
@@ -191,5 +202,23 @@ int AppObject::lGetArgs(lua_State* L) {
         lua_pushlstring(L, a.data(), a.size());
         lua_rawseti(L, -2, i++);
     }
+    return 1;
+}
+
+int AppObject::lSetAboutMenuItem(lua_State* L) {
+    AppObject& a = self(L);
+
+    if (lua_isnoneornil(L, 2)) {
+        lua_pushboolean(L, a.app.setAboutMenuItem(std::nullopt));
+        return 1;
+    }
+
+    size_t len;
+    const char* raw = luaL_checklstring(L, 2, &len);
+    if (len == 0)
+        luaL_error(L, "the About menu item needs a title");
+
+    bool supported = a.app.setAboutMenuItem(std::string(raw, len));
+    lua_pushboolean(L, supported);
     return 1;
 }

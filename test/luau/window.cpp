@@ -88,6 +88,13 @@ namespace {
         int menuClears = 0;
         std::vector<std::string> menuUpdates;
 
+        std::optional<menu::Menu> contextShown;
+        std::pair<float, float> contextAt;
+        void showContextMenu(const menu::Menu& m, float a, float b) override {
+            contextShown = m;
+            contextAt = {a, b};
+        }
+
         void setMenu(const menu::Menu& m) override { menuSet = m; }
         void clearMenu() override {
             menuSet.reset();
