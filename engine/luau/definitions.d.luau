@@ -189,6 +189,141 @@ declare Window: {
     new: (title: string?, width: number?, height: number?) -> Window,
 }
 
+-- UI (docs/ui.md)
+declare extern type UDim with
+    Scale: number
+    Offset: number
+    function __add(self, other: UDim): UDim
+    function __sub(self, other: UDim): UDim
+end
+
+declare extern type UDim2 with
+    X: UDim
+    Y: UDim
+    Width: UDim
+    Height: UDim
+    function __add(self, other: UDim2): UDim2
+    function __sub(self, other: UDim2): UDim2
+end
+
+declare extern type Vector2 with
+    X: number
+    Y: number
+    Magnitude: number
+    function __add(self, other: Vector2): Vector2
+    function __sub(self, other: Vector2): Vector2
+    function __mul(self, other: Vector2 | number): Vector2
+    function __div(self, other: Vector2 | number): Vector2
+    function __unm(self): Vector2
+end
+
+declare extern type Color3 with
+    R: number
+    G: number
+    B: number
+    function Lerp(self, goal: Color3, alpha: number): Color3
+end
+
+declare UDim: {
+    new: (scale: number?, offset: number?) -> UDim,
+}
+
+declare UDim2: {
+    new: ((xScale: number?, xOffset: number?, yScale: number?, yOffset: number?) -> UDim2)
+        & ((x: UDim, y: UDim) -> UDim2),
+    fromScale: (x: number?, y: number?) -> UDim2,
+    fromOffset: (x: number?, y: number?) -> UDim2,
+}
+
+declare Vector2: {
+    new: (x: number?, y: number?) -> Vector2,
+}
+
+declare Color3: {
+    new: (r: number?, g: number?, b: number?) -> Color3,
+    fromRGB: (r: number?, g: number?, b: number?) -> Color3,
+    fromHSV: (h: number, s: number, v: number) -> Color3,
+    fromHex: (hex: string) -> Color3,
+}
+
+export type TextXAlignment = "Left" | "Center" | "Right"
+export type TextYAlignment = "Top" | "Center" | "Bottom"
+
+declare extern type Instance with
+    Name: string
+    ClassName: string
+    Parent: any
+
+    function Destroy(self): ()
+    function Clone(self): Instance
+    function GetChildren(self): { Instance }
+    function FindFirstChild(self, name: string, recursive: boolean?): Instance?
+    function IsA(self, className: string): boolean
+    function GetFullName(self): string
+    function IsDescendantOf(self, ancestor: Instance | Window): boolean
+
+    ChildAdded: Event<Instance>
+    ChildRemoved: Event<Instance>
+    Destroying: Event<>
+    Changed: Event<string>
+end
+
+declare extern type ScreenGui extends Instance with
+    Enabled: boolean
+end
+
+declare extern type GuiObject extends Instance with
+    Position: UDim2
+    Size: UDim2
+    AnchorPoint: Vector2
+    BackgroundColor3: Color3
+    BackgroundTransparency: number
+    Visible: boolean
+    ZIndex: number
+    AbsolutePosition: Vector2
+    AbsoluteSize: Vector2
+end
+
+declare extern type Frame extends GuiObject with
+end
+
+declare extern type TextLabel extends GuiObject with
+    Text: string
+    TextColor3: Color3
+    TextTransparency: number
+    TextSize: number
+    TextXAlignment: TextXAlignment
+    TextYAlignment: TextYAlignment
+end
+
+declare extern type TextButton extends GuiObject with
+    Text: string
+    TextColor3: Color3
+    TextTransparency: number
+    TextSize: number
+    TextXAlignment: TextXAlignment
+    TextYAlignment: TextYAlignment
+
+    MouseButton1Click: Event<>
+    MouseButton1Down: Event<number, number>
+    MouseButton1Up: Event<number, number>
+    MouseEnter: Event<number, number>
+    MouseLeave: Event<number, number>
+    Activated: Event<>
+end
+
+declare extern type UICorner extends Instance with
+    CornerRadius: UDim
+end
+
+declare Instance: {
+    new: ((className: "ScreenGui", parent: Window?) -> ScreenGui)
+        & ((className: "Frame", parent: Instance?) -> Frame)
+        & ((className: "TextLabel", parent: Instance?) -> TextLabel)
+        & ((className: "TextButton", parent: Instance?) -> TextButton)
+        & ((className: "UICorner", parent: Instance?) -> UICorner),
+}
+
 -- Process와 Ipc
 export type SpawnOptions = {
     Cwd: string?,
