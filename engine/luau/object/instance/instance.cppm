@@ -43,17 +43,27 @@ namespace {
         Frame,
         TextLabel,
         TextButton,
+        ImageLabel,
+        ImageButton,
         UICorner,
+        UIListLayout,
+        UIPadding,
+        UIStroke,
         FileDialog,
         MessageDialog
     };
 
-    constexpr std::array<const char*, 7> kClassNames{
+    constexpr std::array<const char*, 12> kClassNames{
         "ScreenGui",
         "Frame",
         "TextLabel",
         "TextButton",
+        "ImageLabel",
+        "ImageButton",
         "UICorner",
+        "UIListLayout",
+        "UIPadding",
+        "UIStroke",
         "FileDialog",
         "MessageDialog"
     };
@@ -64,11 +74,26 @@ namespace {
 
     bool isGuiObject(Class c) {
         return c == Class::Frame || c == Class::TextLabel ||
-               c == Class::TextButton;
+               c == Class::TextButton || c == Class::ImageLabel ||
+               c == Class::ImageButton;
     }
 
     bool hasText(Class c) {
         return c == Class::TextLabel || c == Class::TextButton;
+    }
+
+    bool hasImage(Class c) {
+        return c == Class::ImageLabel || c == Class::ImageButton;
+    }
+
+    bool isButton(Class c) {
+        return c == Class::TextButton || c == Class::ImageButton;
+    }
+
+    // 노드 없이 부모 노드 필드를 바꾸는 UI 수식자
+    bool isModifier(Class c) {
+        return c == Class::UICorner || c == Class::UIListLayout ||
+               c == Class::UIPadding || c == Class::UIStroke;
     }
 
     bool isDialog(Class c) {
@@ -76,7 +101,7 @@ namespace {
     }
 
     bool hasNode(Class c) {
-        return c != Class::UICorner && !isDialog(c);
+        return !isModifier(c) && !isDialog(c);
     }
 
     struct Context;
@@ -119,10 +144,14 @@ namespace {
         // ScreenGui가 창에 붙었을 때만
         WindowObject* window = nullptr;
         std::vector<Inst*> children;
-        // UICorner와 대화상자는 null
+        // 수식자와 대화상자는 null
         GuiTree* tree = nullptr;
         ui::NodeId node;
         ui::UDim corner{0.0f, 8.0f};
+        ui::ListLayout list;
+        ui::Padding padding;
+        ui::Stroke stroke;
+        bool strokeEnabled = true;
         bool destroyed = false;
         // 살아 있는 userdata 수. GC 소멸자가 줄임
         int proxies = 0;
@@ -279,6 +308,10 @@ namespace {
                 return ui::Kind::Text;
             case Class::TextButton:
                 return ui::Kind::Button;
+            case Class::ImageLabel:
+                return ui::Kind::Image;
+            case Class::ImageButton:
+                return ui::Kind::ImageButton;
             default:
                 return ui::Kind::Frame;
         }
@@ -290,7 +323,7 @@ namespace {
         i.ctx = &c;
         i.cls = cls;
         i.name = nameOf(cls);
-        if (cls == Class::TextButton)
+        if (isButton(cls))
             i.button = std::make_unique<ButtonEvents>();
         if (isDialog(cls))
             i.dialog = std::make_unique<Dialog>();
@@ -299,7 +332,7 @@ namespace {
             std::scoped_lock lock(c.detached.mutex);
             ui::NodeId n = c.detached.tree.create(kindOf(cls));
             ui::Node& node = c.detached.tree.node(n);
-            if (cls == Class::Frame)
+            if (cls == Class::Frame || hasImage(cls))
                 node.size = {{0.0f, 100.0f}, {0.0f, 100.0f}};
             if (hasText(cls)) {
                 node.size = {{0.0f, 200.0f}, {0.0f, 50.0f}};
@@ -319,16 +352,29 @@ namespace {
         return i;
     }
 
-    void applyCorner(Inst& p) {
+    const Inst* firstChildOf(const Inst& p, Class cls) {
+        for (const Inst* k : p.children)
+            if (k->cls == cls)
+                return k;
+        return nullptr;
+    }
+
+    // 종류마다 첫 번째 수식자 자식이 정함. 없으면 기본값
+    void applyModifiers(Inst& p) {
         if (!p.tree)
             return;
-        ui::UDim radius{};
-        for (Inst* k : p.children)
-            if (k->cls == Class::UICorner) {
-                radius = k->corner;
-                break;
-            }
-        withNode(p, [&](ui::Node& n) { n.cornerRadius = radius; });
+        const Inst* corner = firstChildOf(p, Class::UICorner);
+        const Inst* list = firstChildOf(p, Class::UIListLayout);
+        const Inst* padding = firstChildOf(p, Class::UIPadding);
+        const Inst* stroke = firstChildOf(p, Class::UIStroke);
+        withNode(p, [&](ui::Node& n) {
+            n.cornerRadius = corner ? corner->corner : ui::UDim{};
+            n.listLayout = list ? std::optional(list->list) : std::nullopt;
+            n.padding = padding ? padding->padding : ui::Padding{};
+            n.stroke = stroke && stroke->strokeEnabled
+                           ? std::optional(stroke->stroke)
+                           : std::nullopt;
+        });
     }
 
     // 자손 노드를 target에 같은 순서로 다시 만들고 원래 노드는 지움
@@ -370,8 +416,8 @@ namespace {
         if (Inst* p = i.parent) {
             std::erase(p->children, &i);
             i.parent = nullptr;
-            if (i.cls == Class::UICorner) {
-                applyCorner(*p);
+            if (isModifier(i.cls)) {
+                applyModifiers(*p);
             } else if (i.tree) {
                 std::scoped_lock lock(i.tree->mutex);
                 i.tree->tree.setParent(i.node, ui::NodeId{});
@@ -421,8 +467,8 @@ namespace {
         if (np) {
             np->children.push_back(&i);
             i.parent = np;
-            if (i.cls == Class::UICorner) {
-                applyCorner(*np);
+            if (isModifier(i.cls)) {
+                applyModifiers(*np);
             } else {
                 std::scoped_lock lock(i.tree->mutex);
                 i.tree->tree.setParent(i.node, np->node);
@@ -667,7 +713,7 @@ namespace {
                     "%s can only be parented to a Window or nil",
                     nameOf(i.cls)
                 );
-            if (np->cls == Class::UICorner || isDialog(np->cls))
+            if (isModifier(np->cls) || isDialog(np->cls))
                 luaL_error(L, "%s cannot have children", nameOf(np->cls));
         }
         if (nw) {
@@ -744,7 +790,7 @@ namespace {
         return static_cast<float>(luaL_checknumber(L, idx));
     }
 
-    enum class Group { GuiObject, Text, ScreenGui };
+    enum class Group { GuiObject, Text, Image, ScreenGui };
 
     struct NodeProp {
         const char* name;
@@ -760,6 +806,13 @@ namespace {
             return false;
         field = std::move(value);
         return true;
+    }
+
+    int checkInt(lua_State* L, int idx, const char* name) {
+        double d = luaL_checknumber(L, idx);
+        if (d != std::trunc(d) || !(d >= -2147483648.0 && d < 2147483648.0))
+            luaL_error(L, "%s must be an integer", name);
+        return static_cast<int>(d);
     }
 
     constexpr NodeProp kNodeProps[] = {
@@ -813,11 +866,23 @@ namespace {
          Group::GuiObject,
          [](lua_State* L, const ui::Node& n) { lua_pushinteger(L, n.zIndex); },
          [](lua_State* L, ui::Node& n, int i) {
-             double d = luaL_checknumber(L, i);
-             if (d != std::trunc(d) ||
-                 !(d >= -2147483648.0 && d < 2147483648.0))
-                 luaL_error(L, "ZIndex must be an integer");
-             return assign(n.zIndex, static_cast<int>(d));
+             return assign(n.zIndex, checkInt(L, i, "ZIndex"));
+         }},
+        {"LayoutOrder",
+         Group::GuiObject,
+         [](lua_State* L, const ui::Node& n) {
+             lua_pushinteger(L, n.layoutOrder);
+         },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.layoutOrder, checkInt(L, i, "LayoutOrder"));
+         }},
+        {"ClipsDescendants",
+         Group::GuiObject,
+         [](lua_State* L, const ui::Node& n) {
+             lua_pushboolean(L, n.clipsDescendants);
+         },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.clipsDescendants, checkBool(L, i));
          }},
         {"AbsolutePosition",
          Group::GuiObject,
@@ -880,6 +945,38 @@ namespace {
          [](lua_State* L, ui::Node& n, int i) {
              return assign(n.textAlignY, checkAlignY(L, i));
          }},
+        {"TextWrapped",
+         Group::Text,
+         [](lua_State* L, const ui::Node& n) {
+             lua_pushboolean(L, n.textWrapped);
+         },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.textWrapped, checkBool(L, i));
+         }},
+        {"Image",
+         Group::Image,
+         [](lua_State* L, const ui::Node& n) { pushString(L, n.image); },
+         [](lua_State* L, ui::Node& n, int i) {
+             std::size_t len;
+             const char* s = luaL_checklstring(L, i, &len);
+             return assign(n.image, std::string(s, len));
+         }},
+        {"ImageColor3",
+         Group::Image,
+         [](lua_State* L, const ui::Node& n) {
+             luau::object::pushColor3(L, n.imageColor);
+         },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.imageColor, luau::object::checkColor3(L, i));
+         }},
+        {"ImageTransparency",
+         Group::Image,
+         [](lua_State* L, const ui::Node& n) {
+             lua_pushnumber(L, n.imageTransparency);
+         },
+         [](lua_State* L, ui::Node& n, int i) {
+             return assign(n.imageTransparency, checkNumber(L, i));
+         }},
         {"Enabled",
          Group::ScreenGui,
          [](lua_State* L, const ui::Node& n) { lua_pushboolean(L, n.visible); },
@@ -893,9 +990,11 @@ namespace {
             if (key != p.name)
                 continue;
             bool applies = p.group == Group::GuiObject ? isGuiObject(cls)
-                           : p.group == Group::Text ? hasText(cls)
-                                                    : cls == Class::ScreenGui;
-            return applies ? &p : nullptr;
+                           : p.group == Group::Text  ? hasText(cls)
+                           : p.group == Group::Image ? hasImage(cls)
+                                                     : cls == Class::ScreenGui;
+            if (applies)
+                return &p;
         }
         return nullptr;
     }
@@ -982,6 +1081,177 @@ namespace {
         std::size_t len;
         const char* s = luaL_checklstring(L, idx, &len);
         return {s, len};
+    }
+
+    constexpr std::array<const char*, 2> kFillNames{"Horizontal", "Vertical"};
+    constexpr std::array<const char*, 3> kAlignXNames{"Left", "Center", "Right"};
+    constexpr std::array<const char*, 3> kAlignYNames{"Top", "Center", "Bottom"};
+    constexpr std::array<const char*, 2> kSortNames{"LayoutOrder", "Custom"};
+
+    // 수식자(UICorner 등) 속성. 값은 Inst에 두고 부모 노드로 복사
+    struct ModProp {
+        const char* name;
+        Class cls;
+        void (*get)(lua_State*, Inst&);
+        // null이면 읽기 전용. 값이 바뀌면 true
+        bool (*set)(lua_State*, Inst&, int idx);
+    };
+
+    constexpr ModProp kModProps[] = {
+        {"CornerRadius",
+         Class::UICorner,
+         [](lua_State* L, Inst& i) { luau::object::pushUDim(L, i.corner); },
+         [](lua_State* L, Inst& i, int idx) {
+             return assign(i.corner, luau::object::checkUDim(L, idx));
+         }},
+        {"FillDirection",
+         Class::UIListLayout,
+         [](lua_State* L, Inst& i) {
+             lua_pushstring(
+                 L, kFillNames[static_cast<std::size_t>(i.list.direction)]
+             );
+         },
+         [](lua_State* L, Inst& i, int idx) {
+             return assign(
+                 i.list.direction,
+                 checkName<ui::FillDirection>(
+                     L,
+                     idx,
+                     kFillNames,
+                     "FillDirection must be \"Horizontal\" or \"Vertical\""
+                 )
+             );
+         }},
+        {"Padding",
+         Class::UIListLayout,
+         [](lua_State* L, Inst& i) { luau::object::pushUDim(L, i.list.padding); },
+         [](lua_State* L, Inst& i, int idx) {
+             return assign(i.list.padding, luau::object::checkUDim(L, idx));
+         }},
+        {"HorizontalAlignment",
+         Class::UIListLayout,
+         [](lua_State* L, Inst& i) { lua_pushstring(L, alignName(i.list.alignX)); },
+         [](lua_State* L, Inst& i, int idx) {
+             return assign(
+                 i.list.alignX,
+                 checkName<ui::AlignX>(
+                     L,
+                     idx,
+                     kAlignXNames,
+                     "HorizontalAlignment must be \"Left\", \"Center\" or "
+                     "\"Right\""
+                 )
+             );
+         }},
+        {"VerticalAlignment",
+         Class::UIListLayout,
+         [](lua_State* L, Inst& i) { lua_pushstring(L, alignName(i.list.alignY)); },
+         [](lua_State* L, Inst& i, int idx) {
+             return assign(
+                 i.list.alignY,
+                 checkName<ui::AlignY>(
+                     L,
+                     idx,
+                     kAlignYNames,
+                     "VerticalAlignment must be \"Top\", \"Center\" or "
+                     "\"Bottom\""
+                 )
+             );
+         }},
+        {"SortOrder",
+         Class::UIListLayout,
+         [](lua_State* L, Inst& i) {
+             lua_pushstring(
+                 L, kSortNames[static_cast<std::size_t>(i.list.sortOrder)]
+             );
+         },
+         [](lua_State* L, Inst& i, int idx) {
+             return assign(
+                 i.list.sortOrder,
+                 checkName<ui::SortOrder>(
+                     L,
+                     idx,
+                     kSortNames,
+                     "SortOrder must be \"LayoutOrder\" or \"Custom\""
+                 )
+             );
+         }},
+        {"AbsoluteContentSize",
+         Class::UIListLayout,
+         [](lua_State* L, Inst& i) {
+             ui::Vec2 size{};
+             if (i.parent && i.parent->tree &&
+                 firstChildOf(*i.parent, Class::UIListLayout) == &i)
+                 size = withNode(*i.parent, [](const ui::Node& n) {
+                     return n.contentSize;
+                 });
+             luau::object::pushVector2(L, size);
+         },
+         nullptr},
+        {"PaddingTop",
+         Class::UIPadding,
+         [](lua_State* L, Inst& i) { luau::object::pushUDim(L, i.padding.top); },
+         [](lua_State* L, Inst& i, int idx) {
+             return assign(i.padding.top, luau::object::checkUDim(L, idx));
+         }},
+        {"PaddingBottom",
+         Class::UIPadding,
+         [](lua_State* L, Inst& i) {
+             luau::object::pushUDim(L, i.padding.bottom);
+         },
+         [](lua_State* L, Inst& i, int idx) {
+             return assign(i.padding.bottom, luau::object::checkUDim(L, idx));
+         }},
+        {"PaddingLeft",
+         Class::UIPadding,
+         [](lua_State* L, Inst& i) { luau::object::pushUDim(L, i.padding.left); },
+         [](lua_State* L, Inst& i, int idx) {
+             return assign(i.padding.left, luau::object::checkUDim(L, idx));
+         }},
+        {"PaddingRight",
+         Class::UIPadding,
+         [](lua_State* L, Inst& i) {
+             luau::object::pushUDim(L, i.padding.right);
+         },
+         [](lua_State* L, Inst& i, int idx) {
+             return assign(i.padding.right, luau::object::checkUDim(L, idx));
+         }},
+        {"Color",
+         Class::UIStroke,
+         [](lua_State* L, Inst& i) {
+             luau::object::pushColor3(L, i.stroke.color);
+         },
+         [](lua_State* L, Inst& i, int idx) {
+             return assign(i.stroke.color, luau::object::checkColor3(L, idx));
+         }},
+        {"Thickness",
+         Class::UIStroke,
+         [](lua_State* L, Inst& i) { lua_pushnumber(L, i.stroke.thickness); },
+         [](lua_State* L, Inst& i, int idx) {
+             float v = checkNumber(L, idx);
+             if (!(v >= 0.0f && v <= 1000.0f))
+                 luaL_error(L, "Thickness must be between 0 and 1000");
+             return assign(i.stroke.thickness, v);
+         }},
+        {"Transparency",
+         Class::UIStroke,
+         [](lua_State* L, Inst& i) { lua_pushnumber(L, i.stroke.transparency); },
+         [](lua_State* L, Inst& i, int idx) {
+             return assign(i.stroke.transparency, checkNumber(L, idx));
+         }},
+        {"Enabled",
+         Class::UIStroke,
+         [](lua_State* L, Inst& i) { lua_pushboolean(L, i.strokeEnabled); },
+         [](lua_State* L, Inst& i, int idx) {
+             return assign(i.strokeEnabled, checkBool(L, idx));
+         }},
+    };
+
+    const ModProp* findModProp(Class cls, std::string_view key) {
+        for (const ModProp& p : kModProps)
+            if (p.cls == cls && key == p.name)
+                return &p;
+        return nullptr;
     }
 
     // 확장자를 ;로 이은 것 또는 "*"
@@ -1192,8 +1462,8 @@ namespace {
             withNode(i, [&](const ui::Node& n) { p->get(L, n); });
             return 1;
         }
-        if (i.cls == Class::UICorner && key == "CornerRadius") {
-            luau::object::pushUDim(L, i.corner);
+        if (const ModProp* p = findModProp(i.cls, key)) {
+            p->get(L, i);
             return 1;
         }
         if (hasDialogProp(i, key)) {
@@ -1247,11 +1517,13 @@ namespace {
                 i.changed.fire(p->name);
             return 0;
         }
-        if (i.cls == Class::UICorner && key == "CornerRadius") {
-            if (assign(i.corner, luau::object::checkUDim(L, 3))) {
+        if (const ModProp* p = findModProp(i.cls, key)) {
+            if (!p->set)
+                luaL_error(L, "property '%s' is read-only", p->name);
+            if (p->set(L, i, 3)) {
                 if (i.parent)
-                    applyCorner(*i.parent);
-                i.changed.fire("CornerRadius");
+                    applyModifiers(*i.parent);
+                i.changed.fire(p->name);
             }
             return 0;
         }
@@ -1291,6 +1563,10 @@ namespace {
         Inst& n = newInst(c, src.cls);
         n.name = src.name;
         n.corner = src.corner;
+        n.list = src.list;
+        n.padding = src.padding;
+        n.stroke = src.stroke;
+        n.strokeEnabled = src.strokeEnabled;
         if (src.dialog)
             n.dialog->props = src.dialog->props;
         if (src.tree) {
@@ -1362,9 +1638,13 @@ namespace {
         if (name == "GuiObject")
             return isGuiObject(cls);
         if (name == "GuiButton")
-            return cls == Class::TextButton;
+            return isButton(cls);
+        if (name == "GuiLabel")
+            return cls == Class::TextLabel || cls == Class::ImageLabel;
         if (name == "UIComponent")
-            return cls == Class::UICorner;
+            return isModifier(cls);
+        if (name == "UILayout" || name == "UIGridStyleLayout")
+            return cls == Class::UIListLayout;
         return false;
     }
 

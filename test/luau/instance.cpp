@@ -524,3 +524,287 @@ TEST(GuiPointer, HiddenAndDestroyedButtonsDoNotReceiveInput) {
 
     EXPECT_THAT(Fixture::pump(), testing::Not(HasSubstr("enter")));
 }
+
+TEST(UiModifiers, NewSetsDefaults) {
+    Fixture f;
+    std::string out = f.run(R"(
+        local l = Instance.new("UIListLayout")
+        print(l.FillDirection, tostring(l.Padding), l.HorizontalAlignment, l.VerticalAlignment, l.SortOrder)
+        local p = Instance.new("UIPadding")
+        print(tostring(p.PaddingTop), tostring(p.PaddingBottom), tostring(p.PaddingLeft), tostring(p.PaddingRight))
+        local s = Instance.new("UIStroke")
+        print(tostring(s.Color), s.Thickness, s.Transparency, s.Enabled)
+        local fr = Instance.new("Frame")
+        print(fr.LayoutOrder, fr.ClipsDescendants)
+        local img = Instance.new("ImageLabel")
+        print(img.Image == "", tostring(img.ImageColor3), img.ImageTransparency, tostring(img.Size))
+        print("wrapped", Instance.new("TextLabel").TextWrapped)
+        print(l:IsA("UIComponent"), l:IsA("UILayout"), s:IsA("UIComponent"), p:IsA("GuiObject"))
+        local ib = Instance.new("ImageButton")
+        print(ib:IsA("GuiButton"), ib:IsA("GuiObject"), img:IsA("GuiLabel"), img:IsA("GuiButton"))
+    )");
+    EXPECT_THAT(out, HasSubstr("Vertical\t0, 0\tLeft\tTop\tLayoutOrder"));
+    EXPECT_THAT(out, HasSubstr("0, 0\t0, 0\t0, 0\t0, 0"));
+    EXPECT_THAT(out, HasSubstr("0, 0, 0\t1\t0\ttrue"));
+    EXPECT_THAT(out, HasSubstr("0\tfalse"));
+    EXPECT_THAT(out, HasSubstr("true\t1, 1, 1\t0\t{0, 100}, {0, 100}"));
+    EXPECT_THAT(out, HasSubstr("wrapped\tfalse"));
+    EXPECT_THAT(out, HasSubstr("true\ttrue\ttrue\tfalse"));
+}
+
+TEST(UiModifiers, ModifiersWriteParentNode) {
+    Fixture f;
+    f.run(kSample);
+    f.run(R"(
+        list = Instance.new("UIListLayout")
+        list.FillDirection = "Horizontal"
+        list.Padding = UDim.new(0, 4)
+        list.HorizontalAlignment = "Center"
+        list.VerticalAlignment = "Bottom"
+        list.SortOrder = "Custom"
+        list.Parent = panel
+        pad = Instance.new("UIPadding", panel)
+        pad.PaddingLeft = UDim.new(0.5, 2)
+        stroke = Instance.new("UIStroke", panel)
+        stroke.Color = Color3.new(1, 0, 0)
+        stroke.Thickness = 3
+        stroke.Transparency = 0.5
+    )");
+    ui::NodeId panel = f.tree().children(f.tree().roots()[0])[0];
+    const ui::Node& n = f.tree().node(panel);
+    ASSERT_TRUE(n.listLayout.has_value());
+    EXPECT_EQ(n.listLayout->direction, ui::FillDirection::Horizontal);
+    EXPECT_EQ(n.listLayout->padding, (ui::UDim{0, 4}));
+    EXPECT_EQ(n.listLayout->alignX, ui::AlignX::Center);
+    EXPECT_EQ(n.listLayout->alignY, ui::AlignY::Bottom);
+    EXPECT_EQ(n.listLayout->sortOrder, ui::SortOrder::Custom);
+    EXPECT_EQ(n.padding.left, (ui::UDim{0.5f, 2}));
+    ASSERT_TRUE(n.stroke.has_value());
+    EXPECT_EQ(n.stroke->color, (ui::Color{1, 0, 0}));
+    EXPECT_FLOAT_EQ(n.stroke->thickness, 3);
+    EXPECT_FLOAT_EQ(n.stroke->transparency, 0.5f);
+
+    f.run("stroke.Enabled = false");
+    EXPECT_FALSE(f.tree().node(panel).stroke.has_value());
+    f.run("stroke.Enabled = true");
+    EXPECT_TRUE(f.tree().node(panel).stroke.has_value());
+
+    f.run("list.Parent = nil pad:Destroy() stroke.Parent = button");
+    EXPECT_FALSE(f.tree().node(panel).listLayout.has_value());
+    EXPECT_EQ(f.tree().node(panel).padding, (ui::Padding{}));
+    EXPECT_FALSE(f.tree().node(panel).stroke.has_value());
+    ui::NodeId button = f.tree().children(panel)[0];
+    EXPECT_TRUE(f.tree().node(button).stroke.has_value());
+}
+
+TEST(UiModifiers, FirstModifierOfEachKindWins) {
+    Fixture f;
+    f.run(kSample);
+    f.run(R"(
+        a = Instance.new("UIStroke", panel)
+        a.Thickness = 2
+        b = Instance.new("UIStroke", panel)
+        b.Thickness = 5
+    )");
+    ui::NodeId panel = f.tree().children(f.tree().roots()[0])[0];
+    EXPECT_FLOAT_EQ(f.tree().node(panel).stroke->thickness, 2);
+    f.run("b.Thickness = 7");
+    EXPECT_FLOAT_EQ(f.tree().node(panel).stroke->thickness, 2);
+    f.run("a:Destroy()");
+    EXPECT_FLOAT_EQ(f.tree().node(panel).stroke->thickness, 7);
+}
+
+TEST(UiModifiers, ListLayoutPlacesChildrenAndReportsContentSize) {
+    Fixture f;
+    f.run(kSample);
+    f.run(R"(
+        list = Instance.new("UIListLayout")
+        list.Padding = UDim.new(0, 5)
+        list.Parent = panel
+        second = Instance.new("Frame")
+        second.Size = UDim2.fromOffset(20, 10)
+        second.LayoutOrder = -1
+        second.Parent = panel
+    )");
+    f.layout();
+    std::string out = f.run(R"(
+        print(tostring(second.AbsolutePosition), tostring(button.AbsolutePosition))
+        print(tostring(list.AbsoluteContentSize))
+        print("lone", tostring(Instance.new("UIListLayout").AbsoluteContentSize))
+    )");
+    EXPECT_THAT(out, HasSubstr("280, 240\t280, 255"));
+    EXPECT_THAT(out, HasSubstr("100, 55"));
+    EXPECT_THAT(out, HasSubstr("lone\t0, 0"));
+}
+
+TEST(UiModifiers, ChangedFiresOncePerRealChange) {
+    Fixture f;
+    f.run(kSample);
+    f.run(R"(
+        stroke = Instance.new("UIStroke", panel)
+        stroke.Changed:Connect(function(p) print("stroke", p) end)
+        panel.Changed:Connect(function(p) print("panel", p) end)
+        stroke.Thickness = 2
+        stroke.Thickness = 2
+        stroke.Color = Color3.new(0, 0, 0)
+        panel.LayoutOrder = 3
+        panel.ClipsDescendants = true
+        panel.ClipsDescendants = true
+    )");
+    std::string out = Fixture::pump();
+    EXPECT_THAT(out, testing::Not(HasSubstr("stroke\tColor")));
+    EXPECT_THAT(out, HasSubstr("panel\tLayoutOrder"));
+    auto count = [&](const std::string& s) {
+        std::size_t n = 0;
+        for (std::size_t at = out.find(s); at != std::string::npos;
+             at = out.find(s, at + 1))
+            n++;
+        return n;
+    };
+    EXPECT_EQ(count("stroke\tThickness"), 1u);
+    EXPECT_EQ(count("panel\tClipsDescendants"), 1u);
+}
+
+TEST(UiModifiers, ValidationErrors) {
+    Fixture f;
+    f.run(kSample);
+    EXPECT_THAT(f.error("Instance.new('UIListLayout').FillDirection = 'Diagonal'"), HasSubstr("FillDirection must be"));
+    EXPECT_THAT(f.error("Instance.new('UIListLayout').HorizontalAlignment = 'Top'"), HasSubstr("HorizontalAlignment must be"));
+    EXPECT_THAT(f.error("Instance.new('UIListLayout').VerticalAlignment = 'Left'"), HasSubstr("VerticalAlignment must be"));
+    EXPECT_THAT(f.error("Instance.new('UIListLayout').SortOrder = 'Name'"), HasSubstr("SortOrder must be"));
+    EXPECT_THAT(f.error("Instance.new('UIListLayout').AbsoluteContentSize = Vector2.new()"), HasSubstr("read-only"));
+    EXPECT_THAT(f.error("Instance.new('UIStroke').Thickness = -1"), HasSubstr("Thickness must be"));
+    EXPECT_THAT(f.error("Instance.new('UIStroke').Thickness = 0/0"), HasSubstr("Thickness must be"));
+    EXPECT_THAT(f.error("Instance.new('UIPadding').PaddingTop = 4"), HasSubstr("UDim"));
+    EXPECT_THAT(f.error("panel.LayoutOrder = 1.5"), HasSubstr("LayoutOrder must be an integer"));
+    EXPECT_THAT(f.error("panel.ClipsDescendants = 1"), HasSubstr("boolean"));
+    EXPECT_THAT(f.error("print(panel.Image)"), HasSubstr("not a valid member of Frame"));
+    EXPECT_THAT(f.error("print(panel.TextWrapped)"), HasSubstr("not a valid member of Frame"));
+    EXPECT_THAT(f.error("print(Instance.new('UIStroke').CornerRadius)"), HasSubstr("not a valid member of UIStroke"));
+    EXPECT_THAT(f.error("Instance.new('Frame').Parent = Instance.new('UIPadding')"), HasSubstr("cannot have children"));
+    EXPECT_THAT(f.error("Instance.new('UIStroke').Parent = Window"), HasSubstr("only a ScreenGui"));
+}
+
+TEST(UiModifiers, LowLevelCannotWriteModifierOrNewProperties) {
+    Fixture f;
+    f.run(kSample);
+    f.run("stroke = Instance.new('UIStroke', panel)");
+
+    luau::Environment low(*f.main, luau::SecurityType::eNone);
+    luau::sandbox(low);
+    for (const char* name : {"panel", "stroke"}) {
+        lua_getglobal(**f.holder, name);
+        lua_xmove(**f.holder, *low, 1);
+        lua_setglobal(*low, name);
+    }
+    auto run = [&](const std::string& src) -> std::string {
+        try {
+            return Fixture::runIn(*low, src);
+        } catch (const std::exception& e) {
+            return e.what();
+        }
+    };
+    EXPECT_THAT(run("stroke.Thickness = 4"), HasSubstr("Cannot write property 'Thickness'"));
+    EXPECT_THAT(run("panel.ClipsDescendants = true"), HasSubstr("Cannot write property"));
+    EXPECT_THAT(run("Instance.new('UIListLayout')"), HasSubstr("Cannot access"));
+    EXPECT_THAT(run("print(stroke.Thickness, panel.LayoutOrder)"), HasSubstr("1\t0"));
+}
+
+TEST(UiModifiers, DestroyedModifierIsLocked) {
+    Fixture f;
+    f.run(kSample);
+    f.run("pad = Instance.new('UIPadding', panel) pad.PaddingTop = UDim.new(0, 9) pad:Destroy()");
+    EXPECT_THAT(f.error("print(pad.PaddingTop)"), HasSubstr("UIPadding 'UIPadding' has been destroyed"));
+    EXPECT_THAT(f.error("pad.PaddingTop = UDim.new()"), HasSubstr("has been destroyed"));
+    ui::NodeId panel = f.tree().children(f.tree().roots()[0])[0];
+    EXPECT_EQ(f.tree().node(panel).padding, (ui::Padding{}));
+}
+
+TEST(UiModifiers, CloneCopiesModifiersAndNewProperties) {
+    Fixture f;
+    f.run(kSample);
+    std::string out = f.run(R"(
+        local s = Instance.new("UIStroke", panel)
+        s.Thickness = 4
+        local l = Instance.new("UIListLayout", panel)
+        l.FillDirection = "Horizontal"
+        local p = Instance.new("UIPadding", panel)
+        p.PaddingRight = UDim.new(0, 6)
+        panel.ClipsDescendants = true
+        panel.LayoutOrder = 8
+        local copy = panel:Clone()
+        print(copy.ClipsDescendants, copy.LayoutOrder)
+        print(copy:FindFirstChild("UIStroke").Thickness, copy:FindFirstChild("UIListLayout").FillDirection)
+        print(tostring(copy:FindFirstChild("UIPadding").PaddingRight))
+        copy.Parent = gui
+    )");
+    EXPECT_THAT(out, HasSubstr("true\t8"));
+    EXPECT_THAT(out, HasSubstr("4\tHorizontal"));
+    EXPECT_THAT(out, HasSubstr("0, 6"));
+    ui::NodeId root = f.tree().roots()[0];
+    ASSERT_EQ(f.tree().children(root).size(), 2u);
+    const ui::Node& copy = f.tree().node(f.tree().children(root)[1]);
+    EXPECT_TRUE(copy.clipsDescendants);
+    ASSERT_TRUE(copy.stroke.has_value());
+    EXPECT_FLOAT_EQ(copy.stroke->thickness, 4);
+    ASSERT_TRUE(copy.listLayout.has_value());
+    EXPECT_EQ(copy.listLayout->direction, ui::FillDirection::Horizontal);
+    EXPECT_EQ(copy.padding.right, (ui::UDim{0, 6}));
+}
+
+TEST(UiImage, PropertiesReachTree) {
+    Fixture f;
+    f.run(kSample);
+    f.run(R"(
+        img = Instance.new("ImageLabel", panel)
+        img.Image = "asset/icon.png"
+        img.ImageColor3 = Color3.new(1, 0.5, 0)
+        img.ImageTransparency = 0.25
+        label = Instance.new("TextLabel", panel)
+        label.TextWrapped = true
+    )");
+    ui::NodeId panel = f.tree().children(f.tree().roots()[0])[0];
+    auto kids = f.tree().children(panel);
+    ASSERT_EQ(kids.size(), 3u);
+    EXPECT_EQ(f.tree().kind(kids[1]), ui::Kind::Image);
+    const ui::Node& img = f.tree().node(kids[1]);
+    EXPECT_EQ(img.image, "asset/icon.png");
+    EXPECT_EQ(img.imageColor, (ui::Color{1, 0.5f, 0}));
+    EXPECT_FLOAT_EQ(img.imageTransparency, 0.25f);
+    EXPECT_TRUE(f.tree().node(kids[2]).textWrapped);
+}
+
+TEST(GuiPointer, ImageButtonReceivesClicks) {
+    Fixture f;
+    f.run(kSample);
+    f.run(R"(
+        ib = Instance.new("ImageButton")
+        ib.Size = UDim2.fromOffset(50, 50)
+        ib.Position = UDim2.fromOffset(100, 0)
+        ib.Parent = panel
+        ib.MouseButton1Click:Connect(function() print("image click") end)
+        ib.MouseEnter:Connect(function() print("image enter") end)
+    )");
+    f.layout();
+    luau::object::guiPointerMoved(f.window, 390, 250);
+    luau::object::guiPointerButton(f.window, 390, 250, true);
+    luau::object::guiPointerButton(f.window, 390, 250, false);
+    std::string out = Fixture::pump();
+    EXPECT_THAT(out, HasSubstr("image enter"));
+    EXPECT_THAT(out, HasSubstr("image click"));
+}
+
+TEST(GuiPointer, ClipsDescendantsBlocksHitsOutsideParent) {
+    Fixture f;
+    f.run(kSample);
+    f.run(R"(
+        button.Position = UDim2.fromOffset(200, 100)
+        button.MouseEnter:Connect(function() print("enter") end)
+        panel.ClipsDescendants = true
+    )");
+    f.layout();
+    luau::object::guiPointerMoved(f.window, 530, 350);
+    EXPECT_THAT(Fixture::pump(), testing::Not(HasSubstr("enter")));
+    luau::object::guiPointerMoved(f.window, 490, 345);
+    EXPECT_THAT(Fixture::pump(), HasSubstr("enter"));
+}

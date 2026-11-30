@@ -282,6 +282,8 @@ declare extern type GuiObject extends Instance with
     ZIndex: number
     AbsolutePosition: Vector2
     AbsoluteSize: Vector2
+    LayoutOrder: number
+    ClipsDescendants: boolean
 end
 
 declare extern type Frame extends GuiObject with
@@ -294,6 +296,7 @@ declare extern type TextLabel extends GuiObject with
     TextSize: number
     TextXAlignment: TextXAlignment
     TextYAlignment: TextYAlignment
+    TextWrapped: boolean
 end
 
 declare extern type TextButton extends GuiObject with
@@ -303,6 +306,27 @@ declare extern type TextButton extends GuiObject with
     TextSize: number
     TextXAlignment: TextXAlignment
     TextYAlignment: TextYAlignment
+    TextWrapped: boolean
+
+    MouseButton1Click: Event<>
+    MouseButton1Down: Event<number, number>
+    MouseButton1Up: Event<number, number>
+    MouseEnter: Event<number, number>
+    MouseLeave: Event<number, number>
+    Activated: Event<>
+end
+
+-- Image는 콘텐츠 루트 기준 PNG 경로
+declare extern type ImageLabel extends GuiObject with
+    Image: string
+    ImageColor3: Color3
+    ImageTransparency: number
+end
+
+declare extern type ImageButton extends GuiObject with
+    Image: string
+    ImageColor3: Color3
+    ImageTransparency: number
 
     MouseButton1Click: Event<>
     MouseButton1Down: Event<number, number>
@@ -314,6 +338,29 @@ end
 
 declare extern type UICorner extends Instance with
     CornerRadius: UDim
+end
+
+declare extern type UIListLayout extends Instance with
+    FillDirection: "Horizontal" | "Vertical"
+    Padding: UDim
+    HorizontalAlignment: TextXAlignment
+    VerticalAlignment: TextYAlignment
+    SortOrder: "LayoutOrder" | "Custom"
+    AbsoluteContentSize: Vector2
+end
+
+declare extern type UIPadding extends Instance with
+    PaddingTop: UDim
+    PaddingBottom: UDim
+    PaddingLeft: UDim
+    PaddingRight: UDim
+end
+
+declare extern type UIStroke extends Instance with
+    Color: Color3
+    Thickness: number
+    Transparency: number
+    Enabled: boolean
 end
 
 -- 네이티브 대화상자 (docs/luau.md#대화상자)
@@ -352,7 +399,12 @@ declare Instance: {
         & ((className: "Frame", parent: Instance?) -> Frame)
         & ((className: "TextLabel", parent: Instance?) -> TextLabel)
         & ((className: "TextButton", parent: Instance?) -> TextButton)
+        & ((className: "ImageLabel", parent: Instance?) -> ImageLabel)
+        & ((className: "ImageButton", parent: Instance?) -> ImageButton)
         & ((className: "UICorner", parent: Instance?) -> UICorner)
+        & ((className: "UIListLayout", parent: Instance?) -> UIListLayout)
+        & ((className: "UIPadding", parent: Instance?) -> UIPadding)
+        & ((className: "UIStroke", parent: Instance?) -> UIStroke)
         & ((className: "FileDialog", parent: Window?) -> FileDialog)
         & ((className: "MessageDialog", parent: Window?) -> MessageDialog),
 }
