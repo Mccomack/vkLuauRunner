@@ -44,11 +44,15 @@ export namespace content {
     void reset();
 
     const fs::path& root();
+
+    // init에 받은 명령줄 인자 (프로그램 이름 제외)
+    const std::vector<std::string>& args();
 }
 
 namespace {
     fs::path gRoot;
     bool gInitialized = false;
+    std::vector<std::string> gArgs;
 
     fs::path explicitDir(const fs::path& p) {
         std::error_code ec;
@@ -163,14 +167,20 @@ void content::init(int argc, char** argv) {
     s.fallback = os::appPath;
 
     gRoot = locate(s);
+    gArgs.assign(args.begin(), args.end());
     gInitialized = true;
 }
 
 void content::reset() {
     gInitialized = false;
     gRoot.clear();
+    gArgs.clear();
 }
 
 const fs::path& content::root() {
     return gInitialized ? gRoot : os::appPath;
+}
+
+const std::vector<std::string>& content::args() {
+    return gArgs;
 }

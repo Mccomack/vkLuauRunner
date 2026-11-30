@@ -10,8 +10,10 @@ import content;
 import graphic;
 import frameDriver;
 import luauWindowImpl;
+import luauAppImpl;
 import input;
 import luau;
+import menu;
 
 import osinfo;
 import logger;
@@ -21,6 +23,11 @@ import std;
 
 export namespace app {
     class app;
+
+    // 창이 열린 적 있으면 마지막 창과 함께 끝냄. 없으면 예약 작업을 기다림
+    bool shouldExit(bool liveWindow, bool everHadWindow, bool pendingTasks) {
+        return !liveWindow && (everHadWindow || !pendingTasks);
+    }
 }
 
 class app::app {
@@ -29,15 +36,92 @@ class app::app {
     static void beforeRender(app& obj);
     static void afterRender(app& obj);
 
-    Window mainWindow;
+    // 모든 창보다 먼저 만들고 나중에 해제
+    struct Video {
+        Video() { Window::initVideo(); }
+        ~Video() { Window::quitVideo(); }
+    } video;
+
     graphic::app renderer;
     input::handler inputHandler;
 
     FrameDriver frameDriver{[this] { drawOne(); }};
 
-    LuauWindowImpl luauWindow{mainWindow, frameDriver};
-    // luaState보다 먼저 선언 (종료 훅)
-    luau::object::WindowObject windowObject{luauWindow};
+    bool everHadWindow = false;
+
+    // entries보다 오래 살아야 함
+    std::unique_ptr<menu::Backend> menus;
+
+    // 창은 전부 스크립트가 만듦. 닫힌 창의 객체는 State가 끝날 때까지 남김:
+    // 스크립트가 핸들을 쥐고 있음. luaState보다 먼저 선언 (종료 훅)
+    struct Entry {
+        std::unique_ptr<Window> window;
+        graphic::app::TargetId target;
+        LuauWindowImpl impl;
+        luau::object::WindowObject object;
+        SDL_WindowID id;
+        bool closing = false;
+
+        Entry(
+            std::unique_ptr<Window> win,
+            graphic::app::TargetId targetId,
+            FrameDriver& frames,
+            input::handler& inputs,
+            menu::Backend& menuBackend
+        )
+            : window(std::move(win)),
+              target(targetId),
+              impl(*window, frames, inputs, menuBackend),
+              object(impl),
+              id(SDL_GetWindowID(*window)) {}
+    };
+    std::list<Entry> entries;
+    // 크기 변경 감시자(OS 스레드)가 읽음
+    std::mutex entriesMutex;
+
+    // 락을 잡은 채로 f(Window&, WindowObject&) 호출. f 안에서 스크립트를 부르지 말 것
+    template <typename F>
+    bool withWindow(SDL_WindowID id, F&& f) {
+        std::scoped_lock lock(entriesMutex);
+
+        for (Entry& s : entries) {
+            if (s.window && s.id == id) {
+                f(*s.window, s.object);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // 스크립트를 부를 수 있는 핸들러용: 창 포인터만 락 안에서 찾고 락 밖에서 호출.
+    // 파괴는 메인 스레드의 reapClosed에서만 일어나서 안전
+    template <typename F>
+    void dispatch(SDL_WindowID id, F&& f) {
+        Window* win = nullptr;
+        luau::object::WindowObject* obj = nullptr;
+        withWindow(id, [&](Window& w, auto& o) {
+            win = &w;
+            obj = &o;
+        });
+        if (win)
+            f(*win, *obj);
+    }
+
+    luau::object::WindowObject& createWindow(
+        const luau::object::WindowObject::Spec& spec
+    );
+    void reapClosed();
+    void onMenuClick(SDL_WindowID window, int tag);
+    void drawOverlays();
+    bool hasLiveWindow();
+    void requestCloseAll(bool force = false);
+    void forceCloseAll() { requestCloseAll(true); }
+
+    bool quitRequested = false;
+    LuauAppImpl appImpl{[this] { quitRequested = true; }};
+    luau::object::AppObject appObject{appImpl};
+    std::chrono::steady_clock::time_point lastTick =
+        std::chrono::steady_clock::now();
 
     // scripts 먼저, luaState 나중에 해제
     luau::State luaState{luau::SecurityType::eDefault};
@@ -51,10 +135,20 @@ class app::app {
     void drawOne();
 
    public:
-    explicit app(const content::Manifest& manifest)
-        : renderer(mainWindow),
-          inputHandler(mainWindow) {
+    // menuBackend는 OS별 구현(platform/). 없으면 메뉴를 쓸 수 없음
+    explicit app(
+        const content::Manifest& manifest,
+        std::unique_ptr<menu::Backend> menuBackend = nullptr
+    )
+        : menus(
+              menuBackend ? std::move(menuBackend)
+                          : std::make_unique<menu::NullBackend>()
+          ) {
         frameDriver.setFpsLimit(Config::getInstance().Get<int>("fpsLimit", 60));
+
+        menus->setTextMeasure([this](std::string_view text, float size) {
+            return renderer.measureText(text, size).x;
+        });
 
         SDL_AddEventWatch(resizingEventWatcher, this);
         frameDriver.start();
@@ -62,9 +156,12 @@ class app::app {
         luau::global::registerDefaultFunctions(*luaState);
         luau::library::registerDefaultLibraries(*luaState);
         luau::object::registerDefaultObjects(*luaState);
+        luau::registerObject(*luaState, appObject.info());
 
-        windowObject.setOnClose([this] { quit = true; });
-        luau::registerObject(*luaState, windowObject.info());
+        luau::object::WindowObject::registerLibrary(*luaState);
+        luau::object::WindowObject::setFactory([this](const auto& spec) -> auto& {
+            return createWindow(spec);
+        });
         luau::sandbox(luaState);
 
         scripts.reserve(1);
@@ -93,6 +190,12 @@ class app::app {
     ~app() {
         frameDriver.stop();
 
+        luau::object::WindowObject::setFactory({});
+
+        for (Entry& s : entries)
+            if (s.window)
+                renderer.removeTarget(s.target);
+
         SDL_RemoveEventWatch(resizingEventWatcher, this);
     }
 
@@ -104,40 +207,153 @@ class app::app {
     void run();
 };
 
+luau::object::WindowObject& app::app::createWindow(
+    const luau::object::WindowObject::Spec& spec
+) {
+    auto win = std::make_unique<Window>(spec.width, spec.height);
+    win->setTitle(spec.title);
+
+    graphic::app::TargetId target = renderer.addTarget(*win);
+
+    std::scoped_lock lock(entriesMutex);
+    Entry& s = entries.emplace_back(
+        std::move(win), target, frameDriver, inputHandler, *menus
+    );
+    s.object.setOnClose([&s] { s.closing = true; });
+    everHadWindow = true;
+
+    return s.object;
+}
+
+void app::app::onMenuClick(SDL_WindowID window, int tag) {
+    LuauWindowImpl* impl = nullptr;
+    luau::object::WindowObject* obj = nullptr;
+    {
+        std::scoped_lock lock(entriesMutex);
+        for (Entry& s : entries)
+            if (s.window && s.id == window) {
+                impl = &s.impl;
+                obj = &s.object;
+            }
+    }
+    if (!impl)
+        return;
+
+    if (auto click = impl->onMenuClick(tag))
+        obj->notifyMenuClicked(click->id, click->checked);
+}
+
+namespace {
+    // 스왑체인이 sRGB라 셰이더 출력은 선형 값이어야 함. 테마 색은 sRGB로 정함
+    float srgbToLinear(float c) {
+        return c <= 0.04045f ? c / 12.92f
+                             : std::pow((c + 0.055f) / 1.055f, 2.4f);
+    }
+}
+
+// 창마다 FPS 글자와 메뉴를 그림. 직접 그리는 메뉴 백엔드만 도형을 내놓고,
+// 논리 좌표를 swapchain 픽셀로 바꿈. 메뉴가 덮는 만큼 FPS 글자를 내림
+void app::app::drawOverlays() {
+    std::vector<menu::DrawCommand> commands;
+    const std::string fpsText = std::format("vkLuauRunner\nFPS: {}", fps);
+
+    std::scoped_lock lock(entriesMutex);
+    for (Entry& entry : entries) {
+        if (!entry.window || entry.closing)
+            continue;
+
+        float density = SDL_GetWindowPixelDensity(*entry.window);
+        float inset = menus->topInset(*entry.window);
+
+        renderer.drawText(
+            entry.target,
+            fpsText,
+            glm::vec2(16.0f * density, (16.0f + inset) * density),
+            24.0f * density,
+            glm::vec4(1.0f)
+        );
+
+        commands.clear();
+        menus->collectDraw(*entry.window, commands);
+
+        for (const menu::DrawCommand& c : commands) {
+            glm::vec4 color(
+                srgbToLinear(c.color.r),
+                srgbToLinear(c.color.g),
+                srgbToLinear(c.color.b),
+                c.color.a
+            );
+            glm::vec2 pos(c.rect.x * density, c.rect.y * density);
+
+            if (c.kind == menu::DrawCommand::Kind::Rect)
+                renderer.drawRect(
+                    entry.target,
+                    pos,
+                    glm::vec2(c.rect.w * density, c.rect.h * density),
+                    color
+                );
+            else
+                renderer.drawText(
+                    entry.target, c.text, pos, c.textSize * density, color
+                );
+        }
+    }
+}
+
+void app::app::reapClosed() {
+    for (Entry& s : entries) {
+        if (!s.closing || !s.window)
+            continue;
+
+        renderer.removeTarget(s.target);
+        s.impl.detach();
+
+        std::scoped_lock lock(entriesMutex);
+        s.window.reset();
+    }
+}
+
+bool app::app::hasLiveWindow() {
+    std::scoped_lock lock(entriesMutex);
+
+    return std::ranges::any_of(entries, [](const Entry& s) {
+        return s.window != nullptr;
+    });
+}
+
+// requestClose가 스크립트를 부를 수 있어서 락 밖에서 호출
+void app::app::requestCloseAll(bool force) {
+    std::vector<luau::object::WindowObject*> live;
+    {
+        std::scoped_lock lock(entriesMutex);
+        for (Entry& s : entries)
+            if (s.window)
+                live.push_back(&s.object);
+    }
+
+    for (auto* obj : live)
+        obj->requestClose(force);
+}
+
 void app::app::drawOne() {
     fpsFrames++;
     auto now = std::chrono::steady_clock::now();
     if (now - fpsStart >= std::chrono::seconds(1)) {
         fps = fpsFrames;
+        appImpl.currentFps = fps;
         Logger::Logf(Logger::Level::Trace, "FPS {}", fps);
         fpsFrames = 0;
         fpsStart = now;
     }
 
     renderer.clearText();
-    renderer.drawText(
-        std::format("vkLuauRunner\nFPS: {}", fps),
-        glm::vec2(16.0f, 16.0f),
-        24.0f,
-        glm::vec4(1.0f, 1.0f, 1.0f, 1.0f)
-    );
+    drawOverlays();
 
     renderer.drawFrame();
 }
 
 void app::app::beforeRender(app& obj) {
     // TODO: impl
-    // input handle
-    // 구스범스바보 factos 👀
-
-    static input::Status beforeStatus = input::Status::eNone;
-    input::Status status = obj.inputHandler.getKeyStatus(input::keyboard::W);
-
-    if (status == beforeStatus)
-        return;
-
-    beforeStatus = status;
-    Logger::Log(status == input::Status::ePress ? "press" : "not press");
 }
 
 void app::app::afterRender(app& obj) {
@@ -149,10 +365,12 @@ bool app::app::resizingEventWatcher(void* userdata, SDL_Event* e) {
 
     switch (e->type) {
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: {
-            if (e->window.windowID != SDL_GetWindowID(self->mainWindow))
+            bool found =
+                self->withWindow(e->window.windowID, [&](Window& win, auto&) {
+                    win.setPixelSize(e->window.data1, e->window.data2);
+                });
+            if (!found)
                 break;
-
-            self->mainWindow.setPixelSize(e->window.data1, e->window.data2);
 
             Logger::Logf(
                 Logger::Level::Trace,
@@ -164,7 +382,9 @@ bool app::app::resizingEventWatcher(void* userdata, SDL_Event* e) {
             break;
         }
         case SDL_EVENT_WINDOW_RESIZED:
-            self->mainWindow.setFinalSize(e->window.data1, e->window.data2);
+            self->withWindow(e->window.windowID, [&](Window& win, auto&) {
+                win.setFinalSize(e->window.data1, e->window.data2);
+            });
             break;
     }
 
@@ -179,42 +399,165 @@ void app::app::run() {
 
         luau::TaskScheduler::getInstance().drain();
 
+        // 직전 프레임의 눌림과 뗌 표시를 지우고 이번 이벤트를 모음
+        inputHandler.beginFrame();
         while (SDL_PollEvent(&e)) {
+            // 직접 그리는 메뉴가 쓴 입력은 스크립트와 입력 상태에 알리지 않음
+            if (menus->handleEvent(e))
+                continue;
+
+            inputHandler.process(e);
+
             switch (e.type) {
                 // SDL 자동 종료 대신 직접 처리 (BindOnClose 취소용)
                 case SDL_EVENT_QUIT:
+                    requestCloseAll();
+                    break;
                 case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-                    windowObject.requestClose();
+                    dispatch(e.window.windowID, [](Window&, auto& obj) {
+                        obj.requestClose();
+                    });
                     break;
                 case SDL_EVENT_WINDOW_RESIZED:
-                    mainWindow.setFinalSize(e.window.data1, e.window.data2);
-                    windowObject.notifyResized(e.window.data1, e.window.data2);
+                    dispatch(e.window.windowID, [&](Window& win, auto& obj) {
+                        win.setFinalSize(e.window.data1, e.window.data2);
+                        obj.notifyResized(e.window.data1, e.window.data2);
+                    });
                     break;
                 case SDL_EVENT_WINDOW_MOVED:
-                    windowObject.notifyMoved(e.window.data1, e.window.data2);
+                    dispatch(e.window.windowID, [&](Window&, auto& obj) {
+                        obj.notifyMoved(e.window.data1, e.window.data2);
+                    });
                     break;
                 case SDL_EVENT_WINDOW_FOCUS_GAINED:
-                    windowObject.notifyFocusChanged(true);
+                    dispatch(e.window.windowID, [&](Window& win, auto& obj) {
+                        menus->windowActivated(win);
+                        obj.notifyFocusChanged(true);
+                    });
                     break;
                 case SDL_EVENT_WINDOW_FOCUS_LOST:
-                    windowObject.notifyFocusChanged(false);
+                    dispatch(e.window.windowID, [](Window&, auto& obj) {
+                        obj.notifyFocusChanged(false);
+                    });
                     break;
                 case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-                    mainWindow.setPixelSize(e.window.data1, e.window.data2);
+                    dispatch(e.window.windowID, [&](Window& win, auto&) {
+                        win.setPixelSize(e.window.data1, e.window.data2);
+                    });
                     break;
                 case SDL_EVENT_WINDOW_MINIMIZED:
-                    mainWindow.setMinimizedFlag(true);
+                    dispatch(e.window.windowID, [](Window& win, auto&) {
+                        win.setMinimizedFlag(true);
+                    });
                     break;
                 case SDL_EVENT_WINDOW_RESTORED:
-                    mainWindow.setMinimizedFlag(false);
+                    dispatch(e.window.windowID, [](Window& win, auto&) {
+                        win.setMinimizedFlag(false);
+                    });
+                    break;
+                case SDL_EVENT_KEY_DOWN:
+                case SDL_EVENT_KEY_UP: {
+                    input::keyboard key = input::fromScancode(e.key.scancode);
+                    std::string mods = input::modifierNames(e.key.mod);
+                    dispatch(e.key.windowID, [&](Window&, auto& obj) {
+                        if (e.key.down)
+                            obj.notifyKeyDown(
+                                input::keyName(key), e.key.repeat, mods
+                            );
+                        else
+                            obj.notifyKeyUp(input::keyName(key), mods);
+                    });
+                    break;
+                }
+                case SDL_EVENT_TEXT_INPUT:
+                    dispatch(e.text.windowID, [&](Window&, auto& obj) {
+                        obj.notifyTextInput(e.text.text);
+                    });
+                    break;
+                case SDL_EVENT_MOUSE_MOTION:
+                    dispatch(e.motion.windowID, [&](Window&, auto& obj) {
+                        obj.notifyMouseMoved(
+                            e.motion.x, e.motion.y, e.motion.xrel, e.motion.yrel
+                        );
+                    });
+                    break;
+                case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                case SDL_EVENT_MOUSE_BUTTON_UP: {
+                    auto button = input::mouseButtonFromSDL(e.button.button);
+                    if (!button)
+                        break;
+                    dispatch(e.button.windowID, [&](Window&, auto& obj) {
+                        auto name = input::mouseButtonName(*button);
+                        if (e.button.down)
+                            obj.notifyMouseDown(name, e.button.x, e.button.y);
+                        else
+                            obj.notifyMouseUp(name, e.button.x, e.button.y);
+                    });
+                    break;
+                }
+                case SDL_EVENT_MOUSE_WHEEL: {
+                    // 방향이 뒤집힌 장치(자연 스크롤)도 SDL이 보정한 값
+                    float dx = e.wheel.x;
+                    float dy = e.wheel.y;
+                    dispatch(e.wheel.windowID, [&](Window&, auto& obj) {
+                        obj.notifyMouseWheel(dx, dy);
+                    });
+                    break;
+                }
+                case SDL_EVENT_WINDOW_MOUSE_ENTER:
+                    dispatch(e.window.windowID, [](Window&, auto& obj) {
+                        obj.notifyMouseEntered();
+                    });
+                    break;
+                case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+                    dispatch(e.window.windowID, [](Window&, auto& obj) {
+                        obj.notifyMouseLeft();
+                    });
+                    break;
+                case SDL_EVENT_SYSTEM_THEME_CHANGED:
+                    appObject.notifyThemeChanged(appImpl.theme());
+                    break;
+                case SDL_EVENT_DROP_FILE:
+                    if (e.drop.data)
+                        dispatch(e.drop.windowID, [&](Window&, auto& obj) {
+                            obj.notifyFileDropped(
+                                e.drop.data, e.drop.x, e.drop.y
+                            );
+                        });
                     break;
                 default:
+                    if (e.type == menu::eventType()) {
+                        onMenuClick(e.user.windowID, e.user.code);
+                        break;
+                    }
                     Logger::Debugf(
                         "SDL Event didn't handled. event type: {}", e.type
                     );
                     break;
             }
         }
+
+        auto tick = std::chrono::steady_clock::now();
+        appImpl.lastDelta =
+            std::chrono::duration<double>(tick - lastTick).count();
+        lastTick = tick;
+        appObject.notifyFrame(appImpl.lastDelta);
+
+        if (quitRequested) {
+            forceCloseAll();
+            quit = true;
+        }
+
+        reapClosed();
+
+        if (hasLiveWindow())
+            everHadWindow = true;
+        else if (shouldExit(
+                     false,
+                     everHadWindow,
+                     luau::TaskScheduler::getInstance().hasPending()
+                 ))
+            quit = true;
 
         frameDriver.waitForNextFrame();
         frameDriver.draw();

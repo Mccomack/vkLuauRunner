@@ -5,6 +5,7 @@ export module luau:library;
 export import :library.test;
 export import :library.test.luau;
 export import :library.task;
+export import :library.platform;
 import :common;
 
 import std;
@@ -21,4 +22,6 @@ export namespace luau::library {
 void luau::library::registerDefaultLibraries(lua_State* L) {
     for (const luau::libRegInfo* libInfo : kDefaultLibraries)
         luau::registerLibrary(L, *libInfo);
+
+    luau::library::registerPlatform(L, ::os::name);
 }

@@ -1,86 +1,59 @@
-print(
-    add(1, 2),
-    "asf"
-)
+require("./demo")
 
-print(security())
-print("im not gonna die")
+local first = Window.new("vkLuauRunner", 800, 600)
+local second = Window.new("Second window", 480, 320)
+second.X = first.X + first.Width + 20
+second.Y = first.Y
 
-printSecurityLevel()
+local secondOpen = true
 
-print("adadfafs")
+second.Resized:Connect(function(w, h)
+    print(`second resized: {w}x{h}`)
+end)
 
-print(
-    xpcall(
-        function(v1, v2)
-            assert(add(v1, v2) == -1, "asdf")
-        end,
-        function(...)
-            print(...)
-            return true
-        end,
-        2, 3
-    )
-)
+first.KeyDown:Connect(function(key, isRepeat)
+    if key == "Escape" and not isRepeat then
+        first:Close()
+    end
+end)
 
-print({
-    asdf = "asdf";
-    ["aagdf"] = "asdfd"
+first:SetMenu({
+    { Title = "File", Items = {
+        { Id = "new", Title = "New Window", Shortcut = "CmdOrCtrl+N" },
+        { Separator = true },
+        { Id = "close", Title = "Close", Shortcut = "CmdOrCtrl+W" },
+    }},
+    { Title = "View", Items = {
+        { Id = "grid", Title = "Show Grid", Check = true, Checked = true },
+    }},
 })
 
-print()
-print(nil)
+first.MenuClicked:Connect(function(id, checked)
+    if id == "close" then
+        first:Close()
+    else
+        print(`menu: {id} {checked}`)
+    end
+end)
 
-print(test.somemethod());
-print(getmetatable(test))
-print(test)
-print(table)
+first.MouseDown:Connect(function(button, x, y)
+    print(`{button} click at {x}, {y}`)
+end)
 
-print("나다 이 잡것들아. ")
-print(test.toMoneyFace("나다 이 잡것들아. "))
--- print(test.toMoneyFace())
-print(test.toMoneyFace(nil))
-print(test.toMoneyFace(12134))
+second.Closed:Connect(function()
+    secondOpen = false
+    print("second closed")
+end)
 
--- local function printTable(t: {[any]: any}, skipname: boolean, name: string, _tabs: number?)
---     local tabs = _tabs or 1
+first.Closed:Connect(function()
+    print("first closed")
+    if secondOpen then
+        second:Close()
+    end
+end)
 
---     local _str = ""
-
---     for _ = 0, tabs - 1, 1 do
---         _str ..= "\t"
---     end
-
---     print(`{_str}{if not skipname then `{name}: ` else ""}\{`)
-
---     for i, v in pairs(t) do
---         local str = ""
-
---         for _ = 0, tabs, 1 do
---             str ..= "\t"
---         end
-
---         if i == name then
---             str ..= `[{i}]: cycle`
---         else
---             if typeof(v) == "table" then
---                 printTable(v, false, i)
-
---                 continue
---             else
---                 str ..= `[{i}]: {v}\t{typeof(v)}`
---             end
---         end
-
-
---         print(str)
---     end
-
---     print(_str.."}")
--- end
-
--- print(_G)
-
--- printTable(_G, false, "_G", 0)
-
-print(printSecurityLevel())
+task.delay(10, function()
+    if secondOpen then
+        second:Close()
+    end
+end)

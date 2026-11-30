@@ -41,6 +41,8 @@ export namespace graphic::text {
         // 아틀라스 글리프 크기(px), 그릴 때 스케일
         static constexpr float BAKE_PIXEL_SIZE = 48.0f;
         static constexpr uint32_t ATLAS_SIZE = 1024;
+        // 오른쪽 아래 구석에 구운 단색 블록 한 변(px). 사각형 그리기에 씀
+        static constexpr uint32_t SOLID_SIZE = 4;
 
        private:
         struct Range {
@@ -79,6 +81,14 @@ export namespace graphic::text {
         ) const;
 
         glm::vec2 measure(std::string_view utf8, float pixelSize) const;
+
+        // pos: 좌상단 원점(px). 단색 블록을 늘려서 그림
+        static void layoutRect(
+            std::vector<TextVertex>& vertices,
+            glm::vec2 pos,
+            glm::vec2 size,
+            glm::vec4 color
+        );
     };
 
     class Renderer {
@@ -139,6 +149,9 @@ export namespace graphic::text {
         );
 
         glm::vec2 measure(std::string_view utf8, float pixelSize) const;
+
+        // 글자와 같은 목록에 쌓여서 그린 순서대로 겹침
+        void drawRect(glm::vec2 pos, glm::vec2 size, glm::vec4 color);
 
         void clear() { vertices.clear(); }
 
@@ -301,7 +314,30 @@ std::vector<unsigned char> graphic::text::GlyphAtlas::bakeAtlas(
 
     stbtt_PackEnd(&packContext);
 
+    for (uint32_t y = ATLAS_SIZE - SOLID_SIZE; y < ATLAS_SIZE; y++)
+        for (uint32_t x = ATLAS_SIZE - SOLID_SIZE; x < ATLAS_SIZE; x++)
+            pixels[y * ATLAS_SIZE + x] = 255;
+
     return pixels;
+}
+
+void graphic::text::GlyphAtlas::layoutRect(
+    std::vector<TextVertex>& vertices,
+    glm::vec2 pos,
+    glm::vec2 size,
+    glm::vec4 color
+) {
+    if (vertices.size() / 4 >= MAX_QUADS)
+        return;
+
+    // 블록 한가운데: 선형 보간이 가장자리 밖을 읽지 않음
+    const float c = (ATLAS_SIZE - SOLID_SIZE * 0.5f) / ATLAS_SIZE;
+    const glm::vec2 uv(c, c);
+
+    vertices.push_back({pos, uv, color});
+    vertices.push_back({pos + glm::vec2(size.x, 0.0f), uv, color});
+    vertices.push_back({pos + size, uv, color});
+    vertices.push_back({pos + glm::vec2(0.0f, size.y), uv, color});
 }
 
 void graphic::text::Renderer::createAtlasImage(
@@ -785,6 +821,14 @@ void graphic::text::Renderer::draw(
     glm::vec4 color
 ) {
     atlas.layout(vertices, utf8, pos, pixelSize, color);
+}
+
+void graphic::text::Renderer::drawRect(
+    glm::vec2 pos,
+    glm::vec2 size,
+    glm::vec4 color
+) {
+    GlyphAtlas::layoutRect(vertices, pos, size, color);
 }
 
 glm::vec2 graphic::text::Renderer::measure(

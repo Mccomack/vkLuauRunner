@@ -12,6 +12,8 @@ import app;
 import content;
 import vfs;
 import luau;
+import menu;
+import cocoaMenuBackend;
 
 namespace {
     Config& config = Config::getInstance();
@@ -43,7 +45,14 @@ int main(int argc, char** argv) {
         if (!manifest.name.empty())
             Logger::Logf("content: {} {}", manifest.name, manifest.version);
 
-        app::app app(manifest);
+        // 직접 그리는 메뉴를 macOS에서 시험할 때: VKLR_DRAWN_MENU=1
+        std::unique_ptr<menu::Backend> menuBackend;
+        if (std::getenv("VKLR_DRAWN_MENU"))
+            menuBackend = std::make_unique<menu::DrawnBackend>(true);
+        else
+            menuBackend = std::make_unique<CocoaMenuBackend>();
+
+        app::app app(manifest, std::move(menuBackend));
         app.run();
     } catch (const std::exception& e) {
         Logger::Log(e.what(), "Error");

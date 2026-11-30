@@ -35,7 +35,40 @@ export namespace graphic {
 }
 
 class graphic::app {
-    uint32_t currentFrame = 0;
+   public:
+    using TargetId = uint32_t;
+
+   private:
+    // 창 하나의 그리기 자원. surface가 맨 앞이라 맨 나중에 해제된다
+    struct Target {
+        Window* window = nullptr;
+        vk::raii::SurfaceKHR surface = nullptr;
+
+        vk::raii::SwapchainKHR swapChain = nullptr;
+        std::vector<vk::Image> swapChainImages;
+        vk::SurfaceFormatKHR swapChainSurfaceFormat;
+        vk::Extent2D swapChainExtent;
+        std::vector<vk::raii::ImageView> swapChainImageViews;
+
+        vk::raii::DescriptorPool descriptorPool = nullptr;
+        std::vector<vk::raii::DescriptorSet> descriptorSets;
+
+        std::vector<vk::raii::Buffer> uniformBuffers;
+        std::vector<vk::raii::DeviceMemory> uniformBufferMemories;
+        std::vector<void*> uniformBufferMapped;
+
+        std::vector<vk::raii::CommandBuffer> commandBuffers;
+
+        std::vector<vk::raii::Semaphore> imageAvaliableSemaphores;
+        std::vector<vk::raii::Semaphore> renderFinishedSemaphores;
+        std::vector<vk::raii::Fence> inFlightFences;
+        std::vector<vk::raii::Fence> presentFences;
+
+        std::optional<graphic::text::Renderer> textRenderer;
+
+        uint32_t currentFrame = 0;
+    };
+
     mutable std::mutex renderMutex;
 
     const std::vector<graphic::Vertex> vertices = {
@@ -49,7 +82,6 @@ class graphic::app {
 
     vk::raii::Context context;
     vk::raii::Instance instance = nullptr;
-    vk::raii::SurfaceKHR surface = nullptr;
 
     vk::raii::DebugUtilsMessengerEXT debugMessenger = nullptr;
 
@@ -58,53 +90,43 @@ class graphic::app {
     vk::raii::Queue graphicsQueue = nullptr;
     vk::raii::Queue presentQueue = nullptr;
 
-    vk::raii::SwapchainKHR swapChain = nullptr;
-    std::vector<vk::Image> swapChainImages;
-    vk::SurfaceFormatKHR swapChainSurfaceFormat;
-    vk::Extent2D swapChainExtent;
-    std::vector<vk::raii::ImageView> swapChainImageViews;
-
     vk::raii::DescriptorSetLayout descriptorSetLayout = nullptr;
-    vk::raii::DescriptorPool descriptorPool = nullptr;
-    std::vector<vk::raii::DescriptorSet> descriptorSets;
 
     vk::raii::PipelineLayout pipelineLayout = nullptr;
     vk::raii::Pipeline graphicsPipeline = nullptr;
+    vk::Format pipelineFormat = vk::Format::eUndefined;
+    // 첫 창이 생길 때 그 surface로 장치를 고름
+    bool deviceReady = false;
 
     vk::raii::CommandPool commandPool = nullptr;
 
     graphic::Buffer indexBuffers;
     graphic::Buffer vertexBuffers;
 
-    std::vector<vk::raii::Buffer> uniformBuffers;
-    std::vector<vk::raii::DeviceMemory> uniformBufferMemories;
-    std::vector<void*> uniformBufferMapped;
-
-    std::vector<vk::raii::CommandBuffer> commandBuffers;
-
-    std::vector<vk::raii::Semaphore> imageAvaliableSemaphores;
-    std::vector<vk::raii::Semaphore> renderFinishedSemaphores;
-    std::vector<vk::raii::Fence> inFlightFences;
-    std::vector<vk::raii::Fence> presentFences;
-
-    std::optional<graphic::text::Renderer> textRenderer;
+    // 해제가 인스턴스와 장치보다 먼저여야 해서 맨 아래에 선언
+    std::map<TargetId, std::unique_ptr<Target>> targets;
+    TargetId nextTargetId = 0;
 
     void createInstance();
 
-    void recreateSwapchain(bool forced = false);
+    void recreateSwapchain(Target& target, bool forced = false);
 
     void initVulkan();
+    void initDevice(const vk::raii::SurfaceKHR& firstSurface);
 
-    void cleanupSwapchain();
+    void initSwapchain(Target& target);
+    void initFrameResources(Target& target, bool withText);
+
+    void drawTarget(Target& target);
 
    public:
-    Window& window;
-
-    app(Window& window_)
-        : window(window_) {
-        initVulkan();
-    };
+    // Window::initVideo 뒤에 생성
+    app() { initVulkan(); };
     ~app() { cleanup(); };
+
+    // 창은 target이 살아 있는 동안 유지. 첫 창과 표면 형식이 다르면 예외
+    TargetId addTarget(Window& targetWindow);
+    void removeTarget(TargetId id);
 
     void drawFrame();
 
@@ -114,11 +136,22 @@ class graphic::app {
         float pixelSize,
         glm::vec4 color = glm::vec4(1.0f)
     );
+    // 한 창에만: 창별로 다른 내용(메뉴 등)을 그릴 때. 모르는 id는 무시
+    void drawText(
+        TargetId id,
+        std::string_view utf8,
+        glm::vec2 pos,
+        float pixelSize,
+        glm::vec4 color = glm::vec4(1.0f)
+    );
+    // 글자와 같은 목록에 쌓여서 그린 순서대로 겹침. 좌표는 swapchain 픽셀
+    void drawRect(TargetId id, glm::vec2 pos, glm::vec2 size, glm::vec4 color);
     void clearText();
     glm::vec2 measureText(std::string_view utf8, float pixelSize) const;
 
     void cleanup();
 };
+
 
 void graphic::app::createInstance() {
     if (validationLayer::enableValidationLayers &&
@@ -183,7 +216,7 @@ void graphic::app::createInstance() {
     std::vector<const char*> requiredExtensions;
 
     std::span<const char*> windowExtensions =
-        window.getRequiredInstanceExtensions();
+        Window::getRequiredInstanceExtensions();
 
     for (int i = 0; i < windowExtensions.size(); i++)
         requiredExtensions.push_back(windowExtensions[i]);
@@ -218,52 +251,48 @@ void graphic::app::createInstance() {
     instance = vk::raii::Instance(context, createInfo);
 }
 
-void graphic::app::recreateSwapchain(bool forced) {
-    if (window.isMinimizedFlagSet())
+
+void graphic::app::recreateSwapchain(Target& target, bool forced) {
+    Window& win = *target.window;
+
+    if (win.isMinimizedFlagSet())
         return;
 
     if (not forced) {
-        if (not window.isSizeChangedFlagSet())
+        if (not win.isSizeChangedFlagSet())
             return;
     }
 
-    window.resetSizeChangedFlag();
-
-    auto [width, height] = window.getPixelSize();
-    // while (width == 0 || height == 0) {
-    //     device.waitIdle();
-    //     std::tie(width, height) = window.getPixelSize();
-    // }
+    win.resetSizeChangedFlag();
 
     device.waitIdle();
 
-    cleanupSwapchain();
+    target.swapChainImageViews.clear();
 
     // oldSwapchain 인계 금지: 스케일링 사용 시 MoltenVK에서 화면이 검게 됨
-    swapChain = nullptr;
+    target.swapChain = nullptr;
     // 생성에 쓴 extent 그대로: currentExtent는 호출마다 달라질 수 있음
-    std::tie(swapChain, swapChainExtent) =
-        swapchain::createSwapChain(physicalDevice, device, surface, window);
+    std::tie(target.swapChain, target.swapChainExtent) =
+        swapchain::createSwapChain(
+            physicalDevice, device, target.surface, win
+        );
 
     SwapChainSupportDetails swapchainSupport =
-        querySwapChainSupport(physicalDevice, surface);
-    swapChainSurfaceFormat =
+        querySwapChainSupport(physicalDevice, target.surface);
+    target.swapChainSurfaceFormat =
         swapchain::chooseSwapSurfaceFormat(swapchainSupport.formats);
 
-    swapChainImages = swapchain::createImages(device, swapChain);
-    swapChainImageViews = swapchain::createImageViews(
-        device, swapChainImages, swapChainSurfaceFormat
+    target.swapChainImages =
+        swapchain::createImages(device, target.swapChain);
+    target.swapChainImageViews = swapchain::createImageViews(
+        device, target.swapChainImages, target.swapChainSurfaceFormat
     );
 
-    if (swapChainImages.size() != renderFinishedSemaphores.size()) {
-        // for (size_t i = 0; i < imageAvaliableSemaphores.size(); i++) {
-        //     vkDestroySemaphore(device, renderFinishedSemaphores[i], nullptr);
-        // }
+    if (target.swapChainImages.size() != target.renderFinishedSemaphores.size()) {
+        target.renderFinishedSemaphores.clear();
 
-        renderFinishedSemaphores.clear();
-
-        for (size_t i = 0; i < swapChainImages.size(); i++) {
-            renderFinishedSemaphores.push_back(
+        for (size_t i = 0; i < target.swapChainImages.size(); i++) {
+            target.renderFinishedSemaphores.push_back(
                 std::move(synchronization::craeteSemaphore(device))
             );
         }
@@ -273,46 +302,39 @@ void graphic::app::recreateSwapchain(bool forced) {
 void graphic::app::drawFrame() {
     std::scoped_lock lock(renderMutex);
 
-    if (window.isMinimizedFlagSet())
+    for (auto& [id, target] : targets)
+        drawTarget(*target);
+}
+
+void graphic::app::drawTarget(Target& target) {
+    Window& win = *target.window;
+    uint32_t& currentFrame = target.currentFrame;
+
+    if (win.isMinimizedFlagSet())
         return;
 
     {
         auto result = device.waitForFences(
-            *presentFences[currentFrame], vk::True, UINT64_MAX
+            *target.presentFences[currentFrame], vk::True, UINT64_MAX
         );
 
         if (result != vk::Result::eSuccess)
             throw std::runtime_error("cannot wait for fence(presentFence)");
     }
 
-    recreateSwapchain();
+    recreateSwapchain(target);
 
-    auto [result, imageIndex] = swapChain.acquireNextImage(
-        UINT64_MAX, *imageAvaliableSemaphores[currentFrame], nullptr
+    auto [result, imageIndex] = target.swapChain.acquireNextImage(
+        UINT64_MAX, *target.imageAvaliableSemaphores[currentFrame], nullptr
     );
     if (result == vk::Result::eErrorOutOfDateKHR) {
-        recreateSwapchain(true);
+        recreateSwapchain(target, true);
 
         return;
     } else if (
-        result == vk::Result::eSuboptimalKHR || window.isSizeChangedFlagSet()
+        result == vk::Result::eSuboptimalKHR || win.isSizeChangedFlagSet()
     ) {
-        // vk::PipelineStageFlags waitStage =
-        //     vk::PipelineStageFlagBits::eBottomOfPipe;
-        // vk::SubmitInfo submitInfo{
-        //     .waitSemaphoreCount = 1,
-        //     .pWaitSemaphores = &*imageAvaliableSemaphores[currentFrame],
-        //     .pWaitDstStageMask = &waitStage
-        // };
-
-        // graphicsQueue.submit(submitInfo, nullptr);
-        // graphicsQueue.waitIdle();
-
-        // recreateSwapchain();
-        // currentFrame = (currentFrame + 1) % MAX_FRAMES_IN_FLIGHT;
-
-        // return drawFrame();
-        // // return;
+        // 이번 프레임은 그대로 그리고 present 뒤에 재생성
     } else if (result != vk::Result::eSuccess) {
         assert(
             result == vk::Result::eTimeout || result == vk::Result::eNotReady
@@ -321,17 +343,17 @@ void graphic::app::drawFrame() {
         throw std::runtime_error("cannot acquire swapchain image");
     }
 
-    device.resetFences(*presentFences[currentFrame]);
+    device.resetFences(*target.presentFences[currentFrame]);
 
     std::ignore = device.waitForFences(
-        *inFlightFences[currentFrame], vk::True, UINT64_MAX
+        *target.inFlightFences[currentFrame], vk::True, UINT64_MAX
     );
-    device.resetFences(*inFlightFences[currentFrame]);
+    device.resetFences(*target.inFlightFences[currentFrame]);
 
-    commandBuffers[currentFrame].reset();
+    target.commandBuffers[currentFrame].reset();
 
     uniformBufferObject::updateUniformBuffer(
-        swapChainExtent, uniformBufferMapped[currentFrame]
+        target.swapChainExtent, target.uniformBufferMapped[currentFrame]
     );
 
     RenderStateView renderState{
@@ -339,50 +361,54 @@ void graphic::app::drawFrame() {
         .pipelineLayout = pipelineLayout,
         .vertexBuffer = vertexBuffers.buffer,
         .indexBuffer = indexBuffers.buffer,
-        .descriptorSet = descriptorSets[currentFrame],
+        .descriptorSet = target.descriptorSets[currentFrame],
         .vertices = vertices,
         .indices = indices
     };
 
     FrameTargetView frameTarget{
-        .image = swapChainImages[imageIndex],
-        .imageView = swapChainImageViews[imageIndex],
-        .extent = swapChainExtent
+        .image = target.swapChainImages[imageIndex],
+        .imageView = target.swapChainImageViews[imageIndex],
+        .extent = target.swapChainExtent
     };
 
     command::recordCommandBuffer(
-        commandBuffers[currentFrame],
+        target.commandBuffers[currentFrame],
         renderState,
         frameTarget,
-        [this](const vk::raii::CommandBuffer& commandBuffer) {
-            if (textRenderer)
-                textRenderer->record(
-                    commandBuffer, currentFrame, swapChainExtent
+        [&target, currentFrame](const vk::raii::CommandBuffer& commandBuffer) {
+            if (target.textRenderer)
+                target.textRenderer->record(
+                    commandBuffer, currentFrame, target.swapChainExtent
                 );
         }
     );
 
-    vk::Semaphore waitSemaphores[] = {*imageAvaliableSemaphores[currentFrame]};
+    vk::Semaphore waitSemaphores[] = {
+        *target.imageAvaliableSemaphores[currentFrame]
+    };
     vk::PipelineStageFlags waitStages[] = {
         vk::PipelineStageFlagBits::eColorAttachmentOutput
     };
-    vk::Semaphore signalSemaphores[] = {*renderFinishedSemaphores[imageIndex]};
+    vk::Semaphore signalSemaphores[] = {
+        *target.renderFinishedSemaphores[imageIndex]
+    };
 
     vk::SubmitInfo submitInfo{
         .waitSemaphoreCount = 1,
         .pWaitSemaphores = waitSemaphores,
         .pWaitDstStageMask = waitStages,
         .commandBufferCount = 1,
-        .pCommandBuffers = &*commandBuffers[currentFrame],
+        .pCommandBuffers = &*target.commandBuffers[currentFrame],
         .signalSemaphoreCount = 1,
         .pSignalSemaphores = signalSemaphores
     };
-    graphicsQueue.submit(submitInfo, *inFlightFences[currentFrame]);
+    graphicsQueue.submit(submitInfo, *target.inFlightFences[currentFrame]);
 
-    vk::SwapchainKHR swapChains[] = {*swapChain};
+    vk::SwapchainKHR swapChains[] = {*target.swapChain};
 
     vk::SwapchainPresentFenceInfoKHR presentFenceInfo{
-        .swapchainCount = 1, .pFences = &*presentFences[currentFrame]
+        .swapchainCount = 1, .pFences = &*target.presentFences[currentFrame]
     };
 
     vk::PresentInfoKHR presentInfo{
@@ -397,8 +423,8 @@ void graphic::app::drawFrame() {
 
     result = presentQueue.presentKHR(presentInfo);
     if (result == vk::Result::eErrorOutOfDateKHR ||
-        result == vk::Result::eSuboptimalKHR || window.isSizeChangedFlagSet()) {
-        recreateSwapchain(true);
+        result == vk::Result::eSuboptimalKHR || win.isSizeChangedFlagSet()) {
+        recreateSwapchain(target, true);
 
         return;
     } else if (result != vk::Result::eSuccess)
@@ -407,36 +433,89 @@ void graphic::app::drawFrame() {
     currentFrame = (currentFrame + 1) % MAX_FRAMES_IN_FLIGHT;
 }
 
+void graphic::app::initSwapchain(Target& target) {
+    std::tie(target.swapChain, target.swapChainExtent) =
+        swapchain::createSwapChain(
+            physicalDevice, device, target.surface, *target.window
+        );
+    target.swapChainImages =
+        swapchain::createImages(device, target.swapChain);
+
+    SwapChainSupportDetails swapchainSupport =
+        querySwapChainSupport(physicalDevice, target.surface);
+    target.swapChainSurfaceFormat =
+        swapchain::chooseSwapSurfaceFormat(swapchainSupport.formats);
+
+    target.swapChainImageViews = swapchain::createImageViews(
+        device, target.swapChainImages, target.swapChainSurfaceFormat
+    );
+}
+
+void graphic::app::initFrameResources(Target& target, bool withText) {
+    std::tie(
+        target.uniformBuffers,
+        target.uniformBufferMemories,
+        target.uniformBufferMapped
+    ) = buffer::createUniformBuffer(
+        physicalDevice, device, commandPool, graphicsQueue
+    );
+
+    target.descriptorPool = descriptor::createDescriptorPool(device);
+    target.descriptorSets = descriptor::createDescriptorSets(
+        device, descriptorSetLayout, target.descriptorPool, target.uniformBuffers
+    );
+
+    if (withText) {
+        try {
+            target.textRenderer.emplace(
+                physicalDevice,
+                device,
+                commandPool,
+                graphicsQueue,
+                target.swapChainSurfaceFormat.format,
+                content::root() / "asset" / "font" / "Inter.ttf"
+            );
+        } catch (const std::exception& e) {
+            Logger::Debug(std::format("text rendering disabled: {}", e.what()));
+        }
+    }
+
+    target.commandBuffers = command::createCommandBuffer(device, commandPool);
+
+    for (size_t i = 0; i < target.swapChainImages.size(); i++)
+        target.renderFinishedSemaphores.push_back(
+            std::move(synchronization::craeteSemaphore(device))
+        );
+
+    for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+        target.imageAvaliableSemaphores.push_back(
+            std::move(synchronization::craeteSemaphore(device))
+        );
+
+        target.inFlightFences.push_back(
+            std::move(synchronization::createFence(device))
+        );
+        target.presentFences.push_back(
+            std::move(synchronization::createFence(device))
+        );
+    }
+}
+
 void graphic::app::initVulkan() {
     createInstance();
 
     if (validationLayer::enableValidationLayers)
         debugMessenger = validationLayer::createDebugMessenger(instance);
+}
 
-    surface = window.createSurface(instance);
-
-    physicalDevice = device::pickPhysicalDevice(instance, surface);
+void graphic::app::initDevice(const vk::raii::SurfaceKHR& firstSurface) {
+    physicalDevice = device::pickPhysicalDevice(instance, firstSurface);
 
     std::tie(device, graphicsQueue, presentQueue) =
-        device::createLogicalDevice(physicalDevice, surface);
+        device::createLogicalDevice(physicalDevice, firstSurface);
 
-    std::tie(swapChain, swapChainExtent) =
-        swapchain::createSwapChain(physicalDevice, device, surface, window);
-    swapChainImages = swapchain::createImages(device, swapChain);
-
-    SwapChainSupportDetails swapchainSupport =
-        querySwapChainSupport(physicalDevice, surface);
-    swapChainSurfaceFormat =
-        swapchain::chooseSwapSurfaceFormat(swapchainSupport.formats);
-
-    swapChainImageViews = swapchain::createImageViews(
-        device, swapChainImages, swapChainSurfaceFormat
-    );
-
-    commandPool = command::createCommandPool(physicalDevice, device, surface);
-
-    auto [vertShaderModule, fragShaderModule] =
-        pipeline::getShaderModule(device);
+    commandPool =
+        command::createCommandPool(physicalDevice, device, firstSurface);
 
     vk::DeviceSize size = sizeof(vertices[0]) * vertices.size();
     vk::DeviceSize indSize = sizeof(indices[0]) * indices.size();
@@ -458,61 +537,74 @@ void graphic::app::initVulkan() {
         indSize
     );
 
-    std::tie(uniformBuffers, uniformBufferMemories, uniformBufferMapped) =
-        buffer::createUniformBuffer(
-            physicalDevice, device, commandPool, graphicsQueue
-        );
-
     descriptorSetLayout = descriptor::createDescriptorSetLayout(device);
-    descriptorPool = descriptor::createDescriptorPool(device);
-    descriptorSets = descriptor::createDescriptorSets(
-        device, descriptorSetLayout, descriptorPool, uniformBuffers
-    );
 
-    pipelineLayout = pipeline::createPipelineLayout(
-        device, descriptorSetLayout, vertShaderModule, fragShaderModule
-    );
-    graphicsPipeline = pipeline::createGraphicsPipeline(
-        device,
-        pipelineLayout,
-        swapChainSurfaceFormat.format,
-        vertShaderModule,
-        fragShaderModule,
-        swapChainExtent
-    );
+    deviceReady = true;
+}
 
-    try {
-        textRenderer.emplace(
-            physicalDevice,
+graphic::app::TargetId graphic::app::addTarget(Window& targetWindow) {
+    std::scoped_lock lock(renderMutex);
+
+    auto target = std::make_unique<Target>();
+    target->window = &targetWindow;
+    target->surface = targetWindow.createSurface(instance);
+
+    if (!deviceReady) {
+        initDevice(target->surface);
+    } else {
+        graphic::QueueFamilyIndices indices =
+            graphic::findQueueFamilies(physicalDevice, target->surface);
+        if (!indices.isComplete() ||
+            !physicalDevice.getSurfaceSupportKHR(
+                indices.presentFamily.value(), target->surface
+            ))
+            throw std::runtime_error(
+                "new window cannot present with this device"
+            );
+    }
+
+    initSwapchain(*target);
+
+    // 앞선 시도가 파이프라인 단계에서 실패했으면 다시 만듦
+    if (pipelineFormat == vk::Format::eUndefined) {
+        auto [vertShaderModule, fragShaderModule] =
+            pipeline::getShaderModule(device);
+
+        pipelineLayout = pipeline::createPipelineLayout(
+            device, descriptorSetLayout, vertShaderModule, fragShaderModule
+        );
+        const vk::Format format = target->swapChainSurfaceFormat.format;
+        graphicsPipeline = pipeline::createGraphicsPipeline(
             device,
-            commandPool,
-            graphicsQueue,
-            swapChainSurfaceFormat.format,
-            content::root() / "asset" / "font" / "Inter.ttf"
+            pipelineLayout,
+            format,
+            vertShaderModule,
+            fragShaderModule,
+            target->swapChainExtent
         );
-    } catch (const std::exception& e) {
-        Logger::Debug(std::format("text rendering disabled: {}", e.what()));
+        pipelineFormat = format;
+    } else if (target->swapChainSurfaceFormat.format != pipelineFormat) {
+        // 파이프라인은 첫 창의 형식으로 만들어짐
+        throw std::runtime_error("new window has a different surface format");
     }
 
-    commandBuffers = command::createCommandBuffer(device, commandPool);
+    initFrameResources(*target, true);
 
-    for (size_t i = 0; i < swapChainImages.size(); i++)
-        renderFinishedSemaphores.push_back(
-            std::move(synchronization::craeteSemaphore(device))
-        );
+    TargetId id = nextTargetId++;
+    targets.emplace(id, std::move(target));
 
-    for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-        imageAvaliableSemaphores.push_back(
-            std::move(synchronization::craeteSemaphore(device))
-        );
+    return id;
+}
 
-        inFlightFences.push_back(
-            std::move(synchronization::createFence(device))
-        );
-        presentFences.push_back(
-            std::move(synchronization::createFence(device))
-        );
-    }
+void graphic::app::removeTarget(TargetId id) {
+    std::scoped_lock lock(renderMutex);
+
+    auto it = targets.find(id);
+    if (it == targets.end())
+        return;
+
+    device.waitIdle();
+    targets.erase(it);
 }
 
 void graphic::app::drawText(
@@ -523,15 +615,44 @@ void graphic::app::drawText(
 ) {
     std::scoped_lock lock(renderMutex);
 
-    if (textRenderer)
-        textRenderer->draw(utf8, pos, pixelSize, color);
+    for (auto& [id, target] : targets)
+        if (target->textRenderer)
+            target->textRenderer->draw(utf8, pos, pixelSize, color);
+}
+
+void graphic::app::drawText(
+    TargetId id,
+    std::string_view utf8,
+    glm::vec2 pos,
+    float pixelSize,
+    glm::vec4 color
+) {
+    std::scoped_lock lock(renderMutex);
+
+    auto it = targets.find(id);
+    if (it != targets.end() && it->second->textRenderer)
+        it->second->textRenderer->draw(utf8, pos, pixelSize, color);
+}
+
+void graphic::app::drawRect(
+    TargetId id,
+    glm::vec2 pos,
+    glm::vec2 size,
+    glm::vec4 color
+) {
+    std::scoped_lock lock(renderMutex);
+
+    auto it = targets.find(id);
+    if (it != targets.end() && it->second->textRenderer)
+        it->second->textRenderer->drawRect(pos, size, color);
 }
 
 void graphic::app::clearText() {
     std::scoped_lock lock(renderMutex);
 
-    if (textRenderer)
-        textRenderer->clear();
+    for (auto& [id, target] : targets)
+        if (target->textRenderer)
+            target->textRenderer->clear();
 }
 
 glm::vec2 graphic::app::measureText(
@@ -540,16 +661,14 @@ glm::vec2 graphic::app::measureText(
 ) const {
     std::scoped_lock lock(renderMutex);
 
-    if (!textRenderer)
-        return glm::vec2(0.0f);
+    for (const auto& [id, target] : targets)
+        if (target->textRenderer)
+            return target->textRenderer->measure(utf8, pixelSize);
 
-    return textRenderer->measure(utf8, pixelSize);
-}
-
-void graphic::app::cleanupSwapchain() {
-    swapChainImageViews.clear();
+    return glm::vec2(0.0f);
 }
 
 void graphic::app::cleanup() {
-    device.waitIdle();
+    if (deviceReady)
+        device.waitIdle();
 }

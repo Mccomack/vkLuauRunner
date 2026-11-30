@@ -14,6 +14,9 @@ declare Enum: Enum
 declare function add(v1: number, v2: number): number
 declare function security(): string
 declare function printSecurityLevel(): nil
+declare function getSecurityLevel(): number
+declare function warn(...: any): ()
+declare function printError(...: any): ()
 declare function require(path: string): any
 
 -- declare class test
@@ -25,6 +28,10 @@ declare function require(path: string): any
 declare test: {
     somemethod: () -> string;
     toMoneyFace: (str: stringable) -> string;
+}
+
+declare Platform: {
+    OS: "Windows" | "macOS" | "Linux" | "Unknown",
 }
 
 declare task: {
@@ -46,7 +53,22 @@ export type Event<T...> = {
     Wait: (self: Event<T...>) -> T...,
 }
 
-declare Window: {
+export type Key = "Unknown" | "Space" | "Apostrophe" | "Comma" | "Minus" | "Period" | "Slash" | "Num0" | "Num1" | "Num2" | "Num3" | "Num4" | "Num5" | "Num6" | "Num7" | "Num8" | "Num9" | "Semicolon" | "Equal" | "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J" | "K" | "L" | "M" | "N" | "O" | "P" | "Q" | "R" | "S" | "T" | "U" | "V" | "W" | "X" | "Y" | "Z" | "LeftBracket" | "Backslash" | "RightBracket" | "GraveAccent" | "Escape" | "Enter" | "Tab" | "Backspace" | "Insert" | "Delete" | "ArrowRight" | "ArrowLeft" | "ArrowDown" | "ArrowUp" | "PageUp" | "PageDown" | "Home" | "End" | "CapsLock" | "ScrollLock" | "NumLock" | "PrintScreen" | "Pause" | "F1" | "F2" | "F3" | "F4" | "F5" | "F6" | "F7" | "F8" | "F9" | "F10" | "F11" | "F12" | "NumPad0" | "NumPad1" | "NumPad2" | "NumPad3" | "NumPad4" | "NumPad5" | "NumPad6" | "NumPad7" | "NumPad8" | "NumPad9" | "NumPadDecimal" | "NumPadDivide" | "NumPadMultiply" | "NumPadSubtract" | "NumPadAdd" | "NumPadEnter" | "NumPadEqual" | "LeftShift" | "LeftControl" | "LeftAlt" | "LeftSuper" | "RightShift" | "RightControl" | "RightAlt" | "RightSuper" | "Menu"
+
+export type MouseButton = "Left" | "Middle" | "Right" | "X1" | "X2"
+
+export type MenuItem = {
+    Id: string?,
+    Title: string?,
+    Shortcut: string?,
+    Enabled: boolean?,
+    Checked: boolean?,
+    Check: boolean?,
+    Separator: boolean?,
+    Items: { MenuItem }?,
+}
+
+export type Window = {
     Title: string,
     Width: number,
     Height: number,
@@ -73,4 +95,81 @@ declare Window: {
     Moved: Event<number, number>,
     FocusChanged: Event<boolean>,
     Closed: Event<>,
+
+    MouseX: number,
+    MouseY: number,
+    MouseInside: boolean,
+    MenuBarHeight: number,
+    MenuBarKind: "Native" | "Virtual" | "None",
+    TextInputEnabled: boolean,
+    RelativeMouse: boolean,
+    CursorVisible: boolean,
+
+    IsClosed: boolean,
+    Maximized: boolean,
+    PixelDensity: number,
+    DisplayId: number,
+    AlwaysOnTop: boolean,
+    Opacity: number,
+    MinWidth: number,
+    MinHeight: number,
+
+    SetMenu: (self: any, menu: { MenuItem }?) -> (),
+    SetMenuItem: (self: any, id: string, props: { Title: string?, Enabled: boolean?, Checked: boolean? }) -> (),
+
+    GetMenuItem: (self: any, id: string) -> { Title: string, Enabled: boolean, Check: boolean, Checked: boolean, Shortcut: string }?,
+
+    IsKeyDown: (self: any, key: Key) -> boolean,
+    IsMouseDown: (self: any, button: MouseButton) -> boolean,
+
+    KeyDown: Event<Key, boolean, string>,
+    KeyUp: Event<Key, string>,
+    FileDropped: Event<string, number, number>,
+    TextInput: Event<string>,
+    MouseMoved: Event<number, number, number, number>,
+    MouseDown: Event<MouseButton, number, number>,
+    MouseUp: Event<MouseButton, number, number>,
+    MouseWheel: Event<number, number>,
+    MouseEntered: Event<>,
+    MouseLeft: Event<>,
+    MenuClicked: Event<string, boolean>,
+}
+
+type Display = {
+    Id: number,
+    Name: string,
+    X: number,
+    Y: number,
+    Width: number,
+    Height: number,
+    UsableX: number,
+    UsableY: number,
+    UsableWidth: number,
+    UsableHeight: number,
+    RefreshRate: number,
+    Scale: number,
+    Primary: boolean,
+}
+
+declare App: {
+    Name: string,
+    Version: string,
+    GitHash: string,
+    IsDebug: boolean,
+    DataPath: string,
+    Theme: "Light" | "Dark" | "Unknown",
+    Clipboard: string,
+    Fps: number,
+    DeltaTime: number,
+
+    Quit: (self: any) -> (),
+    GetDisplays: (self: any) -> { Display },
+    GetArgs: (self: any) -> { string },
+
+    Frame: Event<number>,
+    ThemeChanged: Event<string>,
+}
+
+declare Window: {
+    new: (title: string?, width: number?, height: number?) -> Window,
 }

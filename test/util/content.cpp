@@ -327,3 +327,40 @@ TEST(ContentInit, GuardRestoresAppPathRoot) {
     }
     EXPECT_EQ(content::root(), fs::absolute(os::appPath));
 }
+
+TEST(ContentInit, ArgsAreStoredWithoutTheProgramName) {
+    InitGuard g;
+    Dir d;
+
+    InitGuard::init({"--content", d.path.string(), "--flag", "x y"});
+    EXPECT_EQ(
+        content::args(),
+        (std::vector<std::string>{"--content", d.path.string(), "--flag", "x y"})
+    );
+
+    InitGuard::init({});
+    EXPECT_TRUE(content::args().empty());
+}
+
+TEST(ContentInit, ResetClearsArgs) {
+    InitGuard g;
+    InitGuard::init({"--flag"});
+    ASSERT_FALSE(content::args().empty());
+
+    content::reset();
+    EXPECT_TRUE(content::args().empty());
+}
+
+TEST(ContentInit, FailedInitKeepsPreviousArgs) {
+    InitGuard g;
+    Dir d;
+
+    InitGuard::init({"--content", d.path.string()});
+    EXPECT_THROW(
+        InitGuard::init({"--content", (d.path / "nope").string()}),
+        std::runtime_error
+    );
+    EXPECT_EQ(
+        content::args(), (std::vector<std::string>{"--content", d.path.string()})
+    );
+}

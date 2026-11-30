@@ -214,12 +214,10 @@ void* luau::checkObjectInstance(lua_State* L, int idx, const char* name) {
     return info->instance;
 }
 
-void luau::registerObject(lua_State* L, const luau::objRegInfo& info) {
+void luau::pushObject(lua_State* L, const luau::objRegInfo& info) {
     const std::string mtName = std::format(
         "luau.object.{}@{}", info.name, static_cast<const void*>(&info)
     );
-
-    luau::markMutableGlobal(info.name);
 
     if (luaL_newmetatable(L, mtName.c_str())) {
         lua_newtable(L);
@@ -261,7 +259,12 @@ void luau::registerObject(lua_State* L, const luau::objRegInfo& info) {
 
     lua_pushvalue(L, -2);
     lua_setmetatable(L, -2);
-    lua_setglobal(L, info.name.c_str());
+    lua_remove(L, -2);
+}
 
-    lua_pop(L, 1);
+void luau::registerObject(lua_State* L, const luau::objRegInfo& info) {
+    luau::markMutableGlobal(info.name);
+
+    luau::pushObject(L, info);
+    lua_setglobal(L, info.name.c_str());
 }

@@ -12,6 +12,7 @@ import app;
 import content;
 import vfs;
 import luau;
+import win32MenuBackend;
 
 namespace {
     Config& config = Config::getInstance();
@@ -43,7 +44,7 @@ int main(int argc, char** argv) {
         if (!manifest.name.empty())
             Logger::Logf("content: {} {}", manifest.name, manifest.version);
 
-        app::app app(manifest);
+        app::app app(manifest, std::make_unique<Win32MenuBackend>());
         app.run();
     } catch (const std::exception& e) {
         Logger::Log(e.what(), "Error");

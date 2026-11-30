@@ -112,6 +112,8 @@ namespace luau {
 
     // objInfo는 State 수명 동안 유지
     export void registerObject(lua_State* L, const objRegInfo& objInfo);
+    // 전역 등록 없이 userdata만 스택 맨 위에 올림. 수명 조건은 같음
+    export void pushObject(lua_State* L, const objRegInfo& objInfo);
 }
 
 std::vector<luau::objRegInfo*>& luau::getDefaultObjects() {

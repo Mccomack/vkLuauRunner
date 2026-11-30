@@ -162,3 +162,65 @@ TEST(TextLayout, InvalidUtf8IsSafe) {
     EXPECT_EQ(layout("\xE4\xB8\x41").size(), 8u);
     EXPECT_EQ(layout("\xF0\x9F\x98").size(), 4u);
 }
+
+TEST(TextRect, AtlasHasSolidBlockInCorner) {
+    constexpr auto N = GlyphAtlas::ATLAS_SIZE;
+    constexpr auto S = GlyphAtlas::SOLID_SIZE;
+    const auto& px = atlas().getPixels();
+
+    for (uint32_t y = N - S; y < N; y++)
+        for (uint32_t x = N - S; x < N; x++)
+            EXPECT_EQ(px[y * N + x], 255) << x << "," << y;
+}
+
+TEST(TextRect, SolidBlockDoesNotOverlapBakedGlyphs) {
+    constexpr auto N = GlyphAtlas::ATLAS_SIZE;
+    constexpr auto S = GlyphAtlas::SOLID_SIZE;
+    const auto& px = atlas().getPixels();
+
+    // 블록 바로 위와 왼쪽 가장자리는 글리프가 없는 빈 영역이어야 함
+    for (uint32_t i = 0; i < S; i++) {
+        EXPECT_EQ(px[(N - S - 1) * N + (N - S + i)], 0);
+        EXPECT_EQ(px[(N - S + i) * N + (N - S - 1)], 0);
+    }
+}
+
+TEST(TextRect, LayoutRectMakesOneQuadWithSolidUv) {
+    std::vector<TextVertex> v;
+    GlyphAtlas::layoutRect(v, {10, 20}, {30, 40}, {1, 0, 0, 1});
+
+    ASSERT_EQ(v.size(), 4u);
+    EXPECT_EQ(v[0].pos, glm::vec2(10, 20));
+    EXPECT_EQ(v[1].pos, glm::vec2(40, 20));
+    EXPECT_EQ(v[2].pos, glm::vec2(40, 60));
+    EXPECT_EQ(v[3].pos, glm::vec2(10, 60));
+
+    constexpr float lo =
+        (GlyphAtlas::ATLAS_SIZE - GlyphAtlas::SOLID_SIZE) /
+        static_cast<float>(GlyphAtlas::ATLAS_SIZE);
+    for (const TextVertex& vertex : v) {
+        EXPECT_EQ(vertex.uv, v[0].uv);
+        EXPECT_GT(vertex.uv.x, lo);
+        EXPECT_LT(vertex.uv.x, 1.0f);
+        EXPECT_EQ(vertex.color, glm::vec4(1, 0, 0, 1));
+    }
+}
+
+TEST(TextRect, RectsAndTextShareOneOrderedList) {
+    std::vector<TextVertex> v;
+    GlyphAtlas::layoutRect(v, {0, 0}, {10, 10}, {0, 0, 0, 1});
+    atlas().layout(v, "A", {0, 0}, 16.0f, {1, 1, 1, 1});
+    GlyphAtlas::layoutRect(v, {0, 0}, {5, 5}, {0, 1, 0, 1});
+
+    ASSERT_EQ(v.size(), 12u);
+    EXPECT_EQ(v[0].color, glm::vec4(0, 0, 0, 1));
+    EXPECT_EQ(v[4].color, glm::vec4(1, 1, 1, 1));
+    EXPECT_EQ(v[8].color, glm::vec4(0, 1, 0, 1));
+}
+
+TEST(TextRect, RectsStopAtQuadLimit) {
+    std::vector<TextVertex> v;
+    for (uint32_t i = 0; i < graphic::text::MAX_QUADS + 10; i++)
+        GlyphAtlas::layoutRect(v, {0, 0}, {1, 1}, {1, 1, 1, 1});
+    EXPECT_EQ(v.size(), graphic::text::MAX_QUADS * 4u);
+}

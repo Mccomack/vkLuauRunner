@@ -12,6 +12,7 @@ import app;
 import content;
 import vfs;
 import luau;
+import menu;
 
 namespace {
     Config& config = Config::getInstance();
@@ -43,7 +44,8 @@ int main(int argc, char** argv) {
         if (!manifest.name.empty())
             Logger::Logf("content: {} {}", manifest.name, manifest.version);
 
-        app::app app(manifest);
+        // Linux에는 창에 붙는 네이티브 메뉴 API가 없어서 창 안에 직접 그림
+        app::app app(manifest, std::make_unique<menu::DrawnBackend>());
         app.run();
     } catch (const std::exception& e) {
         Logger::Log(e.what(), "Error");
