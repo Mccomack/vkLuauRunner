@@ -4,6 +4,8 @@ import std;
 export namespace utf8 {
     std::u32string decode(std::string_view str);
     std::string index(std::string_view str, std::size_t& i);
+    // 잘못된 바이트가 없으면 true
+    bool valid(std::string_view str);
 }
 
 namespace {
@@ -77,4 +79,14 @@ std::string utf8::index(std::string_view str, std::size_t& i) {
         return "\xEF\xBF\xBD";
 
     return std::string(str.substr(start, i - start));
+}
+
+bool utf8::valid(std::string_view str) {
+    for (std::size_t i = 0; i < str.size();) {
+        std::size_t start = i;
+        if (decodeNext(str, i) == REPLACEMENT &&
+            str.substr(start, i - start) != "\xEF\xBF\xBD")
+            return false;
+    }
+    return true;
 }

@@ -6,6 +6,8 @@ export import :object.base;
 export import :object.registry;
 export import :object.window;
 export import :object.app;
+export import :object.tray;
+export import :object.notification;
 import :common;
 
 export namespace luau::object {

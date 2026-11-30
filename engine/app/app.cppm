@@ -14,6 +14,8 @@ import luauAppImpl;
 import input;
 import luau;
 import menu;
+import notify;
+import desktopServices;
 
 import osinfo;
 import logger;
@@ -28,6 +30,12 @@ export namespace app {
     bool shouldExit(bool liveWindow, bool everHadWindow, bool pendingTasks) {
         return !liveWindow && (everHadWindow || !pendingTasks);
     }
+
+    // OS별 구현(platform/). 비어 있으면 그 기능을 쓸 수 없음
+    struct Backends {
+        std::unique_ptr<menu::Backend> menu;
+        std::unique_ptr<notify::Backend> notify;
+    };
 }
 
 class app::app {
@@ -78,6 +86,9 @@ class app::app {
     std::list<Entry> entries;
     // 크기 변경 감시자(OS 스레드)가 읽음
     std::mutex entriesMutex;
+
+    // luaState보다 먼저 선언: 트레이와 알림 객체가 State보다 오래 살아야 함
+    DesktopServices desktop;
 
     // 락을 잡은 채로 f(Window&, WindowObject&) 호출. f 안에서 스크립트를 부르지 말 것
     template <typename F>
@@ -135,15 +146,12 @@ class app::app {
     void drawOne();
 
    public:
-    // menuBackend는 OS별 구현(platform/). 없으면 메뉴를 쓸 수 없음
-    explicit app(
-        const content::Manifest& manifest,
-        std::unique_ptr<menu::Backend> menuBackend = nullptr
-    )
+    explicit app(const content::Manifest& manifest, Backends backends = {})
         : menus(
-              menuBackend ? std::move(menuBackend)
-                          : std::make_unique<menu::NullBackend>()
-          ) {
+              backends.menu ? std::move(backends.menu)
+                            : std::make_unique<menu::NullBackend>()
+          ),
+          desktop(std::move(backends.notify)) {
         frameDriver.setFpsLimit(Config::getInstance().Get<int>("fpsLimit", 60));
 
         menus->setTextMeasure([this](std::string_view text, float size) {
@@ -157,6 +165,7 @@ class app::app {
         luau::library::registerDefaultLibraries(*luaState);
         luau::object::registerDefaultObjects(*luaState);
         luau::registerObject(*luaState, appObject.info());
+        desktop.install(*luaState);
 
         luau::object::WindowObject::registerLibrary(*luaState);
         luau::object::WindowObject::setFactory([this](const auto& spec) -> auto& {
@@ -530,6 +539,8 @@ void app::app::run() {
                         onMenuClick(e.user.windowID, e.user.code);
                         break;
                     }
+                    if (desktop.handleEvent(e))
+                        break;
                     Logger::Debugf(
                         "SDL Event didn't handled. event type: {}", e.type
                     );

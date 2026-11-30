@@ -14,6 +14,7 @@ import vfs;
 import luau;
 import menu;
 import cocoaMenuBackend;
+import cocoaNotifyBackend;
 
 namespace {
     Config& config = Config::getInstance();
@@ -52,7 +53,11 @@ int main(int argc, char** argv) {
         else
             menuBackend = std::make_unique<CocoaMenuBackend>();
 
-        app::app app(manifest, std::move(menuBackend));
+        app::app app(
+            manifest,
+            {.menu = std::move(menuBackend),
+             .notify = std::make_unique<CocoaNotifyBackend>()}
+        );
         app.run();
     } catch (const std::exception& e) {
         Logger::Log(e.what(), "Error");
