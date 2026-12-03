@@ -105,8 +105,11 @@ namespace luau {
     void resumeThread(lua_State* th, int nargs);
 
     // task.wait 대기 표시. resumeThread 재개 뒤엔 false
-    void markWait(lua_State* th, int token);
+    // onCancel은 cancelWait가 부름. 대기가 끝나면 부르지 않고 버림
+    void markWait(lua_State* th, int token, std::function<void()> onCancel = {});
     bool takeWait(lua_State* th, int token);
+    // task.cancel 용. 표시를 지우고 onCancel 실행
+    void cancelWait(lua_State* th);
 
     // resumeThread 경유만 감시. GC되면 호출 안 됨(unwatchThread로 정리)
     using ThreadDone = std::function<void(lua_State* th, int status)>;
@@ -301,6 +304,17 @@ namespace {
         static CloseHooks h;
         return h;
     }
+
+    struct WaitCancel {
+        lua_State* main;
+        std::function<void()> fn;
+    };
+
+    // 메인 스레드에서만 접근
+    std::unordered_map<lua_State*, WaitCancel>& waitCancels() {
+        static std::unordered_map<lua_State*, WaitCancel> m;
+        return m;
+    }
 }
 
 void luau::watchThread(lua_State* th, ThreadDone done) {
@@ -328,6 +342,10 @@ void luau::removeStateCloseHook(const void* key) {
 }
 
 void luau::runStateCloseHooks(lua_State* main) {
+    std::erase_if(waitCancels(), [&](const auto& e) {
+        return e.second.main == main;
+    });
+
     std::vector<StateCloseHook> copy;
     {
         CloseHooks& h = closeHooks();
@@ -355,6 +373,7 @@ namespace {
     }
 
     void clearWait(lua_State* th) {
+        waitCancels().erase(th);
         if (!pushWaits(th))
             return;
         lua_pushthread(th);
@@ -364,7 +383,7 @@ namespace {
     }
 }
 
-void luau::markWait(lua_State* th, int token) {
+void luau::markWait(lua_State* th, int token, std::function<void()> onCancel) {
     luaL_checkstack(th, 3, "task.wait");
     if (!pushWaits(th)) {
         lua_newtable(th);
@@ -375,6 +394,22 @@ void luau::markWait(lua_State* th, int token) {
     lua_pushinteger(th, token);
     lua_rawset(th, -3);
     lua_pop(th, 1);
+
+    if (onCancel)
+        waitCancels()[th] = {lua_mainthread(th), std::move(onCancel)};
+    else
+        waitCancels().erase(th);
+}
+
+void luau::cancelWait(lua_State* th) {
+    std::function<void()> fn;
+    if (auto it = waitCancels().find(th); it != waitCancels().end()) {
+        fn = std::move(it->second.fn);
+        waitCancels().erase(it);
+    }
+    clearWait(th);
+    if (fn)
+        fn();
 }
 
 bool luau::takeWait(lua_State* th, int token) {

@@ -118,6 +118,7 @@ namespace luau::library {
         int st = lua_costatus(L, th);
         if (st == LUA_COSUS) {
             lua_resetthread(th);
+            luau::cancelWait(th);
         } else if (st == LUA_CORUN || st == LUA_CONOR) {
             luaL_error(L, "cannot cancel a running thread");
         }
