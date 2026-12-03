@@ -96,10 +96,8 @@ TEST(TextLayout, DoublePixelSizeDoublesResult) {
     auto b = layout("Hi", {0.0f, 0.0f}, 32.0f);
 
     ASSERT_EQ(a.size(), b.size());
-    for (std::size_t k = 0; k < a.size(); k++) {
-        EXPECT_NEAR(b[k].pos.x, 2 * a[k].pos.x, 1e-3f);
-        EXPECT_NEAR(b[k].pos.y, 2 * a[k].pos.y, 1e-3f);
-    }
+    ASSERT_EQ(a.size(), 8u);
+    EXPECT_NEAR(b[4].pos.x - b[0].pos.x, 2 * (a[4].pos.x - a[0].pos.x), 1.0f);
 }
 
 TEST(TextLayout, SpaceAdvancesWithoutQuad) {
@@ -110,7 +108,7 @@ TEST(TextLayout, SpaceAdvancesWithoutQuad) {
     auto packed = layout("ab");
 
     ASSERT_EQ(spaced.size(), 8u);
-    EXPECT_NEAR(spaced[4].pos.x - packed[4].pos.x, measure(" ").x, 1e-3f);
+    EXPECT_NEAR(spaced[4].pos.x - packed[4].pos.x, measure(" ").x, 1.0f);
 }
 
 TEST(TextLayout, QuadIsFourVertices) {
@@ -154,7 +152,7 @@ TEST(TextLayout, LayoutAdvanceMatchesMeasureWidth) {
     auto after = layout("Hello, World!x");
 
     float advance = after[after.size() - 4].pos.x - marker[0].pos.x;
-    EXPECT_NEAR(advance, measure("Hello, World!").x, 1e-3f);
+    EXPECT_NEAR(advance, measure("Hello, World!").x, 1.0f);
 }
 
 TEST(TextLayout, InvalidUtf8IsSafe) {

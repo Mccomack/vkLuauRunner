@@ -13,6 +13,7 @@ namespace {
     class FakeRasterizer : public GlyphRasterizer {
        public:
         std::vector<char32_t> rasterized;
+        std::vector<int> sizes;
         std::set<char32_t> absent;
         int bigSize = 10;
 
@@ -29,12 +30,13 @@ namespace {
             return advanceFor(cp);
         }
 
-        std::optional<GlyphBitmap> rasterize(char32_t cp, int) override {
+        std::optional<GlyphBitmap> rasterize(char32_t cp, int size) override {
             rasterized.push_back(cp);
+            sizes.push_back(size);
             if (absent.contains(cp))
                 return std::nullopt;
 
-            GlyphBitmap b{.advance = advanceFor(cp)};
+            GlyphBitmap b;
             if (cp == U' ')
                 return b;
 
@@ -75,14 +77,70 @@ namespace {
     };
 }
 
-TEST(GlyphAtlas, PrebakesLatinOnly) {
+TEST(GlyphAtlas, BakesNothingUntilDrawn) {
     Fixture f;
 
-    EXPECT_EQ(f.fake->count(U'a'), 1u);
-    EXPECT_EQ(f.fake->count(U'?'), 1u);
-    EXPECT_EQ(f.fake->count(U'é'), 1u);
-    EXPECT_EQ(f.fake->count(U'가'), 0u);
-    EXPECT_EQ(f.atlas.glyphCount(), 95u + 96u);
+    EXPECT_TRUE(f.fake->rasterized.empty());
+    EXPECT_EQ(f.atlas.glyphCount(), 0u);
+}
+
+TEST(GlyphAtlas, BakesAtRoundedDrawSize) {
+    Fixture f;
+
+    f.layout("a", 15.6f);
+    ASSERT_FALSE(f.fake->sizes.empty());
+    for (int size : f.fake->sizes)
+        EXPECT_EQ(size, 16);
+
+    f.fake->sizes.clear();
+    f.layout("a", 16.4f);
+    EXPECT_TRUE(f.fake->sizes.empty());
+
+    f.layout("a", 20.0f);
+    ASSERT_FALSE(f.fake->sizes.empty());
+    for (int size : f.fake->sizes)
+        EXPECT_EQ(size, 20);
+}
+
+TEST(GlyphAtlas, BakeSizeIsClampedToBakePixelSize) {
+    Fixture f;
+
+    auto big = f.layout("a", 96.0f);
+    ASSERT_FALSE(f.fake->sizes.empty());
+    for (int size : f.fake->sizes)
+        EXPECT_EQ(size, static_cast<int>(GlyphAtlas::BAKE_PIXEL_SIZE));
+
+    ASSERT_EQ(big.size(), 4u);
+    EXPECT_FLOAT_EQ(big[1].pos.x - big[0].pos.x, 16.0f);
+
+    f.fake->sizes.clear();
+    f.layout("a", 0.2f);
+    ASSERT_FALSE(f.fake->sizes.empty());
+    for (int size : f.fake->sizes)
+        EXPECT_EQ(size, 1);
+
+    f.fake->sizes.clear();
+    f.layout("b", std::numeric_limits<float>::quiet_NaN());
+    ASSERT_FALSE(f.fake->sizes.empty());
+    for (int size : f.fake->sizes)
+        EXPECT_EQ(size, 1);
+}
+
+TEST(GlyphAtlas, GlyphQuadsAreSnappedToWholePixels) {
+    Fixture f;
+
+    auto v = f.layout("ab", 16.0f);
+    ASSERT_EQ(v.size(), 8u);
+
+    for (const auto& vertex : v) {
+        EXPECT_FLOAT_EQ(vertex.pos.x, std::round(vertex.pos.x));
+        EXPECT_FLOAT_EQ(vertex.pos.y, std::round(vertex.pos.y));
+    }
+
+    std::vector<TextVertex> shifted;
+    f.atlas.layout(shifted, "ab", {0.3f, 0.4f}, 16.0f, glm::vec4(1.0f));
+    for (const auto& vertex : shifted)
+        EXPECT_FLOAT_EQ(vertex.pos.x, std::round(vertex.pos.x));
 }
 
 TEST(GlyphAtlas, RasterizesOnFirstUseOnly) {
@@ -117,7 +175,7 @@ TEST(GlyphAtlas, DecodesHangulAndOtherPlanes) {
     EXPECT_EQ(
         f.fake->rasterized,
         (std::vector<char32_t>{
-            0xAC00, 0x1100, 0x3131, 0x318E, 0xD7A3, 0x1F600
+            U'?', 0xAC00, 0x1100, 0x3131, 0x318E, 0xD7A3, 0x1F600
         })
     );
 }
@@ -128,7 +186,7 @@ TEST(GlyphAtlas, InvalidUtf8AsksForReplacementChar) {
 
     f.layout("\xED\x95");
 
-    EXPECT_EQ(f.fake->rasterized, std::vector<char32_t>{0xFFFD});
+    EXPECT_EQ(f.fake->rasterized, (std::vector<char32_t>{U'?', 0xFFFD}));
 }
 
 TEST(GlyphAtlas, NewGlyphsDoNotOverlapEachOther) {
