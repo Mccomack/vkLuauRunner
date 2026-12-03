@@ -192,6 +192,8 @@ EngineObject::EngineObject() {
         eventProp{"ThemeChanged", kRead, &themeChanged},
         eventProp{"AboutMenuClicked", kRead, &aboutMenuClicked},
     };
+
+    addService(service::logInfo());
 }
 
 luau::object::LuauEngine& EngineObject::app() const {

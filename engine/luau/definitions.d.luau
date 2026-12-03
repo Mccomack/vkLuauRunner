@@ -981,6 +981,13 @@ declare Tray: {
 
 -- 서비스 (docs/luau.md#engine과-서비스)
 
+export type Log = {
+    Debug: (self: any, ...any) -> (),
+    Info: (self: any, ...any) -> (),
+    Warn: (self: any, ...any) -> (),
+    Error: (self: any, ...any) -> (),
+}
+
 export type FileDialogFilter = {
     Name: string,
     Pattern: string,
@@ -1029,6 +1036,7 @@ export type Engine = {
         & ((self: any, name: "GlobalShortcut") -> GlobalShortcut)
         & ((self: any, name: "Gamepad") -> Gamepad)
         & ((self: any, name: "Notification") -> Notification)
+        & ((self: any, name: "Log") -> Log)
         & ((self: any, name: "Dialog") -> Dialog),
 
     Name: string,

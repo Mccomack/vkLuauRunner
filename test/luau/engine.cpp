@@ -3,6 +3,7 @@
 #include <lua.h>
 import std;
 import luau;
+import projinfo;
 
 using luau::Capability;
 using luau::SecurityType;
@@ -35,6 +36,11 @@ namespace {
         void setImage(luau::object::ClipboardImage) override {}
         std::vector<std::string> formats() const override { return {}; }
     };
+
+    // Logger 줄 형식: "<시각>[ <수준>] [<파일>:<줄>]: <내용>"
+    bool hasLevel(const std::string& out, std::string_view level) {
+        return out.find(std::format(" {} [", level)) != std::string::npos;
+    }
 
     struct Fixture {
         FakePower power;
@@ -90,10 +96,12 @@ TEST(Engine, GetServiceReturnsInstalledServices) {
             "local p = engine:GetService('Power') "
             "print(typeof(engine), p, p.Percent, p.State) "
             "print(engine:GetService('Clipboard'):GetText()) "
+            "print(engine:GetService('Log'), typeof(engine:GetService('Log')))"
         ),
         AllOf(
             HasSubstr("Engine\tPower\t42\tEnum.PowerState.Charging"),
-            HasSubstr("clip")
+            HasSubstr("clip"),
+            HasSubstr("Log\tLog")
         )
     );
 }
@@ -134,9 +142,10 @@ TEST(Engine, SameServiceIsTheSameUserdata) {
         f.run(
             "local a, b = engine:GetService('Power'), engine:GetService('Power') "
             "print(rawequal(a, b), a == b, "
+            "rawequal(engine:GetService('Log'), engine:GetService('Log')), "
             "a == engine:GetService('Clipboard'))"
         ),
-        HasSubstr("true\ttrue\tfalse")
+        HasSubstr("true\ttrue\ttrue\tfalse")
     );
 
     luau::Environment a(*f.main);
@@ -178,8 +187,8 @@ TEST(Engine, GetServiceChecksLevel) {
         )
     );
     EXPECT_THAT(
-        low.run("print(engine:GetService('Power').Percent)"),
-        HasSubstr("42")
+        low.run("print(engine:GetService('Power').Percent, engine:GetService('Log'))"),
+        HasSubstr("42\tLog")
     );
 
     Fixture none(SecurityType::eNone);
@@ -217,6 +226,64 @@ TEST(Engine, GlobalShortcutNeedsShortcutPermission) {
     EXPECT_THAT(
         untrusted.error("engine:GetService('GlobalShortcut')"),
         HasSubstr("Cannot get service")
+    );
+}
+
+TEST(Engine, LogWritesEachLevelLikePrint) {
+    Fixture f;
+    std::string debug = f.run("engine:GetService('Log'):Debug('d', 1)");
+    std::string info = f.run("engine:GetService('Log'):Info('i', nil, true)");
+    std::string warn = f.run("engine:GetService('Log'):Warn('w')");
+    std::string error = f.run("engine:GetService('Log'):Error('e') print('after')");
+
+    if constexpr (project::isDebugBuild) {
+        EXPECT_TRUE(hasLevel(debug, "DEBUG"));
+        EXPECT_THAT(debug, HasSubstr("d\t1\n"));
+    }
+
+    EXPECT_FALSE(hasLevel(info, "Warn"));
+    EXPECT_FALSE(hasLevel(info, "Error"));
+    EXPECT_FALSE(hasLevel(info, "DEBUG"));
+    EXPECT_THAT(info, HasSubstr("]: i\tnil\ttrue\n"));
+
+    EXPECT_TRUE(hasLevel(warn, "Warn"));
+    EXPECT_THAT(warn, HasSubstr("]: w\n"));
+
+    EXPECT_TRUE(hasLevel(error, "Error"));
+    EXPECT_THAT(error, HasSubstr("]: e\n"));
+    EXPECT_THAT(error, HasSubstr("after"));
+
+    EXPECT_THAT(f.run("engine:GetService('Log'):Warn()"), testing::EndsWith("]: \n"));
+}
+
+TEST(Engine, LogNeedsMethodCallAndWorksAtAnyLevel) {
+    Fixture f;
+    EXPECT_THAT(f.error("engine:GetService('Log').Info('x')"), HasSubstr("invalid argument #1"));
+    EXPECT_THAT(
+        f.error("engine:GetService('Log').Info(engine:GetService('Power'))"),
+        HasSubstr("Log expected")
+    );
+
+    Fixture none(SecurityType::eNone);
+    EXPECT_TRUE(hasLevel(none.run("engine:GetService('Log'):Warn('x')"), "Warn"));
+}
+
+TEST(Engine, DefaultObjectsProvideEngineWithLog) {
+    luau::State main(SecurityType::eDefault);
+    luau::global::registerDefaultFunctions(*main);
+    luau::object::registerDefaultObjects(*main);
+    luau::sandbox(main);
+    luau::Environment env(main);
+    luau::sandbox(env);
+
+    testing::internal::CaptureStdout();
+    luau::run::runLuau(*env, "engine:GetService('Log'):Info('hello')");
+    EXPECT_THAT(testing::internal::GetCapturedStdout(), HasSubstr("hello"));
+
+    luau::Environment env2(main);
+    luau::sandbox(env2);
+    EXPECT_THROW(
+        luau::run::runLuau(*env2, "engine:GetService('Power')"), std::runtime_error
     );
 }
 

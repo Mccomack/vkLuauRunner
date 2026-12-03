@@ -254,19 +254,36 @@ TEST(EngineBackend, ReadsInsideALoadedClosureAreNotFrozen) {
     EXPECT_THAT(Fixture::pump(), testing::HasSubstr("dt=0.25"));
 }
 
+TEST(EngineBackend, KeepsGetServiceAndHasNoAppGlobal) {
+    Fixture f;
+    EXPECT_THAT(
+        f.run("print(engine:GetService('Log') ~= nil, App, typeof(engine))"),
+        testing::HasSubstr("true\tnil\tEngine")
+    );
+}
+
+TEST(EngineBackend, MethodsRejectOtherSelf) {
+    Fixture f;
+    EXPECT_THAT(
+        f.error("engine.Quit(engine:GetService('Log'))"),
+        testing::HasSubstr("Engine expected")
+    );
+    EXPECT_EQ(f.fake.quits, 0);
+}
+
 TEST(EngineBackend, BackendCanBeAttachedAfterRegistrationAndSandbox) {
     FakeBackend fake;
     luau::State main(luau::SecurityType::eDefault);
     luau::global::registerDefaultFunctions(*main);
-    luau::object::registerEngine(*main);
+    luau::object::addService(*main, luau::service::logInfo());
     luau::sandbox(main);
     luau::object::engine(*main).setBackend(&fake);
 
     luau::Environment env(main);
     luau::sandbox(env);
     testing::internal::CaptureStdout();
-    luau::run::runLuau(*env, "print(#engine:GetArgs())");
-    EXPECT_THAT(testing::internal::GetCapturedStdout(), testing::HasSubstr("2"));
+    luau::run::runLuau(*env, "print(#engine:GetArgs(), engine:GetService('Log') ~= nil)");
+    EXPECT_THAT(testing::internal::GetCapturedStdout(), testing::HasSubstr("2\ttrue"));
 }
 
 TEST(EngineBackend, WithoutBackendAppMembersAreScriptErrors) {
@@ -292,7 +309,7 @@ TEST(EngineBackend, WithoutBackendAppMembersAreScriptErrors) {
             local ok, err = pcall(f)
             print(ok, string.find(tostring(err), "engine has no app backend", 1, true) ~= nil)
         end
-        print("name=" .. engine.Name)
+        print("name=" .. engine.Name, engine:GetService("Log") ~= nil)
     )");
     std::string out = testing::internal::GetCapturedStdout();
     EXPECT_THAT(out, testing::Not(testing::HasSubstr("true\tfalse")));

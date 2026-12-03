@@ -2,6 +2,7 @@ module;
 #include <lua.h>
 
 export module luau:service;
+export import :service.log;
 export import :service.dialog;
 import :common;
 
@@ -21,6 +22,7 @@ export namespace luau::service {
         {"GlobalShortcut", SecurityType::ePlugin, Capability::eShortcut},
         {"Gamepad", SecurityType::eNone},
         {"Notification", SecurityType::eNone},
+        {"Log", SecurityType::eNone},
         {"Dialog", SecurityType::eDefault},
     };
 }
