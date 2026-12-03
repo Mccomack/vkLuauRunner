@@ -73,7 +73,7 @@ TEST(GlobalShortcutParse, RejectsMalformedAndDuplicateModifiers) {
     EXPECT_TRUE(globalshortcut::parse("CmdOrCtrl+Ctrl+A", true));
 }
 
-TEST(GlobalShortcutRegistry, AddRegistersWithBackend) {
+TEST(GlobalShortcutRegistry, AddRegistersWithBackendOnce) {
     FakeBackend backend;
     Registry reg(backend, false);
 
@@ -82,13 +82,7 @@ TEST(GlobalShortcutRegistry, AddRegistersWithBackend) {
     EXPECT_EQ(backend.active.begin()->second.key, "p");
     EXPECT_TRUE(reg.contains("alt+ctrl+p"));
     EXPECT_EQ(reg.size(), 1u);
-}
 
-TEST(GlobalShortcutRegistry, SameCombinationTwiceIsFalse) {
-    FakeBackend backend;
-    Registry reg(backend, false);
-
-    EXPECT_TRUE(reg.add("Ctrl+Alt+P"));
     EXPECT_FALSE(reg.add("Alt+Ctrl+p"));
     EXPECT_EQ(backend.active.size(), 1u);
 }

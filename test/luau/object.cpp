@@ -195,15 +195,6 @@ TEST(Object, RejectsWrongTypes) {
     EXPECT_THAT(f.error("Thing.flag = 1"), testing::HasSubstr("boolean expected"));
 }
 
-TEST(Object, IntegerPropertyRejectsFractionAndRange) {
-    Fixture f;
-
-    EXPECT_THAT(f.error("Thing.count = 1.5"), testing::HasSubstr("integer"));
-    EXPECT_THAT(f.error("Thing.count = 3000000000"), testing::HasSubstr("out of range"));
-    EXPECT_THAT(f.error("Thing.count = 0/0"), testing::HasSubstr("integer"));
-    EXPECT_EQ(static_cast<int>(f.thing.count), 5);
-}
-
 TEST(Object, IntPropertyBounds) {
     Fixture f;
 
@@ -230,6 +221,9 @@ TEST(Object, IntPropertyBounds) {
     );
     EXPECT_THAT(
         f.error("Thing.count = 0/0"), testing::HasSubstr("expected an integer")
+    );
+    EXPECT_THAT(
+        f.error("Thing.count = 1.5"), testing::HasSubstr("expected an integer")
     );
     EXPECT_EQ(static_cast<int>(f.thing.count), std::numeric_limits<int>::max());
 }
@@ -337,15 +331,10 @@ TEST(Object, FloatPropertySaturatesOutOfRange) {
     );
 }
 
-TEST(Object, ReadLevelIsEnforced) {
+TEST(Object, ReadAndWriteLevelsAreEnforced) {
     Fixture f(luau::SecurityType::eDefault);
 
     EXPECT_THAT(f.error("print(Thing.secretRead)"), testing::HasSubstr("Cannot read"));
-}
-
-TEST(Object, WriteLevelIsEnforced) {
-    Fixture f(luau::SecurityType::eDefault);
-
     EXPECT_THAT(f.error("Thing.guardedWrite = 1"), testing::HasSubstr("Cannot write"));
     EXPECT_EQ(static_cast<int>(f.thing.guardedWrite), 9);
 }
@@ -504,9 +493,4 @@ TEST(Object, WorksInsideCoroutinesAndKeepsLevel) {
         f.run("task.spawn(function() print(pcall(function() return Thing.secretRead end)) end)"),
         testing::HasSubstr("false")
     );
-}
-
-TEST(Object, DefaultObjectsRegisterWithoutError) {
-    luau::State main(luau::SecurityType::eDefault);
-    EXPECT_NO_THROW(luau::object::registerDefaultObjects(*main));
 }

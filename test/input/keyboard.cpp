@@ -15,6 +15,7 @@ TEST(InputKeyboard, NamesRoundTripForEveryKey) {
 TEST(InputKeyboard, KnownNames) {
     EXPECT_EQ(input::keyName(input::keyboard::W), "W");
     EXPECT_EQ(input::keyName(input::keyboard::LeftShift), "LeftShift");
+    EXPECT_EQ(input::keyName(input::keyboard::Unknown), "Unknown");
     EXPECT_EQ(input::keyFromName("ArrowUp"), input::keyboard::ArrowUp);
     EXPECT_EQ(input::keyFromName("NumPadEnter"), input::keyboard::NumPadEnter);
 }
@@ -29,6 +30,7 @@ TEST(InputKeyboard, ScancodeMappingIsInverse) {
     EXPECT_EQ(input::fromScancode(SDL_SCANCODE_A), input::keyboard::A);
     EXPECT_EQ(input::toScancode(input::keyboard::Space), SDL_SCANCODE_SPACE);
     EXPECT_EQ(input::fromScancode(SDL_SCANCODE_UNKNOWN), input::keyboard::Unknown);
+    EXPECT_EQ(input::fromScancode(SDL_SCANCODE_MEDIA_PLAY), input::keyboard::Unknown);
 }
 
 TEST(InputMouse, ButtonNamesAndSDLMapping) {
@@ -41,15 +43,6 @@ TEST(InputMouse, ButtonNamesAndSDLMapping) {
     EXPECT_EQ(input::mouseButtonFromSDL(SDL_BUTTON_X2), input::mouseButton::X2);
     EXPECT_FALSE(input::mouseButtonFromSDL(0).has_value());
     EXPECT_FALSE(input::mouseButtonFromSDL(6).has_value());
-}
-
-TEST(InputKeyboard, UnknownKeyHasTheNameUnknown) {
-    EXPECT_EQ(input::keyName(input::keyboard::Unknown), "Unknown");
-    EXPECT_EQ(input::fromScancode(SDL_SCANCODE_MEDIA_PLAY), input::keyboard::Unknown);
-}
-
-TEST(InputModifiers, EmptyWhenNoModifierIsHeld) {
-    EXPECT_EQ(input::modifierNames(SDL_KMOD_NONE), "");
 }
 
 TEST(InputModifiers, LeftAndRightMapToOneName) {
@@ -71,6 +64,7 @@ TEST(InputModifiers, CombinationsUseCtrlAltShiftSuperOrder) {
 }
 
 TEST(InputModifiers, LockAndModeKeysAreIgnored) {
+    EXPECT_EQ(input::modifierNames(SDL_KMOD_NONE), "");
     EXPECT_EQ(input::modifierNames(SDL_KMOD_NUM | SDL_KMOD_CAPS | SDL_KMOD_MODE | SDL_KMOD_SCROLL), "");
     EXPECT_EQ(input::modifierNames(SDL_KMOD_CAPS | SDL_KMOD_LSHIFT), "Shift");
 }

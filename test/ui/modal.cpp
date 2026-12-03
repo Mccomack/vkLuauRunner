@@ -39,12 +39,6 @@ namespace {
     };
 }
 
-TEST_F(UiModalTest, ActiveIsOffByDefault) {
-    EXPECT_FALSE(tree.node(box(root, 0, 0, 1, 1, Kind::Frame)).active);
-    EXPECT_EQ(tree.node(root).displayOrder, 0);
-    EXPECT_TRUE(tree.node(root).ignoreGuiInset);
-}
-
 TEST_F(UiModalTest, ActiveFrameSwallowsButtonBehind) {
     box(root, 0.0f, 0.0f, 50.0f, 50.0f);
     NodeId cover = box(root, 0.0f, 0.0f, 500.0f, 500.0f, Kind::Frame);

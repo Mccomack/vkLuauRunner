@@ -23,6 +23,9 @@ namespace {
         void close(int id) override { closed.push_back(id); }
     };
 
+    constexpr const char* kPrologue =
+        "local Notification = engine:GetService('Notification') ";
+
     struct Fixture {
         FakeBackend* fake;
         notify::Center center;
@@ -44,7 +47,7 @@ namespace {
               main(level) {
             luau::global::registerDefaultFunctions(*main);
             luau::library::registerDefaultLibraries(*main);
-            luau::registerObject(*main, object.info());
+            luau::object::addService(*main, object.info());
             luau::sandbox(main);
             holder.emplace(main);
             luau::sandbox(*holder);
@@ -53,7 +56,7 @@ namespace {
         std::string run(const std::string& src) {
             testing::internal::CaptureStdout();
             try {
-                luau::run::runLuau(**holder, src);
+                luau::run::runLuau(**holder, kPrologue + src);
             } catch (...) {
                 testing::internal::GetCapturedStdout();
                 throw;
@@ -67,7 +70,7 @@ namespace {
             std::string message;
             testing::internal::CaptureStdout();
             try {
-                luau::run::runLuau(th, src);
+                luau::run::runLuau(th, kPrologue + src);
             } catch (const std::exception& e) {
                 message = e.what();
             }

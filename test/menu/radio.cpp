@@ -113,7 +113,7 @@ TEST(MenuRadio, RadioOnPlainItemOrSubmenuIsRejected) {
     );
 }
 
-TEST(MenuRadio, SelectChecksOneAndClearsTheRestOfTheGroup) {
+TEST(MenuRadio, SelectClearsTheRestOfItsGroupOnly) {
     Menu m = sample();
     auto changed = menu::selectRadio(m, "large");
 
@@ -121,11 +121,6 @@ TEST(MenuRadio, SelectChecksOneAndClearsTheRestOfTheGroup) {
     EXPECT_TRUE(menu::find(m, "large")->checked);
     EXPECT_FALSE(menu::find(m, "medium")->checked);
     EXPECT_FALSE(menu::find(m, "small")->checked);
-}
-
-TEST(MenuRadio, SelectLeavesOtherGroupsAlone) {
-    Menu m = sample();
-    menu::selectRadio(m, "small");
     EXPECT_TRUE(menu::find(m, "light")->checked);
     EXPECT_FALSE(menu::find(m, "dark")->checked);
 }

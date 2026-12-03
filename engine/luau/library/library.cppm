@@ -25,7 +25,8 @@ void luau::library::registerDefaultLibraries(lua_State* L) {
     for (const luau::libRegInfo* libInfo : kDefaultLibraries)
         luau::registerLibrary(L, *libInfo);
 
-    luau::library::registerPlatform(L, ::os::name);
+    luau::registerEnum(L);
+    luau::library::registerPlatform(L, ::os::os);
     luau::library::registerProcess(L);
     luau::ipc::registerIpc(L);
 }

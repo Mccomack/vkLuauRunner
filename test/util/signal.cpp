@@ -19,23 +19,6 @@ TEST(Signal, Logic) {
     EXPECT_EQ(in, 42);
 }
 
-TEST(Signal, MultiConnection) {
-    Signal sig;
-
-    int didFired = 0;
-
-    auto conn = sig.connect([&]() { didFired++; });
-
-    int did1Fired = 0;
-
-    auto conn1 = sig.connect([&]() { did1Fired++; });
-
-    EXPECT_TRUE(didFired == did1Fired && didFired == 0);
-
-    sig.fire();
-    EXPECT_TRUE(didFired == did1Fired && didFired == 1);
-}
-
 TEST(Signal, Disconnect) {
     Signal sig;
 

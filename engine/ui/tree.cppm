@@ -50,6 +50,10 @@ export namespace ui {
         std::string image;
         Color imageColor{1.0f, 1.0f, 1.0f};
         float imageTransparency = 0.0f;
+        // Button, ImageButton만 그리기에 반영
+        bool autoButtonColor = true;
+        // false면 입력을 받지 않음. 자손에는 영향 없음
+        bool interactable = true;
 
         // 마지막 layout 결과. Root에 닿지 않는 노드는 갱신 안 됨
         Rect abs;
@@ -86,6 +90,8 @@ export namespace ui {
         DrawList build() const;
         // 없으면 null
         NodeId hitTest(Vec2 point) const;
+        // build의 호버, 눌림 효과용
+        void setPointer(NodeId hovered, NodeId pressed);
 
        private:
         struct Slot {
@@ -108,6 +114,8 @@ export namespace ui {
         std::vector<std::uint32_t> free_;
         std::vector<NodeId> roots_;
         std::size_t alive_ = 0;
+        NodeId hovered_;
+        NodeId pressed_;
     };
 }
 
@@ -139,6 +147,28 @@ namespace ui {
 
         bool drawsImage(Kind kind) {
             return kind == Kind::Image || kind == Kind::ImageButton;
+        }
+
+        bool isButton(Kind kind) {
+            return kind == Kind::Button || kind == Kind::ImageButton;
+        }
+
+        constexpr float kHoverShade = 0.15f;
+        constexpr float kPressShade = 0.3f;
+        constexpr float kDisabledAlpha = 0.5f;
+        // 어두운 색은 곱해 어둡게 하면 변화가 안 보여 밝게 함
+        constexpr float kDarkLuma = 0.5f;
+
+        Color shade(const Color& c, float amount) {
+            float luma = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+            if (luma < kDarkLuma)
+                return {
+                    c.r + (1.0f - c.r) * amount,
+                    c.g + (1.0f - c.g) * amount,
+                    c.b + (1.0f - c.b) * amount,
+                };
+            float k = 1.0f - amount;
+            return {c.r * k, c.g * k, c.b * k};
         }
 
         Rect inset(const Rect& r, const Padding& p) {
@@ -524,8 +554,28 @@ namespace ui {
             float strokeAlpha = 0.0f;
             if (n.stroke && n.stroke->thickness > 0.0f)
                 strokeAlpha = alphaOf(n.stroke->transparency);
+            float imageAlpha = alphaOf(n.imageTransparency);
+            float textAlpha = alphaOf(n.textTransparency);
+            Color bgColor = n.backgroundColor;
+            Color imageColor = n.imageColor;
+            Color textColor = n.textColor;
+            bool button = isButton(s.kind);
+            if (button && !n.interactable) {
+                bgAlpha *= kDisabledAlpha;
+                strokeAlpha *= kDisabledAlpha;
+                imageAlpha *= kDisabledAlpha;
+                textAlpha *= kDisabledAlpha;
+            } else if (button && n.autoButtonColor && id == hovered_) {
+                float amount = id == pressed_ ? kPressShade : kHoverShade;
+                if (bgAlpha > 0.0f)
+                    bgColor = shade(bgColor, amount);
+                if (s.kind == Kind::ImageButton)
+                    imageColor = shade(imageColor, amount);
+                else if (bgAlpha <= 0.0f)
+                    textColor = shade(textColor, amount);
+            }
             if (hasArea && (bgAlpha > 0.0f || strokeAlpha > 0.0f)) {
-                const Color& c = n.backgroundColor;
+                const Color& c = bgColor;
                 DrawCmd cmd{
                     .kind = DrawKind::Rect,
                     .rect = n.abs,
@@ -541,10 +591,9 @@ namespace ui {
                 out.push_back(std::move(cmd));
             }
 
-            float imageAlpha = alphaOf(n.imageTransparency);
             if (drawsImage(s.kind) && hasArea && !n.image.empty() &&
                 imageAlpha > 0.0f) {
-                const Color& c = n.imageColor;
+                const Color& c = imageColor;
                 out.push_back(DrawCmd{
                     .kind = DrawKind::Image,
                     .rect = n.abs,
@@ -555,9 +604,8 @@ namespace ui {
                 });
             }
 
-            float textAlpha = alphaOf(n.textTransparency);
             if (drawsText(s.kind) && !n.text.empty() && textAlpha > 0.0f) {
-                const Color& c = n.textColor;
+                const Color& c = textColor;
                 auto pushText = [&](const std::string& t, const Rect& r) {
                     if (t.empty())
                         return;
@@ -584,8 +632,9 @@ namespace ui {
         std::vector<NodeId> order = paintOrder();
         for (NodeId id : std::views::reverse(order)) {
             const Slot& s = slots_[id.index];
-            if ((!s.node.interactive && !s.node.active) ||
-                !contains(s.node.abs, point))
+            const Node& n = s.node;
+            bool takes = (n.interactive && n.interactable) || n.active;
+            if (!takes || !contains(n.abs, point))
                 continue;
             std::optional<Rect> clip = clipOf(s.parent);
             if (clip && !contains(*clip, point))
@@ -593,5 +642,10 @@ namespace ui {
             return id;
         }
         return NodeId{};
+    }
+
+    void Tree::setPointer(NodeId hovered, NodeId pressed) {
+        hovered_ = hovered;
+        pressed_ = pressed;
     }
 }

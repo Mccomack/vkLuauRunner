@@ -4,8 +4,11 @@
 import std;
 import luau;
 import luauGamepadImpl;
+import input;
 
 using namespace std::chrono_literals;
+using input::gamepadAxis;
+using input::gamepadButton;
 
 namespace {
     struct RumbleLog {
@@ -36,7 +39,8 @@ namespace {
             object = std::make_unique<luau::object::GamepadObject>(*impl);
             state = std::make_unique<luau::State>(luau::SecurityType::eDefault);
             luau::global::registerDefaultFunctions(**state);
-            luau::registerObject(**state, object->info());
+            luau::registerEnum(**state);
+            luau::object::addService(**state, object->info());
             luau::sandbox(*state);
         }
 
@@ -76,7 +80,9 @@ namespace {
             luau::Environment env(*state);
             luau::sandbox(env);
             testing::internal::CaptureStdout();
-            luau::run::runLuau(*env, src);
+            luau::run::runLuau(
+                *env, "local Gamepad = engine:GetService('Gamepad') " + src
+            );
             return testing::internal::GetCapturedStdout();
         }
 
@@ -95,17 +101,11 @@ namespace {
 
 TEST_F(LuauGamepadImplTest, NoPadsMeansEmptyListFalseAndZero) {
     EXPECT_TRUE(impl->connected().empty());
-    EXPECT_FALSE(impl->buttonDown(1, "South"));
-    EXPECT_FLOAT_EQ(impl->axis(1, "LeftX"), 0.0f);
+    EXPECT_FALSE(impl->buttonDown(1, gamepadButton::South));
+    EXPECT_FLOAT_EQ(impl->axis(1, gamepadAxis::LeftX), 0.0f);
     EXPECT_FALSE(impl->rumble(1, 1, 1, 100));
-    EXPECT_FALSE(impl->buttonDown(-1, "South"));
+    EXPECT_FALSE(impl->buttonDown(-1, gamepadButton::South));
     EXPECT_FALSE(impl->rumble(0, 1, 1, 100));
-}
-
-TEST_F(LuauGamepadImplTest, UnknownNamesThrowEvenWithoutPads) {
-    EXPECT_THROW(impl->buttonDown(1, "A"), std::invalid_argument);
-    EXPECT_THROW(impl->buttonDown(1, "south"), std::invalid_argument);
-    EXPECT_THROW(impl->axis(1, "Trigger"), std::invalid_argument);
 }
 
 TEST_F(LuauGamepadImplTest, VirtualPadConnectsAndIsListed) {
@@ -116,7 +116,9 @@ TEST_F(LuauGamepadImplTest, VirtualPadConnectsAndIsListed) {
     ASSERT_EQ(list.size(), 1u);
     EXPECT_EQ(list[0].id, static_cast<int>(virtualId));
     EXPECT_EQ(list[0].name, "Virtual Pad");
-    EXPECT_FALSE(list[0].type.empty());
+    EXPECT_EQ(
+        list[0].type, input::gamepadTypeFromSDL(SDL_GetGamepadTypeForID(virtualId))
+    );
 
     EXPECT_THAT(pumpLuau(), testing::HasSubstr(std::format("con\t{}\tVirtual Pad", virtualId)));
 }
@@ -133,17 +135,17 @@ TEST_F(LuauGamepadImplTest, ButtonsAndAxesFlowFromSDL) {
     ASSERT_TRUE(SDL_SetJoystickVirtualAxis(joystick(), SDL_GAMEPAD_AXIS_LEFTX, 32767));
     pumpSDL();
 
-    EXPECT_TRUE(impl->buttonDown(id, "East"));
-    EXPECT_FALSE(impl->buttonDown(id, "South"));
-    EXPECT_FLOAT_EQ(impl->axis(id, "LeftX"), 1.0f);
+    EXPECT_TRUE(impl->buttonDown(id, gamepadButton::East));
+    EXPECT_FALSE(impl->buttonDown(id, gamepadButton::South));
+    EXPECT_FLOAT_EQ(impl->axis(id, gamepadAxis::LeftX), 1.0f);
 
     std::string out = pumpLuau();
-    EXPECT_THAT(out, testing::HasSubstr("bd\tEast"));
-    EXPECT_THAT(out, testing::HasSubstr("ax\tLeftX\t1"));
+    EXPECT_THAT(out, testing::HasSubstr("bd\tEnum.GamepadButton.East"));
+    EXPECT_THAT(out, testing::HasSubstr("ax\tEnum.GamepadAxis.LeftX\t1"));
 
     ASSERT_TRUE(SDL_SetJoystickVirtualButton(joystick(), SDL_GAMEPAD_BUTTON_EAST, false));
     pumpSDL();
-    EXPECT_FALSE(impl->buttonDown(id, "East"));
+    EXPECT_FALSE(impl->buttonDown(id, gamepadButton::East));
 }
 
 TEST_F(LuauGamepadImplTest, RumbleReachesTheDevice) {
@@ -159,7 +161,7 @@ TEST_F(LuauGamepadImplTest, DetachDisconnectsAndClearsState) {
     int id = static_cast<int>(virtualId);
     ASSERT_TRUE(SDL_SetJoystickVirtualButton(joystick(), SDL_GAMEPAD_BUTTON_SOUTH, true));
     pumpSDL();
-    ASSERT_TRUE(impl->buttonDown(id, "South"));
+    ASSERT_TRUE(impl->buttonDown(id, gamepadButton::South));
 
     run("Gamepad.Disconnected:Connect(function(id) print('dis', id) end)");
     ASSERT_TRUE(SDL_DetachVirtualJoystick(virtualId));
@@ -167,7 +169,7 @@ TEST_F(LuauGamepadImplTest, DetachDisconnectsAndClearsState) {
     pumpSDL();
 
     EXPECT_TRUE(impl->connected().empty());
-    EXPECT_FALSE(impl->buttonDown(id, "South"));
+    EXPECT_FALSE(impl->buttonDown(id, gamepadButton::South));
     EXPECT_FALSE(impl->rumble(id, 1, 1, 100));
     EXPECT_THAT(pumpLuau(), testing::HasSubstr(std::format("dis\t{}", id)));
 }

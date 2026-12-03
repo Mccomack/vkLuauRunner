@@ -56,14 +56,13 @@ export namespace graphic::text {
     struct GlyphBitmap {
         int width = 0;
         int height = 0;
-        // 펜 위치 기준(px, 아래로 +y)
+        // 펜 위치 기준(px, 아래로 +y). 요청한 굽기 크기의 px
         glm::vec2 offset0{0.0f};
         glm::vec2 offset1{0.0f};
-        float advance = 0.0f;
         std::vector<unsigned char> pixels;
     };
 
-    // 모든 값은 GlyphAtlas::BAKE_PIXEL_SIZE 기준 px
+    // ascent, lineHeight, advance는 GlyphAtlas::BAKE_PIXEL_SIZE 기준 px
     class GlyphRasterizer {
        public:
         virtual ~GlyphRasterizer() = default;
@@ -72,9 +71,10 @@ export namespace graphic::text {
         virtual float lineHeight() const = 0;
         // 어느 폰트에도 없으면 nullopt
         virtual std::optional<float> advance(char32_t codepoint) = 0;
+        // 글리프 크기는 pixelSize(px). 1 이상
         virtual std::optional<GlyphBitmap> rasterize(
             char32_t codepoint,
-            int oversample
+            int pixelSize
         ) = 0;
     };
 
@@ -85,7 +85,7 @@ export namespace graphic::text {
 
     class GlyphAtlas {
        public:
-        // 아틀라스 글리프 크기(px), 그릴 때 스케일
+        // 글리프를 구울 수 있는 최대 크기(px). 더 크면 늘려서 그림
         static constexpr float BAKE_PIXEL_SIZE = 48.0f;
         static constexpr uint32_t ATLAS_SIZE = 2048;
         // 오른쪽 아래 구석에 구운 단색 블록 한 변(px). 사각형 그리기에 씀
@@ -98,15 +98,22 @@ export namespace graphic::text {
             glm::vec2 uv1{0.0f};
             glm::vec2 offset0{0.0f};
             glm::vec2 offset1{0.0f};
-            float advance = 0.0f;
             bool visible = false;
         };
+
+        static std::uint64_t keyOf(char32_t codepoint, int bakeSize) {
+            return static_cast<std::uint64_t>(bakeSize) << 32 | codepoint;
+        }
+
+        // 구울 정수 크기. 그릴 크기를 반올림하고 BAKE_PIXEL_SIZE로 제한
+        static int bakeSizeFor(float pixelSize);
 
         // measure가 const라도 대체 폰트를 늦게 읽도록 포인터로 둠
         std::unique_ptr<GlyphRasterizer> rasterizer;
 
-        std::unordered_map<char32_t, Glyph> glyphs;
+        std::unordered_map<std::uint64_t, Glyph> glyphs;
         std::unordered_set<char32_t> missing;
+        mutable std::unordered_map<char32_t, float> advances;
 
         float ascent = 0.0f;
         float lineHeight = 0.0f;
@@ -123,7 +130,7 @@ export namespace graphic::text {
 
         void reset();
         std::optional<Glyph> pack(const GlyphBitmap& bitmap);
-        const Glyph* find(char32_t codepoint);
+        const Glyph* find(char32_t codepoint, int bakeSize);
         float advanceOf(char32_t codepoint) const;
 
        public:
@@ -450,13 +457,13 @@ namespace {
         struct Face {
             FontBytes data;
             stbtt_fontinfo info{};
-            float scale = 0.0f;
         };
 
         std::vector<Face> faces;
         std::vector<std::filesystem::path> pending;
 
-        float emPixels = 0.0f;
+        // 글자 높이 1px당 em 크기. 대체 폰트도 em을 맞춤
+        float emPerPixel = 0.0f;
         float ascentPx = 0.0f;
         float lineHeightPx = 0.0f;
 
@@ -489,15 +496,18 @@ namespace {
                 if (!face)
                     continue;
 
-                // 기본 폰트와 em 크기를 맞춤
-                face->scale =
-                    stbtt_ScaleForMappingEmToPixels(&face->info, emPixels);
                 faces.push_back(std::move(*face));
 
                 return true;
             }
 
             return false;
+        }
+
+        float scaleOf(const Face& face, float pixelSize) const {
+            return stbtt_ScaleForMappingEmToPixels(
+                &face.info, emPerPixel * pixelSize
+            );
         }
 
         // 반환 포인터는 다음 find 전까지만 유효
@@ -529,16 +539,18 @@ namespace {
             if (!face)
                 throw std::runtime_error("cannot parse font file");
 
-            face->scale = stbtt_ScaleForPixelHeight(&face->info, pixelHeight);
-            emPixels = face->scale /
-                       stbtt_ScaleForMappingEmToPixels(&face->info, 1.0f);
+            const float scale =
+                stbtt_ScaleForPixelHeight(&face->info, pixelHeight);
+            emPerPixel = scale /
+                         stbtt_ScaleForMappingEmToPixels(&face->info, 1.0f) /
+                         pixelHeight;
 
             int ascentRaw, descentRaw, lineGapRaw;
             stbtt_GetFontVMetrics(
                 &face->info, &ascentRaw, &descentRaw, &lineGapRaw
             );
-            ascentPx = ascentRaw * face->scale;
-            lineHeightPx = (ascentRaw - descentRaw + lineGapRaw) * face->scale;
+            ascentPx = ascentRaw * scale;
+            lineHeightPx = (ascentRaw - descentRaw + lineGapRaw) * scale;
 
             faces.push_back(std::move(*face));
         }
@@ -555,44 +567,37 @@ namespace {
             int advanceRaw, bearing;
             stbtt_GetGlyphHMetrics(&face->info, glyph, &advanceRaw, &bearing);
 
-            return advanceRaw * face->scale;
+            return advanceRaw *
+                   scaleOf(*face, graphic::text::GlyphAtlas::BAKE_PIXEL_SIZE);
         }
 
         std::optional<graphic::text::GlyphBitmap> rasterize(
             char32_t codepoint,
-            int oversample
+            int pixelSize
         ) override {
             int glyph = 0;
             const Face* face = find(codepoint, glyph);
             if (!face)
                 return std::nullopt;
 
-            const float scale = face->scale * oversample;
-            const float recip = 1.0f / oversample;
+            const float scale = scaleOf(*face, static_cast<float>(pixelSize));
 
-            int advanceRaw, bearing;
-            stbtt_GetGlyphHMetrics(&face->info, glyph, &advanceRaw, &bearing);
-
-            graphic::text::GlyphBitmap bitmap{
-                .advance = advanceRaw * face->scale
-            };
+            graphic::text::GlyphBitmap bitmap;
 
             int x0, y0, x1, y1;
-            stbtt_GetGlyphBitmapBoxSubpixel(
-                &face->info, glyph, scale, scale, 0, 0, &x0, &y0, &x1, &y1
+            stbtt_GetGlyphBitmapBox(
+                &face->info, glyph, scale, scale, &x0, &y0, &x1, &y1
             );
             if (x1 <= x0 || y1 <= y0)
                 return bitmap;
 
-            // stbtt_PackFontRanges와 같은 크기와 오프셋 계산
-            bitmap.width = x1 - x0 + oversample - 1;
-            bitmap.height = y1 - y0 + oversample - 1;
+            bitmap.width = x1 - x0;
+            bitmap.height = y1 - y0;
             bitmap.pixels.assign(
                 static_cast<std::size_t>(bitmap.width) * bitmap.height, 0
             );
 
-            float subX, subY;
-            stbtt_MakeGlyphBitmapSubpixelPrefilter(
+            stbtt_MakeGlyphBitmap(
                 &face->info,
                 bitmap.pixels.data(),
                 bitmap.width,
@@ -600,29 +605,15 @@ namespace {
                 bitmap.width,
                 scale,
                 scale,
-                0,
-                0,
-                oversample,
-                oversample,
-                &subX,
-                &subY,
                 glyph
             );
 
-            bitmap.offset0 = {x0 * recip + subX, y0 * recip + subY};
-            bitmap.offset1 = {
-                (x0 + bitmap.width) * recip + subX,
-                (y0 + bitmap.height) * recip + subY
-            };
+            bitmap.offset0 = {static_cast<float>(x0), static_cast<float>(y0)};
+            bitmap.offset1 = {static_cast<float>(x1), static_cast<float>(y1)};
 
             return bitmap;
         }
     };
-
-    // 라틴 문자만 오버샘플링. 나머지는 아틀라스 공간 우선
-    int oversampleFor(char32_t codepoint) {
-        return codepoint < 0x0250 ? 2 : 1;
-    }
 }
 
 std::vector<std::filesystem::path> graphic::text::fallbackFontPaths(
@@ -692,6 +683,7 @@ graphic::text::GlyphAtlas::GlyphAtlas(
 void graphic::text::GlyphAtlas::reset() {
     glyphs.clear();
     missing.clear();
+    advances.clear();
     std::ranges::fill(pixels, 0);
 
     shelfX = 0;
@@ -705,21 +697,18 @@ void graphic::text::GlyphAtlas::reset() {
 
     dirtyBegin = 0;
     dirtyEnd = ATLAS_SIZE;
+}
 
-    // '?'는 대체 글리프라 항상 있어야 함
-    for (char32_t cp = U' '; cp <= U'~'; cp++)
-        find(cp);
-    for (char32_t cp = 0xA0; cp <= 0xFF; cp++)
-        find(cp);
+int graphic::text::GlyphAtlas::bakeSizeFor(float pixelSize) {
+    if (!(pixelSize >= 1.0f))
+        return 1;
+
+    return static_cast<int>(std::min(std::round(pixelSize), BAKE_PIXEL_SIZE));
 }
 
 std::optional<graphic::text::GlyphAtlas::Glyph>
 graphic::text::GlyphAtlas::pack(const GlyphBitmap& bitmap) {
-    Glyph glyph{
-        .offset0 = bitmap.offset0,
-        .offset1 = bitmap.offset1,
-        .advance = bitmap.advance
-    };
+    Glyph glyph{.offset0 = bitmap.offset0, .offset1 = bitmap.offset1};
 
     if (bitmap.width <= 0 || bitmap.height <= 0)
         return glyph;
@@ -769,16 +758,19 @@ graphic::text::GlyphAtlas::pack(const GlyphBitmap& bitmap) {
 }
 
 const graphic::text::GlyphAtlas::Glyph* graphic::text::GlyphAtlas::find(
-    char32_t codepoint
+    char32_t codepoint,
+    int bakeSize
 ) {
-    if (auto it = glyphs.find(codepoint); it != glyphs.end())
+    const std::uint64_t key = keyOf(codepoint, bakeSize);
+
+    if (auto it = glyphs.find(key); it != glyphs.end())
         return &it->second;
 
     if (missing.contains(codepoint))
         return nullptr;
 
     std::optional<GlyphBitmap> bitmap =
-        rasterizer->rasterize(codepoint, oversampleFor(codepoint));
+        rasterizer->rasterize(codepoint, bakeSize);
     if (!bitmap) {
         missing.insert(codepoint);
         return nullptr;
@@ -788,27 +780,40 @@ const graphic::text::GlyphAtlas::Glyph* graphic::text::GlyphAtlas::find(
     if (!glyph) {
         full = true;
 
-        // 다음 비우기까지 '?' 모양, 폭은 원래대로
-        auto fallback = glyphs.find(U'?');
+        // 다음 비우기까지 '?' 모양
+        auto fallback = glyphs.find(keyOf(U'?', bakeSize));
         glyph = fallback == glyphs.end() ? Glyph{} : fallback->second;
-        glyph->advance = bitmap->advance;
+
+        // 이 크기의 '?'도 못 구웠으면 다른 크기의 '?'를 늘려 씀
+        for (int s = static_cast<int>(BAKE_PIXEL_SIZE);
+             !glyph->visible && s >= 1;
+             --s) {
+            auto other = glyphs.find(keyOf(U'?', s));
+            if (other == glyphs.end() || !other->second.visible)
+                continue;
+            const float k = static_cast<float>(bakeSize) / s;
+            glyph = other->second;
+            glyph->offset0 *= k;
+            glyph->offset1 *= k;
+        }
     }
 
-    return &glyphs.emplace(codepoint, *glyph).first->second;
+    return &glyphs.emplace(key, *glyph).first->second;
 }
 
 float graphic::text::GlyphAtlas::advanceOf(char32_t codepoint) const {
-    if (auto it = glyphs.find(codepoint); it != glyphs.end())
-        return it->second.advance;
+    if (auto it = advances.find(codepoint); it != advances.end())
+        return it->second;
 
-    if (!missing.contains(codepoint))
-        if (std::optional<float> advance = rasterizer->advance(codepoint))
-            return *advance;
+    float advance = 0.0f;
+    if (std::optional<float> own = rasterizer->advance(codepoint))
+        advance = *own;
+    else if (std::optional<float> question = rasterizer->advance(U'?'))
+        advance = *question;
 
-    if (auto it = glyphs.find(U'?'); it != glyphs.end())
-        return it->second.advance;
+    advances.emplace(codepoint, advance);
 
-    return 0.0f;
+    return advance;
 }
 
 bool graphic::text::GlyphAtlas::evictIfFull() {
@@ -1359,39 +1364,47 @@ void graphic::text::GlyphAtlas::layout(
     float pixelSize,
     glm::vec4 color
 ) {
-    const float scale = pixelSize / BAKE_PIXEL_SIZE;
+    const int bakeSize = bakeSizeFor(pixelSize);
+    // 구운 크기와 그릴 크기가 같으면 1
+    const float glyphScale = pixelSize / static_cast<float>(bakeSize);
+    const float metricScale = pixelSize / BAKE_PIXEL_SIZE;
 
-    const Glyph* fallback = find(U'?');
+    const Glyph* fallback = find(U'?', bakeSize);
 
     float cursorX = 0.0f;
-    float cursorY = ascent;
+    float cursorY = ascent * metricScale;
 
     for (char32_t cp : utf8::decode(utf8)) {
         if (cp == U'\n') {
             cursorX = 0.0f;
-            cursorY += lineHeight;
+            cursorY += lineHeight * metricScale;
             continue;
         }
 
-        const Glyph* glyph = find(cp);
+        const Glyph* glyph = find(cp, bakeSize);
         if (!glyph)
             glyph = fallback;
-        if (!glyph)
+
+        const float advance = advanceOf(cp) * metricScale;
+
+        if (!glyph || !glyph->visible) {
+            cursorX += advance;
             continue;
+        }
 
         if (vertices.size() / 4 >= MAX_QUADS)
             return;
 
+        // 글리프 왼쪽 위를 정수 픽셀에 맞춰야 텍셀과 화면 픽셀이 1:1
         const glm::vec2 pen(cursorX, cursorY);
-        cursorX += glyph->advance;
-
-        if (!glyph->visible)
-            continue;
-
-        const glm::vec2 p0 = pos + (pen + glyph->offset0) * scale;
-        const glm::vec2 p1 = pos + (pen + glyph->offset1) * scale;
+        const glm::vec2 p0 =
+            glm::round(pos + pen + glyph->offset0 * glyphScale);
+        const glm::vec2 p1 =
+            p0 + (glyph->offset1 - glyph->offset0) * glyphScale;
         const glm::vec2 t0 = glyph->uv0;
         const glm::vec2 t1 = glyph->uv1;
+
+        cursorX += advance;
 
         vertices.push_back({p0, t0, color});
         vertices.push_back({{p1.x, p0.y}, {t1.x, t0.y}, color});

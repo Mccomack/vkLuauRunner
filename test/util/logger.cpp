@@ -12,45 +12,26 @@ namespace {
     }
 }
 
-TEST(Logger, ShortPathKeepsEngineRelativePath) {
-    EXPECT_EQ(Logger::shortPath("/a/b/engine/x/y.cppm"), "x/y.cppm");
-}
-
-TEST(Logger, ShortPathKeepsPlatformRelativePath) {
-    EXPECT_EQ(
-        Logger::shortPath("/a/platform/linux/main.cpp"), "linux/main.cpp"
-    );
-}
-
-TEST(Logger, ShortPathKeepsTestRelativePath) {
-    EXPECT_EQ(Logger::shortPath("/r/test/util/a.cpp"), "util/a.cpp");
-}
-
-TEST(Logger, ShortPathWithoutRootKeepsFileName) {
-    EXPECT_EQ(Logger::shortPath("/usr/include/foo.h"), "foo.h");
-    EXPECT_EQ(Logger::shortPath("foo.h"), "foo.h");
-}
-
-TEST(Logger, ShortPathNullIsQuestionMark) {
-    EXPECT_EQ(Logger::shortPath(nullptr), "?");
-}
-
-TEST(Logger, ShortPathEmptyStaysEmpty) {
-    EXPECT_EQ(Logger::shortPath(""), "");
-}
-
-TEST(Logger, ShortPathNormalizesBackslash) {
-    EXPECT_EQ(Logger::shortPath(R"(C:\a\engine\x\y.cppm)"), "x/y.cppm");
-    EXPECT_EQ(Logger::shortPath(R"(C:\a/engine/x\y.cppm)"), "x/y.cppm");
-    EXPECT_EQ(Logger::shortPath(R"(C:\a\b.cpp)"), "b.cpp");
-}
-
-TEST(Logger, ShortPathUsesLastOccurrenceOfFirstMatchingRoot) {
-    EXPECT_EQ(Logger::shortPath("/a/engine/b/engine/c.cppm"), "c.cppm");
-    EXPECT_EQ(
-        Logger::shortPath("/a/engine/b/platform/c.cpp"), "b/platform/c.cpp"
-    );
-    EXPECT_EQ(Logger::shortPath("/a/platform/b/engine/c.cpp"), "c.cpp");
+TEST(Logger, ShortPath) {
+    const std::pair<const char*, std::string_view> cases[] = {
+        {"/a/b/engine/x/y.cppm", "x/y.cppm"},
+        {"/a/platform/linux/main.cpp", "linux/main.cpp"},
+        {"/r/test/util/a.cpp", "util/a.cpp"},
+        {"/usr/include/foo.h", "foo.h"},
+        {"foo.h", "foo.h"},
+        {nullptr, "?"},
+        {"", ""},
+        {R"(C:\a\engine\x\y.cppm)", "x/y.cppm"},
+        {R"(C:\a/engine/x\y.cppm)", "x/y.cppm"},
+        {R"(C:\a\b.cpp)", "b.cpp"},
+        {"/a/engine/b/engine/c.cppm", "c.cppm"},
+        {"/a/engine/b/platform/c.cpp", "b/platform/c.cpp"},
+        {"/a/platform/b/engine/c.cpp", "c.cpp"},
+    };
+    for (auto [path, expected] : cases) {
+        EXPECT_EQ(Logger::shortPath(path), expected)
+            << (path ? path : "nullptr");
+    }
 }
 
 TEST(Logger, FormatContainsLevelAndShortenedLocation) {

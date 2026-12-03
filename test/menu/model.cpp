@@ -140,12 +140,15 @@ TEST(MenuModel, TagsFollowDepthFirstOrderAndSkipNonClickables) {
     EXPECT_EQ(items[2]->id, "r1");
     EXPECT_EQ(items[3]->id, "grid");
 
-    EXPECT_EQ(menu::tagOf(m, "new"), 1);
-    EXPECT_EQ(menu::tagOf(m, "r1"), 3);
+    for (std::size_t i = 0; i < items.size(); i++) {
+        int tag = menu::tagOf(m, items[i]->id);
+        EXPECT_EQ(tag, static_cast<int>(i) + 1);
+        EXPECT_EQ(menu::itemForTag(m, tag), items[i]);
+    }
     EXPECT_EQ(menu::tagOf(m, "missing"), 0);
-    EXPECT_EQ(menu::itemForTag(m, 3)->id, "r1");
     EXPECT_EQ(menu::itemForTag(m, 0), nullptr);
     EXPECT_EQ(menu::itemForTag(m, 99), nullptr);
+    EXPECT_EQ(menu::itemForTag(m, -1), nullptr);
 }
 
 TEST(MenuModel, FindReturnsMutableAndConstItems) {
@@ -192,17 +195,6 @@ TEST(MenuShortcut, SingleCharacterKeysAreLowercasedAndDigitsKept) {
 TEST(MenuShortcut, FunctionKeysOutsideF1ToF12AreRejected) {
     for (std::string_view bad : {"F0", "F13", "F24", "Ctrl+F99"})
         EXPECT_FALSE(menu::parseShortcut(bad).has_value()) << bad;
-}
-
-TEST(MenuModel, EveryClickableTagRoundTripsAndStartsAtOne) {
-    Menu m = sample();
-    auto items = menu::clickable(m);
-    for (std::size_t i = 0; i < items.size(); i++) {
-        int tag = menu::tagOf(m, items[i]->id);
-        EXPECT_EQ(tag, static_cast<int>(i) + 1);
-        EXPECT_EQ(menu::itemForTag(m, tag), items[i]);
-    }
-    EXPECT_EQ(menu::itemForTag(m, -1), nullptr);
 }
 
 TEST(MenuModel, SubmenusAndSeparatorsHaveNoTag) {

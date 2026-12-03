@@ -1,6 +1,7 @@
 #include <SDL3/SDL.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <lua.h>
 import std;
 import ui;
 import menubar;
@@ -44,7 +45,8 @@ namespace {
         LuaWindow() {
             luau::global::registerDefaultFunctions(*main);
             luau::object::registerInstanceLibrary(*main);
-            luau::registerObject(*main, window.info());
+            luau::object::pushWindowInstance(*main, window);
+            lua_setglobal(*main, "Window");
             luau::sandbox(main);
             env.emplace(main);
             luau::sandbox(*env);
@@ -92,7 +94,7 @@ namespace {
     constexpr const char* kButtonScript = R"(
         local gui = Instance.new("ScreenGui")
         gui.Parent = Window
-        local b = Instance.new("TextButton", gui)
+        local b = Instance.new("TextButton", { Parent = gui })
         b.Position = UDim2.fromOffset(100, 100)
         b.Size = UDim2.fromOffset(100, 50)
         for _, name in {"MouseEnter", "MouseLeave", "MouseButton1Down", "MouseButton1Up", "MouseButton1Click"} do
@@ -260,19 +262,13 @@ TEST(GuiBridge, ComposePassesInsetToGuiThatDoesNotIgnoreIt) {
     EXPECT_EQ(t.tree.hitTest({20, 46}), t.button);
 }
 
-TEST(GuiBridge, ComposeKeepsDefaultGuiUnderMenuBar) {
-    ButtonTree t;
-    ui::DrawList list = guiBridge::compose(t.tree, {800, 600}, fakeMeasure, "f", 26, {});
-    EXPECT_EQ(list[0].rect, (ui::Rect{0, 0, 200, 100}));
-}
-
 TEST(GuiBridge, ActiveFrameBlocksPointerToButtonBehind) {
     LuaWindow w;
     w.run(kButtonScript);
     w.run(R"(
         local modal = Instance.new("ScreenGui")
         modal.DisplayOrder = 1
-        local cover = Instance.new("Frame", modal)
+        local cover = Instance.new("Frame", { Parent = modal })
         cover.Size = UDim2.fromScale(1, 1)
         cover.BackgroundTransparency = 0.5
         cover.Active = true
@@ -286,4 +282,47 @@ TEST(GuiBridge, ActiveFrameBlocksPointerToButtonBehind) {
     std::string out = LuaWindow::pump();
 
     EXPECT_THAT(out, testing::Not(HasSubstr("Mouse")));
+}
+
+TEST(GuiBridge, HoverShadesButtonInComposedList) {
+    LuaWindow w;
+    w.run(kButtonScript);
+    w.layout();
+
+    guiBridge::routePointer(motion(150, 120), w.window);
+    std::scoped_lock lock(w.window.gui().mutex);
+    ui::DrawList list =
+        guiBridge::compose(w.window.gui().tree, {800, 600}, nullptr, "f", 0, {});
+    ASSERT_EQ(list[0].kind, ui::DrawKind::Rect);
+    EXPECT_NEAR(list[0].rgba[0], 0.85f, 1e-5f);
+}
+
+TEST(GuiBridge, NonInteractableButtonIgnoresPointer) {
+    LuaWindow w;
+    w.run(R"(
+        local gui = Instance.new("ScreenGui")
+        gui.Parent = Window
+        local b = Instance.new("TextButton", { Parent = gui })
+        b.Position = UDim2.fromOffset(100, 100)
+        b.Size = UDim2.fromOffset(100, 50)
+        b.Interactable = false
+        for _, name in {"MouseEnter", "MouseButton1Down", "MouseButton1Up", "MouseButton1Click"} do
+            b[name]:Connect(function() print(name) end)
+        end
+    )");
+    w.layout();
+    LuaWindow::pump();
+
+    guiBridge::routePointer(motion(150, 120), w.window);
+    guiBridge::routePointer(button(SDL_BUTTON_LEFT, true, 150, 120), w.window);
+    guiBridge::routePointer(button(SDL_BUTTON_LEFT, false, 150, 120), w.window);
+    std::string out = LuaWindow::pump();
+
+    EXPECT_THAT(out, testing::Not(HasSubstr("Mouse")));
+    EXPECT_TRUE(w.window.guiPointer().hovered.isNull());
+    std::scoped_lock lock(w.window.gui().mutex);
+    ui::DrawList list =
+        guiBridge::compose(w.window.gui().tree, {800, 600}, nullptr, "f", 0, {});
+    EXPECT_FLOAT_EQ(list[0].rgba[0], 1.0f);
+    EXPECT_FLOAT_EQ(list[0].rgba[3], 0.5f);
 }

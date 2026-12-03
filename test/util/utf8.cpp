@@ -2,45 +2,14 @@
 import std;
 import utf8;
 
-TEST(Utf8, AsciiAdvancesOneByte) {
-    std::size_t i = 0;
-
-    EXPECT_EQ(utf8::index("abc", i), "a");
-    EXPECT_EQ(i, 1u);
-}
-
-TEST(Utf8, TwoByteChar) {
-    std::string s = "é";  // U+00E9
-    std::size_t i = 0;
-
-    EXPECT_EQ(utf8::index(s, i), s);
-    EXPECT_EQ(i, 2u);
-}
-
-TEST(Utf8, ThreeByteChar) {
-    std::string s = "한";
-    std::size_t i = 0;
-
-    EXPECT_EQ(utf8::index(s, i), s);
-    EXPECT_EQ(i, 3u);
-}
-
-TEST(Utf8, FourByteChar) {
-    std::string s = "😀";
-    std::size_t i = 0;
-
-    EXPECT_EQ(utf8::index(s, i), s);
-    EXPECT_EQ(i, 4u);
-}
-
 TEST(Utf8, IteratesMixedString) {
-    std::string s = "a한😀b";
+    std::string s = "aé한😀b";
     std::vector<std::string> out;
 
     for (std::size_t i = 0; i < s.size();)
         out.push_back(utf8::index(s, i));
 
-    EXPECT_EQ(out, (std::vector<std::string>{"a", "한", "😀", "b"}));
+    EXPECT_EQ(out, (std::vector<std::string>{"a", "é", "한", "😀", "b"}));
 }
 
 TEST(Utf8, TruncatedSequenceDoesNotOverrun) {
@@ -105,31 +74,16 @@ TEST(Utf8Decode, MaxCodePoint) {
     EXPECT_EQ(utf8::decode("\xF4\x8F\xBF\xBF"), U"\U0010FFFF");
 }
 
-TEST(Utf8Decode, OverlongLeadIsLoneInvalidByte) {
+TEST(Utf8Decode, OverlongSurrogateAndAboveMaxAreRejected) {
     EXPECT_EQ(utf8::decode("\xC0\x80"), U"\uFFFD\uFFFD");
-}
-
-TEST(Utf8Decode, OverlongThreeByteRejectsSecondByte) {
     EXPECT_EQ(utf8::decode("\xE0\x80\x80"), U"\uFFFD\uFFFD\uFFFD");
-}
-
-TEST(Utf8Decode, SurrogateRejectsSecondByte) {
     EXPECT_EQ(utf8::decode("\xED\xA0\x80"), U"\uFFFD\uFFFD\uFFFD");
-}
-
-TEST(Utf8Decode, AboveMaxRejectsSecondByte) {
     EXPECT_EQ(utf8::decode("\xF4\x90\x80\x80"), U"\uFFFD\uFFFD\uFFFD\uFFFD");
-}
-
-TEST(Utf8Decode, OverlongFourByteThenAscii) {
     EXPECT_EQ(utf8::decode("\xF0\x80\x80\x41"), U"\uFFFD\uFFFD\uFFFDA");
 }
 
-TEST(Utf8Decode, LoneContinuation) {
-    EXPECT_EQ(utf8::decode("\x80"), U"\uFFFD");
-}
-
 TEST(Utf8Decode, InvalidLeadBytes) {
+    EXPECT_EQ(utf8::decode("\x80"), U"\uFFFD");
     EXPECT_EQ(utf8::decode("\xC1\xF5\xFF"), U"\uFFFD\uFFFD\uFFFD");
 }
 

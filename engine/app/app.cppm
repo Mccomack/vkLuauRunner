@@ -10,7 +10,7 @@ import content;
 import graphic;
 import frameDriver;
 import luauWindowImpl;
-import luauAppImpl;
+import luauEngineImpl;
 import luauGamepadImpl;
 import pointerRouter;
 import input;
@@ -76,7 +76,7 @@ class app::app {
     graphic::app renderer;
     input::handler inputHandler;
 
-    FrameDriver frameDriver{[this] { drawOne(); }};
+    int defaultFpsLimit = 60;
 
     bool everHadWindow = false;
 
@@ -84,26 +84,33 @@ class app::app {
     std::unique_ptr<menu::Backend> menus;
     // luaState보다 오래 살아야 함
     std::unique_ptr<luau::object::DialogBackend> dialogs;
+    luau::service::DialogService dialogService{dialogs.get()};
 
     // 창은 전부 스크립트가 만듦. 닫힌 창의 객체는 State가 끝날 때까지 남김:
     // 스크립트가 핸들을 쥐고 있음. luaState보다 먼저 선언 (종료 훅)
     struct Entry {
         std::unique_ptr<Window> window;
         graphic::app::TargetId target;
+        FrameDriver frames;
         LuauWindowImpl impl;
         luau::object::WindowObject object;
         SDL_WindowID id;
         bool closing = false;
+        std::chrono::steady_clock::time_point lastRender =
+            std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point fpsStart = lastRender;
+        int fpsFrames = 0;
 
         Entry(
+            app& owner,
             std::unique_ptr<Window> win,
             graphic::app::TargetId targetId,
-            FrameDriver& frames,
             input::handler& inputs,
             menu::Backend& menuBackend
         )
             : window(std::move(win)),
               target(targetId),
+              frames([this, &owner] { owner.drawEntry(*this); }),
               impl(*window, frames, inputs, menuBackend),
               object(impl),
               id(SDL_GetWindowID(*window)) {}
@@ -150,14 +157,16 @@ class app::app {
     void reapClosed();
     void onMenuClick(SDL_WindowID window, int tag);
     void onMenuSignal(const SDL_Event& event);
-    void drawOverlays();
+    void drawEntry(Entry& entry);
+    void drawOverlay(Entry& entry);
+    void waitForWork();
+    FrameDriver* frameDriverOf(SDL_WindowID id);
     bool hasLiveWindow();
     void requestCloseAll(bool force = false);
     void forceCloseAll() { requestCloseAll(true); }
 
     bool quitRequested = false;
-    LuauAppImpl appImpl{[this] { quitRequested = true; }};
-    luau::object::AppObject appObject{appImpl};
+    LuauEngineImpl engineImpl{[this] { quitRequested = true; }};
     LuauGamepadImpl gamepadImpl;
     luau::object::GamepadObject gamepadObject{gamepadImpl};
     // shortcutImpl보다 오래 살아야 함
@@ -177,12 +186,6 @@ class app::app {
     luau::State luaState{luau::SecurityType::eDefault};
     std::vector<luau::Environment> scripts;
 
-    std::chrono::steady_clock::time_point fpsStart =
-        std::chrono::steady_clock::now();
-    int fpsFrames = 0;
-    int fps = 0;
-
-    void drawOne();
 
    public:
     explicit app(const content::Manifest& manifest, Backends backends = {})
@@ -203,30 +206,29 @@ class app::app {
                   : std::make_unique<globalshortcut::NullBackend>()
           ),
           desktop(std::move(backends.notify)) {
-        frameDriver.setFpsLimit(Config::getInstance().Get<int>("fpsLimit", 60));
+        defaultFpsLimit = Config::getInstance().Get<int>("fpsLimit", 60);
 
         menus->setTextMeasure([this](std::string_view text, float size) {
             return renderer.measureText(text, size).x;
         });
-        appImpl.setAboutMenu = [this](const std::optional<std::string>& t) {
+        engineImpl.setAboutMenu = [this](const std::optional<std::string>& t) {
             return menus->setAboutItem(t);
         };
 
         SDL_AddEventWatch(resizingEventWatcher, this);
-        frameDriver.start();
 
         luau::global::registerDefaultFunctions(*luaState);
         luau::library::registerDefaultLibraries(*luaState);
+        luau::object::engine(*luaState).setBackend(&engineImpl);
         luau::object::registerDefaultObjects(*luaState);
-        luau::registerObject(*luaState, appObject.info());
-        luau::registerObject(*luaState, gamepadObject.info());
-        luau::registerObject(*luaState, shortcutObject.info());
-        luau::registerObject(*luaState, clipboardObject.info());
-        luau::registerObject(*luaState, powerObject.info());
+        luau::object::addService(*luaState, gamepadObject.info());
+        luau::object::addService(*luaState, shortcutObject.info());
+        luau::object::addService(*luaState, clipboardObject.info());
+        luau::object::addService(*luaState, powerObject.info());
+        luau::object::addService(*luaState, dialogService.info());
         desktop.install(*luaState);
 
-        luau::object::WindowObject::registerLibrary(*luaState);
-        luau::object::registerInstanceLibrary(*luaState, dialogs.get());
+        luau::object::registerInstanceLibrary(*luaState);
         luau::object::WindowObject::setFactory([this](const auto& spec) -> auto& {
             return createWindow(spec);
         });
@@ -267,7 +269,8 @@ class app::app {
     };
 
     ~app() {
-        frameDriver.stop();
+        for (Entry& s : entries)
+            s.frames.stop();
 
         luau::object::WindowObject::setFactory({});
 
@@ -289,15 +292,18 @@ class app::app {
 luau::object::WindowObject& app::app::createWindow(
     const luau::object::WindowObject::Spec& spec
 ) {
-    auto win = std::make_unique<Window>(spec.width, spec.height);
+    auto win =
+        std::make_unique<Window>(spec.width, spec.height, spec.visible);
     win->setTitle(spec.title);
 
     graphic::app::TargetId target = renderer.addTarget(*win);
 
     std::scoped_lock lock(entriesMutex);
     Entry& s = entries.emplace_back(
-        std::move(win), target, frameDriver, inputHandler, *menus
+        *this, std::move(win), target, inputHandler, *menus
     );
+    s.frames.setFpsLimit(defaultFpsLimit);
+    s.frames.start();
     s.object.setOnClose([&s] { s.closing = true; });
     everHadWindow = true;
 
@@ -334,7 +340,7 @@ void app::app::onMenuSignal(const SDL_Event& event) {
     const SDL_UserEvent& e = event.user;
     switch (menu::signalOf(event)) {
         case menu::Signal::AboutClick:
-            appObject.notifyAboutMenuClicked();
+            luau::object::engine(*luaState).notifyAboutMenuClicked();
             return;
         case menu::Signal::ContextClick: {
             LuauWindowImpl* impl = nullptr;
@@ -366,14 +372,15 @@ void app::app::onMenuSignal(const SDL_Event& event) {
 
 // 창마다 UI 트리, FPS 글자, 직접 그리는 메뉴를 한 목록으로 쌓아 그림.
 // 논리 좌표를 swapchain 픽셀로 바꿈. 메뉴가 덮는 만큼 FPS 글자를 내림
-void app::app::drawOverlays() {
+void app::app::drawOverlay(Entry& entry) {
     std::vector<menu::DrawCommand> commands;
-    const std::string fpsText = std::format("vkLuauRunner\nFPS: {}", fps);
+    const std::string fpsText =
+        std::format("vkLuauRunner\nFPS: {}", entry.frames.getFps());
 
     std::scoped_lock lock(entriesMutex);
-    for (Entry& entry : entries) {
+    {
         if (!entry.window || entry.closing)
-            continue;
+            return;
 
         float density = SDL_GetWindowPixelDensity(*entry.window);
         if (!(density > 0.0f))
@@ -452,8 +459,10 @@ void app::app::reapClosed() {
         if (!s.closing || !s.window)
             continue;
 
+        s.frames.stop();
         renderer.removeTarget(s.target);
         s.impl.detach();
+        s.frames.setFps(0);
 
         std::scoped_lock lock(entriesMutex);
         s.window.reset();
@@ -482,21 +491,50 @@ void app::app::requestCloseAll(bool force) {
         obj->requestClose(force);
 }
 
-void app::app::drawOne() {
-    fpsFrames++;
+void app::app::drawEntry(Entry& entry) {
+    entry.fpsFrames++;
     auto now = std::chrono::steady_clock::now();
-    if (now - fpsStart >= std::chrono::seconds(1)) {
-        fps = fpsFrames;
-        appImpl.currentFps = fps;
-        Logger::Logf(Logger::Level::Trace, "FPS {}", fps);
-        fpsFrames = 0;
-        fpsStart = now;
+    if (now - entry.fpsStart >= std::chrono::seconds(1)) {
+        entry.frames.setFps(entry.fpsFrames);
+        Logger::Logf(Logger::Level::Trace, "FPS {}", entry.fpsFrames);
+        entry.fpsFrames = 0;
+        entry.fpsStart = now;
     }
 
-    renderer.clearText();
-    drawOverlays();
+    renderer.clearText(entry.target);
+    drawOverlay(entry);
 
-    renderer.drawFrame();
+    renderer.drawFrame(entry.target);
+}
+
+FrameDriver* app::app::frameDriverOf(SDL_WindowID id) {
+    std::scoped_lock lock(entriesMutex);
+    for (Entry& s : entries)
+        if (s.window && s.id == id)
+            return &s.frames;
+    return nullptr;
+}
+
+// 다른 스레드의 post는 깨우지 못함: kMaxIdle이 지연 상한
+void app::app::waitForWork() {
+    constexpr auto kMaxIdle = std::chrono::milliseconds(10);
+
+    if (luau::TaskScheduler::getInstance().hasReady())
+        return;
+
+    std::chrono::nanoseconds wait = kMaxIdle;
+    for (Entry& s : entries)
+        if (s.window && !s.closing)
+            wait = std::min(wait, s.frames.untilNextFrame());
+    if (auto due = luau::TaskScheduler::getInstance().nextDue()) {
+        auto left = *due - std::chrono::steady_clock::now();
+        wait = std::min<std::chrono::nanoseconds>(wait, left);
+    }
+    if (wait <= std::chrono::nanoseconds::zero())
+        return;
+
+    auto ms = std::chrono::ceil<std::chrono::milliseconds>(wait).count();
+    SDL_WaitEventTimeout(nullptr, static_cast<Sint32>(ms));
 }
 
 void app::app::beforeRender(app& obj) {
@@ -525,7 +563,8 @@ bool app::app::resizingEventWatcher(void* userdata, SDL_Event* e) {
                 e->window.data1,
                 e->window.data2
             );
-            self->frameDriver.drawNow();
+            if (FrameDriver* frames = self->frameDriverOf(e->window.windowID))
+                frames->drawNow();
             break;
         }
         case SDL_EVENT_WINDOW_RESIZED:
@@ -608,11 +647,9 @@ void app::app::run() {
                     std::string mods = input::modifierNames(e.key.mod);
                     dispatch(e.key.windowID, [&](Window&, auto& obj) {
                         if (e.key.down)
-                            obj.notifyKeyDown(
-                                input::keyName(key), e.key.repeat, mods
-                            );
+                            obj.notifyKeyDown(key, e.key.repeat, mods);
                         else
-                            obj.notifyKeyUp(input::keyName(key), mods);
+                            obj.notifyKeyUp(key, mods);
                     });
                     break;
                 }
@@ -635,11 +672,10 @@ void app::app::run() {
                     if (!button)
                         break;
                     dispatch(e.button.windowID, [&](Window&, auto& obj) {
-                        auto name = input::mouseButtonName(*button);
                         if (e.button.down)
-                            obj.notifyMouseDown(name, e.button.x, e.button.y);
+                            obj.notifyMouseDown(*button, e.button.x, e.button.y);
                         else
-                            obj.notifyMouseUp(name, e.button.x, e.button.y);
+                            obj.notifyMouseUp(*button, e.button.x, e.button.y);
                         guiBridge::routePointer(e, obj);
                     });
                     break;
@@ -665,7 +701,9 @@ void app::app::run() {
                     });
                     break;
                 case SDL_EVENT_SYSTEM_THEME_CHANGED:
-                    appObject.notifyThemeChanged(appImpl.theme());
+                    luau::object::engine(*luaState).notifyThemeChanged(
+                        engineImpl.theme()
+                    );
                     break;
                 case SDL_EVENT_DROP_FILE:
                     if (e.drop.data)
@@ -751,14 +789,14 @@ void app::app::run() {
         }
 
         auto tick = std::chrono::steady_clock::now();
-        appImpl.lastDelta =
+        engineImpl.lastDelta =
             std::chrono::duration<double>(tick - lastTick).count();
         lastTick = tick;
         if (tick - lastPowerPoll >= luau::object::kPowerPollInterval) {
             lastPowerPoll = tick;
             powerObject.poll();
         }
-        appObject.notifyFrame(appImpl.lastDelta);
+        luau::object::engine(*luaState).notifyFrame(engineImpl.lastDelta);
 
         if (quitRequested) {
             forceCloseAll();
@@ -776,12 +814,27 @@ void app::app::run() {
                  ))
             quit = true;
 
-        frameDriver.waitForNextFrame();
-        frameDriver.draw();
+        for (Entry& s : entries) {
+            if (!s.window || s.closing || !s.frames.isFrameDue())
+                continue;
+
+            auto now = std::chrono::steady_clock::now();
+            s.object.notifyRender(
+                std::chrono::duration<double>(now - s.lastRender).count()
+            );
+            s.lastRender = now;
+            // Render 핸들러 안의 Close()
+            if (s.closing)
+                continue;
+            s.frames.draw();
+        }
 
         afterRender(*this);
 
-        frameDriver.markLoopTick();
+        for (Entry& s : entries)
+            if (s.window)
+                s.frames.markLoopTick();
+        waitForWork();
     }
 
     luau::TaskScheduler::getInstance().drain();

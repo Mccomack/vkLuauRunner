@@ -118,13 +118,34 @@ TEST(FrameDriver, ConcurrentDrawIsSerialized) {
 TEST(FrameDriver, UnlimitedFpsAlwaysDue) {
     FrameDriver driver([] {});
 
-    driver.setFpsLimit(0);
+    driver.setFpsLimit(-1);
+    EXPECT_EQ(driver.untilNextFrame(), 0ns);
     for (int k = 0; k < 3; k++)
         EXPECT_TRUE(driver.isFrameDue());
 
     driver.setFpsLimit(-5);
+    EXPECT_EQ(driver.getFpsLimit(), -1);
     for (int k = 0; k < 3; k++)
         EXPECT_TRUE(driver.isFrameDue());
+}
+
+TEST(FrameDriver, ZeroFpsNeverDrawsOrBecomesDue) {
+    int calls = 0;
+    FrameDriver driver([&] { calls++; });
+    driver.setFpsLimit(0);
+
+    EXPECT_EQ(driver.getFpsLimit(), 0);
+    EXPECT_GE(driver.untilNextFrame(), 5ms);
+    for (int k = 0; k < 3; k++) {
+        driver.draw();
+        driver.drawNow();
+        EXPECT_FALSE(driver.isFrameDue());
+    }
+    EXPECT_EQ(calls, 0);
+
+    driver.setFpsLimit(-1);
+    driver.draw();
+    EXPECT_EQ(calls, 1);
 }
 
 TEST(FrameDriver, FrameNotDueWithinInterval) {
@@ -138,17 +159,17 @@ TEST(FrameDriver, FrameNotDueWithinInterval) {
     EXPECT_TRUE(driver.isFrameDue());
 }
 
-TEST(FrameDriver, WaitForNextFrameWaitsInterval) {
+TEST(FrameDriver, UntilNextFrameCountsDownToInterval) {
     FrameDriver driver([] {});
     driver.setFpsLimit(20);
-    driver.waitForNextFrame();
+    ASSERT_TRUE(driver.isFrameDue());
 
-    auto begin = Clock::now();
-    driver.waitForNextFrame();
-    auto elapsed = Clock::now() - begin;
+    auto left = driver.untilNextFrame();
+    EXPECT_GT(left, 0ns);
+    EXPECT_LE(left, 50ms);
 
-    EXPECT_GE(elapsed, 40ms);
-    EXPECT_LT(elapsed, 1s);
+    std::this_thread::sleep_for(60ms);
+    EXPECT_EQ(driver.untilNextFrame(), 0ns);
 }
 
 // 교착 시 멈춘 스레드가 참조하므로 ctx는 해제하지 않음

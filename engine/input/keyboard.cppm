@@ -138,8 +138,8 @@ namespace input {
         return arr;
     }();
 
-    // 스크립트에 노출되는 이름: 열거자 이름 그대로
-    inline constexpr auto keyNames = []() {
+    // Enum.Key 항목 이름: 열거자 이름 그대로
+    export inline constexpr auto keyNames = []() {
         std::array<std::string_view, static_cast<size_t>(keyboard::Count)> arr{};
 #define X(key, scancode) arr[static_cast<size_t>(keyboard::key)] = #key;
         KEYBOARD_KEYS

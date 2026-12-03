@@ -134,6 +134,7 @@ class graphic::app {
     void removeTarget(TargetId id);
 
     void drawFrame();
+    void drawFrame(TargetId id);
 
     void drawText(
         std::string_view utf8,
@@ -173,6 +174,7 @@ class graphic::app {
     // 이후 그리기를 x, y, 폭, 높이(px)로 자름. clearText가 풂
     void setClip(TargetId id, std::optional<glm::vec4> clip);
     void clearText();
+    void clearText(TargetId id);
     glm::vec2 measureText(std::string_view utf8, float pixelSize) const;
 
     void cleanup();
@@ -330,6 +332,14 @@ void graphic::app::drawFrame() {
 
     for (auto& [id, target] : targets)
         drawTarget(*target);
+}
+
+void graphic::app::drawFrame(TargetId id) {
+    std::scoped_lock lock(renderMutex);
+
+    auto it = targets.find(id);
+    if (it != targets.end())
+        drawTarget(*it->second);
 }
 
 void graphic::app::drawTarget(Target& target) {
@@ -726,6 +736,14 @@ void graphic::app::clearText() {
     for (auto& [id, target] : targets)
         if (target->textRenderer)
             target->textRenderer->clear();
+}
+
+void graphic::app::clearText(TargetId id) {
+    std::scoped_lock lock(renderMutex);
+
+    auto it = targets.find(id);
+    if (it != targets.end() && it->second->textRenderer)
+        it->second->textRenderer->clear();
 }
 
 glm::vec2 graphic::app::measureText(

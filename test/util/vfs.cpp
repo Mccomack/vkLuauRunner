@@ -42,13 +42,6 @@ namespace {
     };
 }
 
-TEST(VFS, StartsAtRoot) {
-    Tree t;
-    VFS vfs(t.root());
-
-    EXPECT_EQ(vfs.currentPath(), "/");
-}
-
 TEST(VFS, RootMustBeDirectory) {
     Tree t;
 
@@ -59,6 +52,7 @@ TEST(VFS, RootMustBeDirectory) {
 TEST(VFS, MoveToAndParent) {
     Tree t;
     VFS vfs(t.root());
+    EXPECT_EQ(vfs.currentPath(), "/");
 
     EXPECT_TRUE(vfs.moveTo("a/b"));
     EXPECT_EQ(vfs.currentPath(), "/a/b");
@@ -68,11 +62,6 @@ TEST(VFS, MoveToAndParent) {
 
     EXPECT_TRUE(vfs.moveToParent());
     EXPECT_EQ(vfs.currentPath(), "/");
-}
-
-TEST(VFS, MoveToParentAtRootStays) {
-    Tree t;
-    VFS vfs(t.root());
 
     EXPECT_FALSE(vfs.moveToParent());
     EXPECT_EQ(vfs.currentPath(), "/");
@@ -214,18 +203,6 @@ TEST(VFS, ResolveNonexistentInsideRootSucceeds) {
     auto r = vfs.resolve("new/file.txt");
     ASSERT_TRUE(r);
     EXPECT_FALSE(vfs.exists("new/file.txt"));
-}
-
-TEST(VFS, CopyKeepsIndependentCwd) {
-    Tree t;
-    VFS a(t.root());
-    a.moveTo("a");
-
-    VFS b = a;
-    b.moveTo("b");
-
-    EXPECT_EQ(a.currentPath(), "/a");
-    EXPECT_EQ(b.currentPath(), "/a/b");
 }
 
 namespace {

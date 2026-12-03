@@ -4,12 +4,11 @@ import std;
 import luau;
 
 using namespace std::chrono_literals;
-using luau::object::AppObject;
 using luau::object::DisplayInfo;
-using luau::object::LuauApp;
+using luau::object::LuauEngine;
 
 namespace {
-    struct AboutApp : LuauApp {
+    struct AboutBackend : LuauEngine {
         std::vector<std::optional<std::string>> aboutCalls;
         bool hasAppMenu = true;
 
@@ -17,8 +16,9 @@ namespace {
         std::vector<DisplayInfo> displays() const override { return {}; }
         std::string clipboard() const override { return {}; }
         void setClipboard(const std::string&) override {}
-        std::string theme() const override { return "Dark"; }
-        int fps() const override { return 0; }
+        luau::object::Theme theme() const override {
+            return luau::object::Theme::Dark;
+        }
         double deltaTime() const override { return 0; }
         std::vector<std::string> args() const override { return {}; }
         std::string dataPath() const override { return {}; }
@@ -30,23 +30,23 @@ namespace {
     };
 
     // setAboutMenuItem을 고치지 않은 구현
-    struct PlainApp : AboutApp {
+    struct PlainBackend : AboutBackend {
         bool setAboutMenuItem(const std::optional<std::string>& title) override {
-            return LuauApp::setAboutMenuItem(title);
+            return LuauEngine::setAboutMenuItem(title);
         }
     };
 
-    template <typename App>
+    template <typename Backend>
     struct Fixture {
-        App fake;
-        AppObject app{fake};
+        Backend fake;
         luau::State main;
 
         explicit Fixture(luau::SecurityType level = luau::SecurityType::eDefault)
             : main(level) {
             luau::global::registerDefaultFunctions(*main);
             luau::library::registerDefaultLibraries(*main);
-            luau::registerObject(*main, app.info());
+            luau::object::engine(*main).setBackend(&fake);
+            luau::object::registerEngine(*main);
             luau::sandbox(main);
         }
 
@@ -86,11 +86,11 @@ namespace {
 }
 
 TEST(AppAboutMenu, TitleAndNilReachTheImplementation) {
-    Fixture<AboutApp> f;
+    Fixture<AboutBackend> f;
     std::string out = f.run(R"(
-        print("a=" .. tostring(App:SetAboutMenuItem("About My Tool")))
-        print("b=" .. tostring(App:SetAboutMenuItem(nil)))
-        App:SetAboutMenuItem()
+        print("a=" .. tostring(engine:SetAboutMenuItem("About My Tool")))
+        print("b=" .. tostring(engine:SetAboutMenuItem(nil)))
+        engine:SetAboutMenuItem()
     )");
 
     EXPECT_THAT(out, testing::HasSubstr("a=true"));
@@ -102,30 +102,30 @@ TEST(AppAboutMenu, TitleAndNilReachTheImplementation) {
 }
 
 TEST(AppAboutMenu, ReturnsFalseWithoutAnAppMenu) {
-    Fixture<AboutApp> f;
+    Fixture<AboutBackend> f;
     f.fake.hasAppMenu = false;
-    EXPECT_THAT(f.run("print(App:SetAboutMenuItem('About'))"), testing::HasSubstr("false"));
+    EXPECT_THAT(f.run("print(engine:SetAboutMenuItem('About'))"), testing::HasSubstr("false"));
 
-    Fixture<PlainApp> plain;
-    EXPECT_THAT(plain.run("print(App:SetAboutMenuItem('About'))"), testing::HasSubstr("false"));
+    Fixture<PlainBackend> plain;
+    EXPECT_THAT(plain.run("print(engine:SetAboutMenuItem('About'))"), testing::HasSubstr("false"));
 }
 
 TEST(AppAboutMenu, BadTitlesAreScriptErrors) {
-    Fixture<AboutApp> f;
-    EXPECT_THAT(f.error("App:SetAboutMenuItem('')"), testing::HasSubstr("needs a title"));
-    EXPECT_THAT(f.error("App:SetAboutMenuItem({})"), testing::HasSubstr("string"));
+    Fixture<AboutBackend> f;
+    EXPECT_THAT(f.error("engine:SetAboutMenuItem('')"), testing::HasSubstr("needs a title"));
+    EXPECT_THAT(f.error("engine:SetAboutMenuItem({})"), testing::HasSubstr("string"));
     EXPECT_TRUE(f.fake.aboutCalls.empty());
 }
 
 TEST(AppAboutMenu, NeedsDefaultLevel) {
-    Fixture<AboutApp> low(luau::SecurityType::eUntrusted);
-    EXPECT_THAT(low.error("App:SetAboutMenuItem('About')"), testing::HasSubstr("Cannot access"));
+    Fixture<AboutBackend> low(luau::SecurityType::eUntrusted);
+    EXPECT_THAT(low.error("engine:SetAboutMenuItem('About')"), testing::HasSubstr("Cannot access"));
     EXPECT_TRUE(low.fake.aboutCalls.empty());
 }
 
 TEST(AppAboutMenu, ClickEventReachesScripts) {
-    Fixture<AboutApp> f;
-    f.run("App.AboutMenuClicked:Connect(function() print('about clicked') end)");
-    f.app.notifyAboutMenuClicked();
+    Fixture<AboutBackend> f;
+    f.run("engine.AboutMenuClicked:Connect(function() print('about clicked') end)");
+    luau::object::engine(*f.main).notifyAboutMenuClicked();
     EXPECT_THAT(pump(), testing::HasSubstr("about clicked"));
 }

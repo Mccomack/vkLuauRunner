@@ -7,6 +7,7 @@ import :common;
 import :object.event;
 import :object.registry;
 import property;
+import input;
 
 import std;
 
@@ -14,7 +15,7 @@ export namespace luau::object {
     struct GamepadInfo {
         int id = 0;
         std::string name;
-        std::string type;
+        input::gamepadType type = input::gamepadType::Unknown;
     };
 
     class LuauGamepad {
@@ -23,10 +24,10 @@ export namespace luau::object {
 
         virtual std::vector<GamepadInfo> connected() const = 0;
 
-        // 모르는 버튼, 축 이름은 std::invalid_argument. 없는 기기는 false, 0
-        virtual bool buttonDown(int id, const std::string& button) const = 0;
+        // 없는 기기는 false, 0
+        virtual bool buttonDown(int id, input::gamepadButton button) const = 0;
         // 데드존 전 값. 스틱 -1..1, 트리거 0..1
-        virtual float axis(int id, const std::string& axis) const = 0;
+        virtual float axis(int id, input::gamepadAxis axis) const = 0;
 
         // 인자는 검증된 값. 기기가 없거나 진동 미지원이면 false
         virtual bool rumble(int id, float low, float high, int ms) = 0;
@@ -84,14 +85,14 @@ export namespace luau::object {
             connectedEvent.fire(id, name);
         }
         void notifyDisconnected(int id) { disconnectedEvent.fire(id); }
-        void notifyButton(int id, std::string_view button, bool down) {
+        void notifyButton(int id, input::gamepadButton button, bool down) {
             if (down)
                 buttonDownEvent.fire(id, button);
             else
                 buttonUpEvent.fire(id, button);
         }
         // 데드존 전 값
-        void notifyAxisMoved(int id, std::string_view axis, float value) {
+        void notifyAxisMoved(int id, input::gamepadAxis axis, float value) {
             axisMovedEvent.fire(id, axis, value + 0.0f);
         }
     };
@@ -147,7 +148,7 @@ int GamepadObject::lGetConnected(lua_State* L) {
         lua_setfield(L, -2, "Id");
         lua_pushlstring(L, g.name.data(), g.name.size());
         lua_setfield(L, -2, "Name");
-        lua_pushlstring(L, g.type.data(), g.type.size());
+        luau::pushEnum(L, g.type);
         lua_setfield(L, -2, "Type");
         lua_rawseti(L, -2, i++);
     }
@@ -157,14 +158,16 @@ int GamepadObject::lGetConnected(lua_State* L) {
 int GamepadObject::lIsButtonDown(lua_State* L) {
     GamepadObject& g = self(L);
     int id = luaL_checkinteger(L, 2);
-    lua_pushboolean(L, g.pads.buttonDown(id, luaL_checkstring(L, 3)));
+    lua_pushboolean(
+        L, g.pads.buttonDown(id, luau::checkEnum<input::gamepadButton>(L, 3))
+    );
     return 1;
 }
 
 int GamepadObject::lGetAxis(lua_State* L) {
     GamepadObject& g = self(L);
     int id = luaL_checkinteger(L, 2);
-    float raw = g.pads.axis(id, luaL_checkstring(L, 3));
+    float raw = g.pads.axis(id, luau::checkEnum<input::gamepadAxis>(L, 3));
     lua_pushnumber(L, applyDeadzone(raw, g.deadzoneValue));
     return 1;
 }
@@ -172,7 +175,8 @@ int GamepadObject::lGetAxis(lua_State* L) {
 int GamepadObject::lGetRawAxis(lua_State* L) {
     GamepadObject& g = self(L);
     int id = luaL_checkinteger(L, 2);
-    lua_pushnumber(L, g.pads.axis(id, luaL_checkstring(L, 3)) + 0.0f);
+    float raw = g.pads.axis(id, luau::checkEnum<input::gamepadAxis>(L, 3));
+    lua_pushnumber(L, raw + 0.0f);
     return 1;
 }
 

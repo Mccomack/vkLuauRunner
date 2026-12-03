@@ -9,13 +9,12 @@ import std;
 
 
 export namespace luau::global {
-    // level이 비면 일반 로그
-    int printWithLevel(lua_State* L, std::optional<std::string_view> level) {
+    std::string joinArgs(lua_State* L, int first) {
         int n = lua_gettop(L);
 
         std::string tmp = "";
 
-        for (int i = 1; i <= n; i++) {
+        for (int i = first; i <= n; i++) {
             tmp += luaL_tolstring(L, i, nullptr);
 
             if (i != n)
@@ -23,6 +22,13 @@ export namespace luau::global {
 
             lua_pop(L, 1);
         }
+
+        return tmp;
+    }
+
+    // level이 비면 일반 로그
+    int printWithLevel(lua_State* L, std::optional<std::string_view> level) {
+        std::string tmp = joinArgs(L, 1);
 
         if (level)
             Logger::Log(tmp, *level);

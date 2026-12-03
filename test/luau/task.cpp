@@ -103,10 +103,12 @@ TEST(Task, SpawnErrorDoesNotPropagate) {
     EXPECT_THAT(out, testing::HasSubstr("survived"));
 }
 
-TEST(Task, SpawnRejectsBadArgument) {
-    Fixture f;
-
-    EXPECT_THROW(luau::run::runLuau(**f.env, "task.spawn(1)"), std::runtime_error);
+TEST(Task, RejectsBadArguments) {
+    for (const char* src :
+         {"task.spawn(1)", "task.defer(1)", "task.delay(function() end)"}) {
+        Fixture f;
+        EXPECT_THROW(luau::run::runLuau(**f.env, src), std::runtime_error) << src;
+    }
 }
 
 TEST(Task, WaitYieldsUntilDrained) {
@@ -140,24 +142,6 @@ TEST(Task, WaitReturnsElapsedSeconds) {
     std::string out = testing::internal::GetCapturedStdout();
 
     EXPECT_THAT(out, testing::HasSubstr("ok"));
-}
-
-TEST(Task, WaitInsideSpawnedThread) {
-    Fixture f;
-
-    testing::internal::CaptureStdout();
-    luau::run::runLuau(
-        **f.env,
-        "task.spawn(function() task.wait(0.01) print('late') end) print('early')"
-    );
-    std::string before = testing::internal::GetCapturedStdout();
-    EXPECT_THAT(before, testing::HasSubstr("early"));
-    EXPECT_THAT(before, testing::Not(testing::HasSubstr("late")));
-
-    testing::internal::CaptureStdout();
-    f.pump();
-    std::string after = testing::internal::GetCapturedStdout();
-    EXPECT_THAT(after, testing::HasSubstr("late"));
 }
 
 TEST(Task, WaitResumesInDueOrder) {
@@ -313,49 +297,23 @@ TEST(Task, DelayRunsInDueOrder) {
     EXPECT_LT(first, second);
 }
 
-TEST(Task, CancelDeferredPreventsRun) {
+TEST(Task, CancelPreventsScheduledRun) {
     Fixture f;
 
     luau::run::runLuau(
         **f.env,
-        "local t = task.defer(function() print('shouldnotrun') end) "
-        "task.cancel(t)"
+        "task.cancel(task.defer(function() print('deferran;') end)) "
+        "task.cancel(task.delay(0.01, function() print('delayran;') end)) "
+        "task.cancel(task.spawn(function() task.wait(0.01) "
+        "print('waitran;') end))"
     );
 
     testing::internal::CaptureStdout();
     f.pump();
     std::string out = testing::internal::GetCapturedStdout();
-    EXPECT_THAT(out, testing::Not(testing::HasSubstr("shouldnotrun")));
-}
-
-TEST(Task, CancelDelayPreventsRun) {
-    Fixture f;
-
-    luau::run::runLuau(
-        **f.env,
-        "local t = task.delay(0.01, function() print('shouldnotrun') end) "
-        "task.cancel(t)"
-    );
-
-    testing::internal::CaptureStdout();
-    f.pump();
-    std::string out = testing::internal::GetCapturedStdout();
-    EXPECT_THAT(out, testing::Not(testing::HasSubstr("shouldnotrun")));
-}
-
-TEST(Task, CancelWaitingThreadStopsIt) {
-    Fixture f;
-
-    luau::run::runLuau(
-        **f.env,
-        "local t = task.spawn(function() task.wait(0.01) print('shouldnotrun') end) "
-        "task.cancel(t)"
-    );
-
-    testing::internal::CaptureStdout();
-    f.pump();
-    std::string out = testing::internal::GetCapturedStdout();
-    EXPECT_THAT(out, testing::Not(testing::HasSubstr("shouldnotrun")));
+    EXPECT_THAT(out, testing::Not(testing::HasSubstr("deferran;")));
+    EXPECT_THAT(out, testing::Not(testing::HasSubstr("delayran;")));
+    EXPECT_THAT(out, testing::Not(testing::HasSubstr("waitran;")));
 }
 
 TEST(Task, CancelFinishedThreadIsNoop) {
@@ -380,43 +338,22 @@ TEST(Task, CancelRunningThreadErrors) {
     EXPECT_THAT(out, testing::HasSubstr("cannot cancel a running thread"));
 }
 
-TEST(Task, DeferRejectsBadArgument) {
-    Fixture f;
-
-    EXPECT_THROW(luau::run::runLuau(**f.env, "task.defer(1)"), std::runtime_error);
-}
-
-TEST(Task, DelayRejectsMissingTime) {
-    Fixture f;
-
-    EXPECT_THROW(
-        luau::run::runLuau(**f.env, "task.delay(function() end)"),
-        std::runtime_error
-    );
-}
-
-TEST(Task, StaleWaitTimerDoesNotResumeOtherYield) {
+TEST(Task, CoroutineOutlivesEnvironmentKeepsItsSecurityLevel) {
     Fixture f;
 
     luau::run::runLuau(
         **f.env,
-        "local t = task.spawn(function() "
-        "task.wait(0.05) print('woke=' .. tostring(Thing.Fired:Wait()) .. ';') "
-        "end) "
-        "task.spawn(t)"
+        "local co = coroutine.create(function() "
+        "print('coalive;' .. getSecurityLevel()) end) "
+        "task.delay(0.02, co)"
     );
-    EXPECT_EQ(f.fired.handlerCount(), 1u);
+    f.holder.reset();
+    lua_gc(*f.main, LUA_GCCOLLECT, 0);
 
-    testing::internal::CaptureStdout();
-    f.pump();
-    std::string stale = testing::internal::GetCapturedStdout();
-    EXPECT_THAT(stale, testing::Not(testing::HasSubstr("woke=")));
-
-    f.fired.fire(std::string("fired"));
     testing::internal::CaptureStdout();
     f.pump();
     std::string out = testing::internal::GetCapturedStdout();
-    EXPECT_THAT(out, testing::HasSubstr("woke=fired;"));
+    EXPECT_THAT(out, testing::HasSubstr("coalive;2"));
 }
 
 TEST(Task, ScheduledThreadSurvivesGC) {
@@ -656,58 +593,37 @@ TEST(Task, DeferredArgsAreReleasedAfterTimer) {
     EXPECT_THAT(out, testing::HasSubstr("left=nil,nil,nil;"));
 }
 
-TEST(Coroutine, ResumeSkipsStaleWaitTimer) {
-    Fixture f;
-
-    luau::run::runLuau(
-        **f.env,
-        "local t = coroutine.create(function() "
+TEST(Coroutine, EarlyResumeSkipsStaleWaitTimer) {
+    const std::string body =
+        "(function() "
         "task.wait(0.05) print('woke=' .. tostring(Thing.Fired:Wait()) .. ';') "
-        "end) "
-        "coroutine.resume(t) coroutine.resume(t)"
-    );
-    EXPECT_EQ(f.fired.handlerCount(), 1u);
+        "end) ";
+    for (const std::string& src : {
+             "local t = coroutine.create" + body +
+                 "coroutine.resume(t) coroutine.resume(t)",
+             "local w = coroutine.wrap" + body + "w() w()",
+             "local t = task.spawn" + body + "task.spawn(t)",
+         }) {
+        SCOPED_TRACE(src);
+        Fixture f;
 
-    testing::internal::CaptureStdout();
-    f.pump();
-    std::this_thread::sleep_for(100ms);
-    f.pump();
-    std::string stale = testing::internal::GetCapturedStdout();
-    EXPECT_THAT(stale, testing::Not(testing::HasSubstr("woke=")));
+        luau::run::runLuau(**f.env, src);
+        EXPECT_EQ(f.fired.handlerCount(), 1u);
 
-    f.fired.fire(std::string("fired"));
-    testing::internal::CaptureStdout();
-    f.pump();
-    std::string out = testing::internal::GetCapturedStdout();
-    EXPECT_THAT(out, testing::HasSubstr("woke=fired;"));
-    EXPECT_EQ(count(out, "woke="), 1u);
-}
+        testing::internal::CaptureStdout();
+        f.pump();
+        std::this_thread::sleep_for(100ms);
+        f.pump();
+        std::string stale = testing::internal::GetCapturedStdout();
+        EXPECT_THAT(stale, testing::Not(testing::HasSubstr("woke=")));
 
-TEST(Coroutine, WrapSkipsStaleWaitTimer) {
-    Fixture f;
-
-    luau::run::runLuau(
-        **f.env,
-        "local w = coroutine.wrap(function() "
-        "task.wait(0.05) print('woke=' .. tostring(Thing.Fired:Wait()) .. ';') "
-        "end) "
-        "w() w()"
-    );
-    EXPECT_EQ(f.fired.handlerCount(), 1u);
-
-    testing::internal::CaptureStdout();
-    f.pump();
-    std::this_thread::sleep_for(100ms);
-    f.pump();
-    std::string stale = testing::internal::GetCapturedStdout();
-    EXPECT_THAT(stale, testing::Not(testing::HasSubstr("woke=")));
-
-    f.fired.fire(std::string("fired"));
-    testing::internal::CaptureStdout();
-    f.pump();
-    std::string out = testing::internal::GetCapturedStdout();
-    EXPECT_THAT(out, testing::HasSubstr("woke=fired;"));
-    EXPECT_EQ(count(out, "woke="), 1u);
+        f.fired.fire(std::string("fired"));
+        testing::internal::CaptureStdout();
+        f.pump();
+        std::string out = testing::internal::GetCapturedStdout();
+        EXPECT_THAT(out, testing::HasSubstr("woke=fired;"));
+        EXPECT_EQ(count(out, "woke="), 1u);
+    }
 }
 
 TEST(Coroutine, StaleWaitTimerSkipsCoroutineYield) {

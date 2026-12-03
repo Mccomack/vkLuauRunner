@@ -1,9 +1,12 @@
 export module luau:object.dialog;
+import :object._enum;
 import :object.window;
 
 import std;
 
 export namespace luau::object {
+    enum class FileDialogMode { Open, Save, Folder };
+
     struct DialogFilter {
         std::string name;
         // "png;jpg" 또는 "*"
@@ -11,8 +14,6 @@ export namespace luau::object {
 
         bool operator==(const DialogFilter&) const = default;
     };
-
-    enum class FileDialogMode { Open, Save, Folder };
 
     struct FileDialogRequest {
         FileDialogMode mode = FileDialogMode::Open;
@@ -23,8 +24,6 @@ export namespace luau::object {
         // State가 끝날 때까지 유효. 창은 이미 닫혔을 수 있음
         WindowObject* parent = nullptr;
     };
-
-    enum class MessageDialogKind { Info, Warning, Error };
 
     struct MessageDialogRequest {
         std::string title;

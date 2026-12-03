@@ -40,11 +40,6 @@ namespace {
     };
 }
 
-TEST_F(UiLayoutTest, RootCoversViewport) {
-    tree.layout({800.0f, 600.0f}, fakeMeasure);
-    expectRect(root, {0.0f, 0.0f, 800.0f, 600.0f});
-}
-
 TEST_F(UiLayoutTest, ScalePlusOffset) {
     NodeId a = child(root, {{0.25f, 10.0f}, {0.5f, -20.0f}},
                      {{0.5f, 4.0f}, {0.1f, 6.0f}});

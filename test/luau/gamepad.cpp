@@ -3,36 +3,29 @@
 #include <lua.h>
 import std;
 import luau;
+import input;
 
 using namespace std::chrono_literals;
 using luau::object::GamepadInfo;
 using luau::object::GamepadObject;
 using luau::object::LuauGamepad;
+using input::gamepadAxis;
+using input::gamepadButton;
+using input::gamepadType;
 
 namespace {
     struct FakeGamepad : LuauGamepad {
         std::vector<GamepadInfo> pads;
-        std::set<std::pair<int, std::string>> down;
-        std::map<std::pair<int, std::string>, float> axes;
+        std::set<std::pair<int, gamepadButton>> down;
+        std::map<std::pair<int, gamepadAxis>, float> axes;
         std::vector<std::string> rumbles;
         bool rumbleResult = true;
 
-        static void checkButton(const std::string& b) {
-            if (b != "South" && b != "East")
-                throw std::invalid_argument("unknown gamepad button '" + b + "'");
-        }
-        static void checkAxis(const std::string& a) {
-            if (a != "LeftX" && a != "RightTrigger")
-                throw std::invalid_argument("unknown gamepad axis '" + a + "'");
-        }
-
         std::vector<GamepadInfo> connected() const override { return pads; }
-        bool buttonDown(int id, const std::string& b) const override {
-            checkButton(b);
+        bool buttonDown(int id, gamepadButton b) const override {
             return down.contains({id, b});
         }
-        float axis(int id, const std::string& a) const override {
-            checkAxis(a);
+        float axis(int id, gamepadAxis a) const override {
             auto it = axes.find({id, a});
             return it == axes.end() ? 0.0f : it->second;
         }
@@ -50,7 +43,8 @@ namespace {
         explicit Fixture(luau::SecurityType level = luau::SecurityType::eDefault)
             : main(std::make_unique<luau::State>(level)) {
             luau::global::registerDefaultFunctions(**main);
-            luau::registerObject(**main, pad.info());
+            luau::registerEnum(**main);
+            luau::object::addService(**main, pad.info());
             luau::sandbox(*main);
         }
 
@@ -59,7 +53,9 @@ namespace {
             luau::sandbox(env);
             testing::internal::CaptureStdout();
             try {
-                luau::run::runLuau(*env, src);
+                luau::run::runLuau(
+                    *env, "local Gamepad = engine:GetService('Gamepad') " + src
+                );
             } catch (...) {
                 testing::internal::GetCapturedStdout();
                 throw;
@@ -91,69 +87,82 @@ namespace {
 
 TEST(Gamepad, GetConnectedBuildsTables) {
     Fixture f;
-    f.fake.pads = {{3, "Xbox Controller", "XboxOne"}, {8, "DualSense", "PS5"}};
+    EXPECT_THAT(f.run("print('n=' .. #Gamepad:GetConnected())"), testing::HasSubstr("n=0"));
+
+    f.fake.pads = {
+        {3, "Xbox Controller", gamepadType::XboxOne}, {8, "DualSense", gamepadType::PS5}
+    };
     EXPECT_THAT(
         f.run(R"(
             local list = Gamepad:GetConnected()
-            print(#list, list[1].Id, list[1].Name, list[1].Type, list[2].Id, list[2].Type)
+            print(#list, list[1].Id, list[1].Name, list[1].Type, list[2].Id,
+                list[2].Type == Enum.GamepadType.PS5)
         )"),
-        testing::HasSubstr("2\t3\tXbox Controller\tXboxOne\t8\tPS5")
+        testing::HasSubstr("2\t3\tXbox Controller\tEnum.GamepadType.XboxOne\t8\ttrue")
     );
-}
-
-TEST(Gamepad, GetConnectedIsEmptyWithoutPads) {
-    Fixture f;
-    EXPECT_THAT(f.run("print(#Gamepad:GetConnected())"), testing::HasSubstr("0"));
 }
 
 TEST(Gamepad, IsButtonDownReadsBackend) {
     Fixture f;
-    f.fake.down = {{3, "South"}};
+    f.fake.down = {{3, gamepadButton::South}};
     EXPECT_THAT(
-        f.run("print(Gamepad:IsButtonDown(3, 'South'), Gamepad:IsButtonDown(3, 'East'), Gamepad:IsButtonDown(4, 'South'))"),
+        f.run(
+            "local B = Enum.GamepadButton "
+            "print(Gamepad:IsButtonDown(3, B.South), Gamepad:IsButtonDown(3, B.East), "
+            "Gamepad:IsButtonDown(4, B.South))"
+        ),
         testing::HasSubstr("true\tfalse\tfalse")
     );
 }
 
-TEST(Gamepad, UnknownNamesAreScriptErrors) {
+TEST(Gamepad, WrongArgumentsAreScriptErrors) {
     Fixture f;
-    EXPECT_THAT(f.error("Gamepad:IsButtonDown(1, 'A')"), testing::HasSubstr("unknown gamepad button 'A'"));
-    EXPECT_THAT(f.error("Gamepad:GetAxis(1, 'Z')"), testing::HasSubstr("unknown gamepad axis 'Z'"));
-    EXPECT_THAT(f.error("Gamepad:GetRawAxis(1, 'Z')"), testing::HasSubstr("unknown gamepad axis 'Z'"));
+    EXPECT_THAT(
+        f.error("Gamepad:IsButtonDown(1, 'South')"),
+        testing::HasSubstr("Enum.GamepadButton expected, got string")
+    );
+    EXPECT_THAT(
+        f.error("Gamepad:GetAxis(1, Enum.GamepadButton.South)"),
+        testing::HasSubstr("Enum.GamepadAxis expected, got Enum.GamepadButton.South")
+    );
+    EXPECT_THAT(
+        f.error("Gamepad:GetRawAxis(1, 'RightX')"),
+        testing::HasSubstr("Enum.GamepadAxis expected, got string")
+    );
+    EXPECT_THAT(
+        f.error("Gamepad:GetAxis(1, Enum.GamepadAxis.Z)"),
+        testing::HasSubstr("not a valid member of Enum.GamepadAxis")
+    );
     EXPECT_THAT(
         f.run("print(pcall(function() return Gamepad:IsButtonDown(1, 'A') end))"),
         testing::HasSubstr("false")
     );
-}
-
-TEST(Gamepad, ArgumentTypesAreChecked) {
-    Fixture f;
-    EXPECT_NE(f.error("Gamepad:IsButtonDown('x', 'South')"), "");
+    EXPECT_NE(f.error("Gamepad:IsButtonDown('x', Enum.GamepadButton.South)"), "");
     EXPECT_NE(f.error("Gamepad:GetAxis(1)"), "");
     EXPECT_NE(f.error("Gamepad:Rumble(1, 0.5)"), "");
 }
 
 TEST(Gamepad, GetAxisAppliesDeadzoneAndRawDoesNot) {
     Fixture f;
-    f.fake.axes[{1, "LeftX"}] = 0.05f;
-    f.fake.axes[{1, "RightTrigger"}] = 0.55f;
+    f.fake.axes[{1, gamepadAxis::LeftX}] = 0.05f;
+    f.fake.axes[{1, gamepadAxis::RightTrigger}] = 0.55f;
     EXPECT_THAT(
-        f.run("print(Gamepad:GetAxis(1, 'LeftX'), Gamepad:GetRawAxis(1, 'LeftX'))"),
+        f.run("print(Gamepad:GetAxis(1, Enum.GamepadAxis.LeftX), Gamepad:GetRawAxis(1, Enum.GamepadAxis.LeftX))"),
         testing::HasSubstr("0\t0.05")
     );
     EXPECT_THAT(
-        f.run("print(string.format('%.3f', Gamepad:GetAxis(1, 'RightTrigger')))"),
+        f.run("print(string.format('%.3f', Gamepad:GetAxis(1, Enum.GamepadAxis.RightTrigger)))"),
         testing::HasSubstr("0.500")
     );
 }
 
 TEST(Gamepad, DeadzoneDefaultsAndCanBeChanged) {
     Fixture f;
-    f.fake.axes[{1, "LeftX"}] = -0.15f;
+    f.fake.axes[{1, gamepadAxis::LeftX}] = -0.15f;
     EXPECT_THAT(f.run("print(string.format('%.2f', Gamepad.Deadzone))"), testing::HasSubstr("0.10"));
-    EXPECT_THAT(f.run("Gamepad.Deadzone = 0.2 print(Gamepad:GetAxis(1, 'LeftX'))"), testing::HasSubstr("0"));
+    EXPECT_THAT(f.run("Gamepad.Deadzone = 0.2 print(Gamepad:GetAxis(1, Enum.GamepadAxis.LeftX))"), testing::HasSubstr("0"));
     EXPECT_THAT(
-        f.run("Gamepad.Deadzone = 0 print(string.format('%.2f', Gamepad:GetAxis(1, 'LeftX')))"),
+        f.run("Gamepad.Deadzone = 0 print(string.format('%.2f', Gamepad:GetAxis(1, Enum.GamepadAxis.LeftX)))"),
         testing::HasSubstr("-0.15")
     );
 }
@@ -201,14 +210,14 @@ TEST(Gamepad, RumbleRejectsOutOfRangeWithoutCallingBackend) {
 
 TEST(Gamepad, RumbleNeedsDefaultLevelButReadsDoNot) {
     Fixture low(luau::SecurityType::eUntrusted);
-    low.fake.pads = {{1, "Pad", "Standard"}};
+    low.fake.pads = {{1, "Pad", gamepadType::Standard}};
     EXPECT_THAT(low.error("Gamepad:Rumble(1, 1, 1, 100)"), testing::HasSubstr("Cannot access"));
     EXPECT_THAT(low.error("Gamepad.Deadzone = 0.3"), testing::HasSubstr("Cannot write property"));
     EXPECT_TRUE(low.fake.rumbles.empty());
     EXPECT_THAT(
         low.run(
-            "print(#Gamepad:GetConnected(), Gamepad:IsButtonDown(1, 'South'), "
-            "Gamepad:GetAxis(1, 'LeftX'), Gamepad:GetRawAxis(1, 'LeftX'), "
+            "print(#Gamepad:GetConnected(), Gamepad:IsButtonDown(1, Enum.GamepadButton.South), "
+            "Gamepad:GetAxis(1, Enum.GamepadAxis.LeftX), Gamepad:GetRawAxis(1, Enum.GamepadAxis.LeftX), "
             "string.format('%.1f', Gamepad.Deadzone))"
         ),
         testing::HasSubstr("1\tfalse\t0\t0\t0.1")
@@ -232,22 +241,22 @@ TEST(GamepadEvents, CarryIdsNamesAndValues) {
     )");
 
     f.pad.notifyConnected(3, "DualSense");
-    f.pad.notifyButton(3, "South", true);
-    f.pad.notifyButton(3, "South", false);
-    f.pad.notifyAxisMoved(3, "LeftY", -0.5f);
+    f.pad.notifyButton(3, gamepadButton::South, true);
+    f.pad.notifyButton(3, gamepadButton::South, false);
+    f.pad.notifyAxisMoved(3, gamepadAxis::LeftY, -0.5f);
     f.pad.notifyDisconnected(3);
 
     std::string out = Fixture::pump();
     EXPECT_THAT(out, testing::HasSubstr("con\t2\t3\tDualSense"));
-    EXPECT_THAT(out, testing::HasSubstr("bd\t2\t3\tSouth"));
-    EXPECT_THAT(out, testing::HasSubstr("bu\t2\t3\tSouth"));
-    EXPECT_THAT(out, testing::HasSubstr("ax\t3\t3\tLeftY\t-0.5"));
+    EXPECT_THAT(out, testing::HasSubstr("bd\t2\t3\tEnum.GamepadButton.South"));
+    EXPECT_THAT(out, testing::HasSubstr("bu\t2\t3\tEnum.GamepadButton.South"));
+    EXPECT_THAT(out, testing::HasSubstr("ax\t3\t3\tEnum.GamepadAxis.LeftY\t-0.5"));
     EXPECT_THAT(out, testing::HasSubstr("dis\t1\t3"));
 }
 
 TEST(GamepadEvents, UntrustedScriptsCanListen) {
     Fixture low(luau::SecurityType::eUntrusted);
     low.run("Gamepad.ButtonDown:Connect(function(id, b) print('got', id, b) end)");
-    low.pad.notifyButton(2, "North", true);
-    EXPECT_THAT(Fixture::pump(), testing::HasSubstr("got\t2\tNorth"));
+    low.pad.notifyButton(2, gamepadButton::North, true);
+    EXPECT_THAT(Fixture::pump(), testing::HasSubstr("got\t2\tEnum.GamepadButton.North"));
 }

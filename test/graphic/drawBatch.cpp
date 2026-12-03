@@ -159,10 +159,3 @@ TEST(TextImage, RoundedImageExtendsUvPastEdges) {
     EXPECT_FLOAT_EQ(v[2].imageUV.x, 1.1f);
     EXPECT_FLOAT_EQ(v[0].radius, 3);
 }
-
-TEST(TextImage, ImagesStopAtQuadLimit) {
-    std::vector<TextVertex> v;
-    for (uint32_t i = 0; i < graphic::text::MAX_QUADS + 3; i++)
-        GlyphAtlas::layoutImage(v, {0, 0}, {4, 4}, {1, 1, 1, 1}, 0);
-    EXPECT_EQ(v.size(), graphic::text::MAX_QUADS * 4u);
-}

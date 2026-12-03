@@ -135,6 +135,8 @@ TEST_F(LuauWindowImplMenuExtTest, SetCheckedOnARadioAppliesTheGroupRule) {
 }
 
 TEST_F(LuauWindowImplMenuExtTest, ContextMenuReachesTheBackend) {
+    EXPECT_FALSE(impl->onContextMenuClick(1));
+
     impl->showContextMenu(contextMenu(), 12.5f, 40);
     EXPECT_EQ(menus.calls, (std::vector<std::string>{"popup:4:12.5:40"}));
 }
@@ -163,10 +165,6 @@ TEST_F(LuauWindowImplMenuExtTest, ContextClicksResolveAgainstThePopupNotTheBar) 
     EXPECT_FALSE(impl->menuItem("cut"));
     EXPECT_TRUE(impl->menuItem("medium")->checked);
     EXPECT_FALSE(impl->onContextMenuClick(9));
-}
-
-TEST_F(LuauWindowImplMenuExtTest, ContextClickWithoutAPopupIsIgnored) {
-    EXPECT_FALSE(impl->onContextMenuClick(1));
 }
 
 TEST_F(LuauWindowImplMenuExtTest, ANewPopupReplacesTheOldModel) {

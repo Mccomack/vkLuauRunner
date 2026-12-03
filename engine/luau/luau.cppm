@@ -7,6 +7,7 @@ export module luau;
 export import :global;
 export import :library;
 export import :object;
+export import :service;
 export import :runfile;
 export import :taskScheduler;
 export import :object.event;
@@ -42,8 +43,10 @@ class luau::State {
         luaL_openlibs(L);
 
         lua_callbacks(L)->userthread = [](lua_State* parent, lua_State* child) {
+            // Environment보다 오래 사는 스레드가 해제된 포인터를 쓰지 않도록
+            // 생성 시점 스냅샷: 이후 envData 변경은 기존 스레드에 미반영
             if (parent)
-                lua_setthreaddata(child, lua_getthreaddata(parent));
+                lua_setthreaddata(child, internContext(parent));
         };
     }
 

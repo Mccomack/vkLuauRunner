@@ -7,10 +7,12 @@ import :common;
 import :taskScheduler;
 import :object.event;
 import :object.registry;
+import :object.instance.values;
 import logger;
 import property;
 import menumodel;
 import ui;
+import input;
 
 import std;
 
@@ -42,9 +44,8 @@ export namespace luau::object {
         virtual bool resizable() const = 0;
         virtual void setResizable(bool resizable) = 0;
 
-        // "Windowed", "Fullscreen", "Borderless"
-        virtual std::string mode() const = 0;
-        virtual void setMode(const std::string& mode) = 0;
+        virtual WindowMode mode() const = 0;
+        virtual void setMode(WindowMode mode) = 0;
 
         virtual bool visible() const = 0;
         virtual void setVisible(bool visible) = 0;
@@ -60,10 +61,12 @@ export namespace luau::object {
         // 0 이하는 제한 없음
         virtual int fpsLimit() const = 0;
         virtual void setFpsLimit(int fps) = 0;
+        // 마지막 1초간 그린 프레임 수
+        virtual int fps() const = 0;
 
-        // 알 수 없는 이름은 std::invalid_argument. 포커스가 없는 창은 항상 false
-        virtual bool keyDown(const std::string& key) const = 0;
-        virtual bool mouseButtonDown(const std::string& button) const = 0;
+        // 포커스가 없는 창은 항상 false
+        virtual bool keyDown(input::keyboard key) const = 0;
+        virtual bool mouseButtonDown(input::mouseButton button) const = 0;
 
         // 창 안 논리 좌표(HiDPI 전). 마지막으로 알려진 값
         virtual std::pair<float, float> mousePosition() const = 0;
@@ -71,8 +74,8 @@ export namespace luau::object {
 
         // 창 맨 위에서 메뉴바가 덮는 높이(논리). 메뉴가 없거나 창 밖(네이티브)이면 0
         virtual float menuBarHeight() const = 0;
-        // "Native", "Virtual"(창 안에 직접 그림), "None"(메뉴 미지원)
-        virtual std::string menuBarKind() const = 0;
+        // Virtual은 창 안에 직접 그림, None은 메뉴 미지원
+        virtual MenuBarKind menuBarKind() const = 0;
 
         // 지원하지 않는 플랫폼이면 std::runtime_error. 구조는 menu::validate 통과 후
         virtual void setMenu(const menu::Menu& menu) = 0;
@@ -98,7 +101,7 @@ export namespace luau::object {
         virtual bool maximized() const = 0;
         // 픽셀 / 논리 비율
         virtual float pixelDensity() const = 0;
-        // 창이 놓인 모니터. App:GetDisplays의 Id와 같음. 없으면 0
+        // 창이 놓인 모니터. engine:GetDisplays의 Id와 같음. 없으면 0
         virtual int displayId() const = 0;
 
         virtual bool alwaysOnTop() const = 0;
@@ -112,6 +115,8 @@ export namespace luau::object {
 
         // 메뉴가 없거나 모르는 id면 nullopt. 자식 없는 단일 항목 사본
         virtual std::optional<menu::Item> menuItem(const std::string& id) const = 0;
+        // 클릭, SetMenuItem으로 바뀐 상태 포함. 메뉴가 없으면 nullopt
+        virtual std::optional<menu::Menu> menu() const = 0;
 
         // 지금 닿아 있는 손가락, 누른 순서
         virtual std::vector<TouchPoint> touches() const = 0;
@@ -143,6 +148,7 @@ export namespace luau::object {
             std::string title = "Window";
             int width = 800;
             int height = 600;
+            bool visible = true;
         };
 
         // 실패하면 예외, 스크립트에서 오류가 됨. 돌려준 객체는 State보다 오래 살아야 함
@@ -152,23 +158,22 @@ export namespace luau::object {
         LuauWindow& win;
 
         Property<std::string> title;
-        Property<int> width;
-        Property<int> height;
-        Property<int> x;
-        Property<int> y;
+        Property<ui::Vec2> size;
+        Property<ui::Vec2> position;
         Property<bool> resizable;
-        Property<std::string> mode;
+        Property<EnumItem> mode{toEnumItem(WindowMode::Windowed)};
         Property<bool> visible;
         Property<int> pixelWidth;
         Property<int> pixelHeight;
         Property<bool> minimized;
         Property<bool> focused;
         Property<int> fpsLimit;
+        Property<int> fps;
         Property<float> mouseX;
         Property<float> mouseY;
         Property<bool> mouseInside;
         Property<float> menuBarHeight;
-        Property<std::string> menuBarKind;
+        Property<EnumItem> menuBarKind{toEnumItem(MenuBarKind::None)};
         Property<bool> textInput;
         Property<bool> relativeMouse;
         Property<bool> cursorVisible;
@@ -178,9 +183,9 @@ export namespace luau::object {
         Property<int> displayId;
         Property<bool> alwaysOnTop;
         Property<float> opacity;
-        Property<int> minWidth;
-        Property<int> minHeight;
+        Property<ui::Vec2> minSize;
 
+        Event render;
         Event resized;
         Event moved;
         Event focusChanged;
@@ -227,7 +232,7 @@ export namespace luau::object {
         GuiPointer pointer_;
         std::vector<std::pair<const void*, std::function<void()>>> guiHooks;
         void runGuiHooks();
-        // 전역 Window.new가 부름. 메인 스레드에서만 접근
+        // Instance.new("Window")와 Clone이 부름. 메인 스레드에서만 접근
         static inline Factory factory;
         Clock::duration closeTimeout = std::chrono::seconds(30);
 
@@ -254,7 +259,6 @@ export namespace luau::object {
         static int lIsKeyDown(lua_State* L);
         static int lIsMouseDown(lua_State* L);
         static int lGetTouches(lua_State* L);
-        static int lNew(lua_State* L);
 
        public:
         explicit WindowObject(LuauWindow& window);
@@ -269,11 +273,16 @@ export namespace luau::object {
 
         void setCloseTimeout(Clock::duration d) { closeTimeout = d; }
 
-        // 빈 함수면 Window.new는 오류. 팩토리가 쓰는 자원보다 먼저 비울 것
+        // 빈 함수면 create는 오류. 팩토리가 쓰는 자원보다 먼저 비울 것
         static void setFactory(Factory f) { factory = std::move(f); }
 
-        // 전역 Window 테이블(new 하나, 읽기 전용). 창 객체는 new로만 얻음
-        static void registerLibrary(lua_State* L);
+        // 팩토리가 없거나 실패하면 예외
+        static WindowObject& create(const Spec& spec);
+        // Size 규칙. 0 이하, 비유한, int 범위 밖은 std::invalid_argument
+        static std::pair<int, int> checkSize(const ui::Vec2& size);
+
+        // 체크, 사용 여부 등 지금 상태 포함. 컨텍스트 메뉴는 제외
+        void copyMenuTo(WindowObject& dst) const;
 
         void requestClose(bool force = false);
 
@@ -281,6 +290,7 @@ export namespace luau::object {
 
         GuiTree& gui() { return gui_; }
         GuiPointer& guiPointer() { return pointer_; }
+        bool pointerInside() const { return win.mouseInside(); }
         // 닫힌 창에는 GUI를 붙일 수 없음
         bool guiClosed() const { return accepted; }
         // 창이 닫히거나 파괴될 때 한 번씩. key가 같으면 교체
@@ -288,19 +298,20 @@ export namespace luau::object {
         void removeGuiCloseHook(const void* key);
         bool closePending() const { return pending != nullptr; }
 
+        void notifyRender(double dt) { render.fire(dt); }
         void notifyResized(int w, int h) { resized.fire(w, h); }
         void notifyMoved(int px, int py) { moved.fire(px, py); }
         void notifyFocusChanged(bool f) { focusChanged.fire(f); }
 
         // mods는 "Ctrl+Alt+Shift+Super" 중 눌린 것을 이 순서로 잇고, 없으면 빈 문자열
         void notifyKeyDown(
-            std::string_view key,
+            input::keyboard key,
             bool isRepeat,
             std::string_view mods = {}
         ) {
             keyDown.fire(key, isRepeat, mods);
         }
-        void notifyKeyUp(std::string_view key, std::string_view mods = {}) {
+        void notifyKeyUp(input::keyboard key, std::string_view mods = {}) {
             keyUp.fire(key, mods);
         }
         void notifyFileDropped(std::string_view path, float px, float py) {
@@ -313,10 +324,10 @@ export namespace luau::object {
         void notifyMouseMoved(float px, float py, float dx, float dy) {
             mouseMoved.fire(px, py, dx + 0.0f, dy + 0.0f);
         }
-        void notifyMouseDown(std::string_view button, float px, float py) {
+        void notifyMouseDown(input::mouseButton button, float px, float py) {
             mouseDown.fire(button, px, py);
         }
-        void notifyMouseUp(std::string_view button, float px, float py) {
+        void notifyMouseUp(input::mouseButton button, float px, float py) {
             mouseUp.fire(button, px, py);
         }
         void notifyMouseWheel(float dx, float dy) {
@@ -370,6 +381,25 @@ export namespace luau::object {
 
 using luau::object::WindowObject;
 
+namespace {
+    // 비유한, int 범위 밖은 std::invalid_argument
+    std::pair<int, int> pixels(const ui::Vec2& v) {
+        auto round = [](float f) {
+            double d = std::round(static_cast<double>(f));
+            if (!(std::abs(d) <= std::numeric_limits<int>::max()))
+                throw std::invalid_argument(
+                    "window size and position must be finite and in range"
+                );
+            return static_cast<int>(d);
+        };
+        return {round(v.x), round(v.y)};
+    }
+
+    ui::Vec2 toVec2(std::pair<int, int> p) {
+        return {static_cast<float>(p.first), static_cast<float>(p.second)};
+    }
+}
+
 WindowObject::WindowObject(LuauWindow& window)
     : win(window) {
     title.bindGet([this](const std::string&) { return win.title(); });
@@ -378,29 +408,19 @@ WindowObject::WindowObject(LuauWindow& window)
         return req;
     });
 
-    width.bindGet([this](const int&) { return win.size().first; });
-    width.bindSet([this](const int&, const int& req) {
-        if (req <= 0)
-            throw std::invalid_argument("Width must be greater than 0");
-        win.setSize(req, win.size().second);
-        return req;
-    });
-    height.bindGet([this](const int&) { return win.size().second; });
-    height.bindSet([this](const int&, const int& req) {
-        if (req <= 0)
-            throw std::invalid_argument("Height must be greater than 0");
-        win.setSize(win.size().first, req);
+    size.bindGet([this](const ui::Vec2&) { return toVec2(win.size()); });
+    size.bindSet([this](const ui::Vec2&, const ui::Vec2& req) {
+        auto [w, h] = checkSize(req);
+        win.setSize(w, h);
         return req;
     });
 
-    x.bindGet([this](const int&) { return win.position().first; });
-    x.bindSet([this](const int&, const int& req) {
-        win.setPosition(req, win.position().second);
-        return req;
+    position.bindGet([this](const ui::Vec2&) {
+        return toVec2(win.position());
     });
-    y.bindGet([this](const int&) { return win.position().second; });
-    y.bindSet([this](const int&, const int& req) {
-        win.setPosition(win.position().first, req);
+    position.bindSet([this](const ui::Vec2&, const ui::Vec2& req) {
+        auto [x, y] = pixels(req);
+        win.setPosition(x, y);
         return req;
     });
 
@@ -410,14 +430,9 @@ WindowObject::WindowObject(LuauWindow& window)
         return req;
     });
 
-    mode.bindGet([this](const std::string&) { return win.mode(); });
-    mode.bindSet([this](const std::string&, const std::string& req) {
-        if (req != "Windowed" && req != "Fullscreen" && req != "Borderless")
-            throw std::invalid_argument(std::format(
-                "invalid window mode '{}' (expected Windowed, Fullscreen or Borderless)",
-                req
-            ));
-        win.setMode(req);
+    mode.bindGet([this](const EnumItem&) { return toEnumItem(win.mode()); });
+    mode.bindSet([this](const EnumItem&, const EnumItem& req) {
+        win.setMode(fromEnumItem<WindowMode>(req));
         return req;
     });
 
@@ -434,17 +449,19 @@ WindowObject::WindowObject(LuauWindow& window)
 
     fpsLimit.bindGet([this](const int&) { return win.fpsLimit(); });
     fpsLimit.bindSet([this](const int&, const int& req) {
-        if (req < 0)
-            throw std::invalid_argument("FpsLimit must be 0 or greater");
-        win.setFpsLimit(req);
-        return req;
+        int v = req < 0 ? -1 : req;
+        win.setFpsLimit(v);
+        return v;
     });
 
+    fps.bindGet([this](const int&) { return win.fps(); });
     mouseX.bindGet([this](const float&) { return win.mousePosition().first; });
     mouseY.bindGet([this](const float&) { return win.mousePosition().second; });
     mouseInside.bindGet([this](const bool&) { return win.mouseInside(); });
     menuBarHeight.bindGet([this](const float&) { return win.menuBarHeight(); });
-    menuBarKind.bindGet([this](const std::string&) { return win.menuBarKind(); });
+    menuBarKind.bindGet([this](const EnumItem&) {
+        return toEnumItem(win.menuBarKind());
+    });
 
     textInput.bindGet([this](const bool&) { return win.textInput(); });
     textInput.bindSet([this](const bool&, const bool& req) {
@@ -479,18 +496,12 @@ WindowObject::WindowObject(LuauWindow& window)
         win.setOpacity(req);
         return req;
     });
-    minWidth.bindGet([this](const int&) { return win.minSize().first; });
-    minWidth.bindSet([this](const int&, const int& req) {
-        if (req < 0)
-            throw std::invalid_argument("MinWidth must be 0 or greater");
-        win.setMinSize(req, win.minSize().second);
-        return req;
-    });
-    minHeight.bindGet([this](const int&) { return win.minSize().second; });
-    minHeight.bindSet([this](const int&, const int& req) {
-        if (req < 0)
-            throw std::invalid_argument("MinHeight must be 0 or greater");
-        win.setMinSize(win.minSize().first, req);
+    minSize.bindGet([this](const ui::Vec2&) { return toVec2(win.minSize()); });
+    minSize.bindSet([this](const ui::Vec2&, const ui::Vec2& req) {
+        auto [w, h] = pixels(req);
+        if (w < 0 || h < 0)
+            throw std::invalid_argument("MinSize must be 0 or greater");
+        win.setMinSize(w, h);
         return req;
     });
 
@@ -518,12 +529,10 @@ WindowObject::WindowObject(LuauWindow& window)
 
     regInfo.properties = {
         prop<std::string>{"Title", kRead, kWrite, &title},
-        prop<int>{"Width", kRead, kWrite, &width},
-        prop<int>{"Height", kRead, kWrite, &height},
-        prop<int>{"X", kRead, kWrite, &x},
-        prop<int>{"Y", kRead, kWrite, &y},
+        prop<ui::Vec2>{"Size", kRead, kWrite, &size},
+        prop<ui::Vec2>{"Position", kRead, kWrite, &position},
         prop<bool>{"Resizable", kRead, kWrite, &resizable},
-        prop<std::string>{"Mode", kRead, kWrite, &mode},
+        prop<EnumItem>{"Mode", kRead, kWrite, &mode},
         prop<bool>{"Visible", kRead, kWrite, &visible},
         prop<int>{"FpsLimit", kRead, kWrite, &fpsLimit},
         prop<int>{"PixelWidth", kRead, kWrite, &pixelWidth, true},
@@ -532,9 +541,10 @@ WindowObject::WindowObject(LuauWindow& window)
         prop<bool>{"Focused", kRead, kWrite, &focused, true},
         prop<float>{"MouseX", kRead, kWrite, &mouseX, true},
         prop<float>{"MouseY", kRead, kWrite, &mouseY, true},
+        prop<int>{"Fps", kRead, kWrite, &fps, true},
         prop<bool>{"MouseInside", kRead, kWrite, &mouseInside, true},
         prop<float>{"MenuBarHeight", kRead, kWrite, &menuBarHeight, true},
-        prop<std::string>{"MenuBarKind", kRead, kWrite, &menuBarKind, true},
+        prop<EnumItem>{"MenuBarKind", kRead, kWrite, &menuBarKind, true},
         prop<bool>{"TextInputEnabled", kRead, kWrite, &textInput},
         prop<bool>{"RelativeMouse", kRead, kWrite, &relativeMouse},
         prop<bool>{"CursorVisible", kRead, kWrite, &cursorVisible},
@@ -544,11 +554,11 @@ WindowObject::WindowObject(LuauWindow& window)
         prop<int>{"DisplayId", kRead, kWrite, &displayId, true},
         prop<bool>{"AlwaysOnTop", kRead, kWrite, &alwaysOnTop},
         prop<float>{"Opacity", kRead, kWrite, &opacity},
-        prop<int>{"MinWidth", kRead, kWrite, &minWidth},
-        prop<int>{"MinHeight", kRead, kWrite, &minHeight},
+        prop<ui::Vec2>{"MinSize", kRead, kWrite, &minSize},
     };
 
     regInfo.events = {
+        eventProp{"Render", kRead, &render},
         eventProp{"Resized", kRead, &resized},
         eventProp{"Moved", kRead, &moved},
         eventProp{"FocusChanged", kRead, &focusChanged},
@@ -620,6 +630,10 @@ void WindowObject::accept() {
 
     closed.fire();
     runGuiHooks();
+    // 객체는 앱이 끝날 때까지 남아 연결과 핸들러 ref를 여기서 놓음
+    for (const eventProp& ev : regInfo.events)
+        ev.event->disconnectAllLater();
+    clearCloseHandler();
 
     if (onClose)
         onClose();
@@ -980,9 +994,10 @@ int WindowObject::lShowContextMenu(lua_State* L) {
     WindowObject& w = self(L);
 
     luaL_checktype(L, 2, LUA_TTABLE);
-    bool atMouse = lua_isnoneornil(L, 3) && lua_isnoneornil(L, 4);
-    double x = atMouse ? 0 : luaL_checknumber(L, 3);
-    double y = atMouse ? 0 : luaL_checknumber(L, 4);
+    bool atMouse = lua_isnoneornil(L, 3);
+    ui::Vec2 at = atMouse ? ui::Vec2{} : checkVector2(L, 3);
+    float x = at.x;
+    float y = at.y;
     if (!std::isfinite(x) || !std::isfinite(y))
         luaL_error(L, "context menu position must be finite");
 
@@ -999,21 +1014,21 @@ int WindowObject::lShowContextMenu(lua_State* L) {
         x = mx;
         y = my;
     }
-    w.win.showContextMenu(
-        parsed, static_cast<float>(x), static_cast<float>(y)
-    );
+    w.win.showContextMenu(parsed, x, y);
     return 0;
 }
 
 int WindowObject::lIsKeyDown(lua_State* L) {
     WindowObject& w = self(L);
-    lua_pushboolean(L, w.win.keyDown(luaL_checkstring(L, 2)));
+    lua_pushboolean(L, w.win.keyDown(checkEnum<input::keyboard>(L, 2)));
     return 1;
 }
 
 int WindowObject::lIsMouseDown(lua_State* L) {
     WindowObject& w = self(L);
-    lua_pushboolean(L, w.win.mouseButtonDown(luaL_checkstring(L, 2)));
+    lua_pushboolean(
+        L, w.win.mouseButtonDown(checkEnum<input::mouseButton>(L, 2))
+    );
     return 1;
 }
 
@@ -1037,30 +1052,20 @@ int WindowObject::lGetTouches(lua_State* L) {
     return 1;
 }
 
-int WindowObject::lNew(lua_State* L) {
+WindowObject& WindowObject::create(const Spec& spec) {
     if (!factory)
-        luaL_error(L, "Window.new is not available");
-
-    // Window.new(...)와 Window:new(...) 둘 다 허용
-    int base = lua_type(L, 1) == LUA_TTABLE ? 2 : 1;
-
-    // luaL_error 금지: Spec의 std::string 소멸자가 건너뛰어짐
-    const char* title =
-        lua_isnoneornil(L, base) ? "Window" : luaL_checkstring(L, base);
-    int width = luaL_optinteger(L, base + 1, 800);
-    int height = luaL_optinteger(L, base + 2, 600);
-    if (width <= 0 || height <= 0)
-        luaL_error(L, "Window size must be greater than 0");
-
-    WindowObject& created = factory(Spec{title, width, height});
-    luau::pushObject(L, created.info());
-    return 1;
+        throw std::runtime_error("Window is not available");
+    return factory(spec);
 }
 
-void WindowObject::registerLibrary(lua_State* L) {
-    static constexpr funcRegInfo kMethods[] = {
-        {"new", SecurityType::eDefault, lNew},
-    };
+std::pair<int, int> WindowObject::checkSize(const ui::Vec2& size) {
+    auto [w, h] = pixels(size);
+    if (w <= 0 || h <= 0)
+        throw std::invalid_argument("Size must be greater than 0");
+    return {w, h};
+}
 
-    luau::registerLibrary(L, libRegInfo{"Window", kMethods});
+void WindowObject::copyMenuTo(WindowObject& dst) const {
+    if (std::optional<menu::Menu> m = win.menu())
+        dst.win.setMenu(*m);
 }

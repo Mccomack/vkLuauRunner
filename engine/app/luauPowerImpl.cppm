@@ -23,25 +23,26 @@ export namespace power {
         SDL_PushEvent(&e);
     }
 
-    std::string_view stateName(SDL_PowerState state) {
+    luau::object::PowerState stateOf(SDL_PowerState state) {
+        using luau::object::PowerState;
         switch (state) {
             case SDL_POWERSTATE_ON_BATTERY:
-                return "OnBattery";
+                return PowerState::OnBattery;
             case SDL_POWERSTATE_NO_BATTERY:
-                return "NoBattery";
+                return PowerState::NoBattery;
             case SDL_POWERSTATE_CHARGING:
-                return "Charging";
+                return PowerState::Charging;
             case SDL_POWERSTATE_CHARGED:
-                return "Charged";
+                return PowerState::Charged;
             default:
-                return "Unknown";
+                return PowerState::Unknown;
         }
     }
 
     // SDL은 모르는 값을 -1로 줌
     luau::object::PowerInfo makeInfo(SDL_PowerState state, int seconds, int percent) {
         luau::object::PowerInfo info;
-        info.state = std::string(stateName(state));
+        info.state = stateOf(state);
         info.percent = percent >= 0 ? std::min(percent, 100) : -1;
         info.secondsLeft = seconds >= 0 ? seconds : -1;
         return info;

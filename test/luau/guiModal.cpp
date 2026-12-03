@@ -23,7 +23,8 @@ namespace {
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
             luau::object::registerInstanceLibrary(**main);
-            luau::registerObject(**main, window.info());
+            luau::object::pushWindowInstance(**main, window);
+            lua_setglobal(**main, "Window");
             luau::sandbox(*main);
             holder.emplace(*main);
             luau::sandbox(*holder);
@@ -78,7 +79,7 @@ namespace {
     constexpr const char* kModal = R"(
         base = Instance.new("ScreenGui")
         base.Parent = Window
-        behind = Instance.new("TextButton", base)
+        behind = Instance.new("TextButton", { Parent = base })
         behind.Position = UDim2.fromOffset(0, 0)
         behind.Size = UDim2.fromOffset(100, 100)
 
@@ -89,7 +90,7 @@ namespace {
         cover.BackgroundTransparency = 1
         cover.Active = true
         cover.Parent = modal
-        ok = Instance.new("TextButton", cover)
+        ok = Instance.new("TextButton", { Parent = cover })
         ok.Position = UDim2.fromOffset(300, 300)
         ok.Size = UDim2.fromOffset(80, 30)
 
@@ -130,7 +131,7 @@ TEST(GuiModal, PropertiesReachTreeAndFireChanged) {
     f.run(R"(
         gui = Instance.new("ScreenGui")
         gui.Parent = Window
-        frame = Instance.new("Frame", gui)
+        frame = Instance.new("Frame", { Parent = gui })
         gui.Changed:Connect(function(p) print("gui", p) end)
         frame.Changed:Connect(function(p) print("frame", p) end)
         gui.DisplayOrder = 3
@@ -202,7 +203,7 @@ TEST(GuiModal, CloneKeepsModalProperties) {
         local g = Instance.new("ScreenGui")
         g.DisplayOrder = 7
         g.IgnoreGuiInset = false
-        local c = Instance.new("Frame", g)
+        local c = Instance.new("Frame", { Parent = g })
         c.Active = true
         local copy = g:Clone()
         print(copy.DisplayOrder, copy.IgnoreGuiInset, copy:GetChildren()[1].Active)
@@ -228,43 +229,21 @@ TEST(GuiModal, ActiveCoverBlocksUiBehind) {
     EXPECT_THAT(out, HasSubstr("ok\tclick"));
 }
 
-TEST(GuiModal, ClosingModalRestoresInput) {
-    Fixture f;
-    f.run(kModal);
-    f.run("modal.Parent = Window");
-    f.run("modal.Enabled = false");
-    f.layout();
+TEST(GuiModal, UiBehindGetsInputWhenModalIsClosedOrUnder) {
+    for (const char* setup :
+         {"modal.Parent = Window modal.Enabled = false",
+          "modal.Parent = Window base.DisplayOrder = 20",
+          "modal.DisplayOrder = 0 modal.Parent = Window "
+          "base.Parent = nil base.Parent = Window"}) {
+        Fixture f;
+        f.run(kModal);
+        f.run(setup);
+        f.layout();
 
-    luau::object::guiPointerButton(f.window, 50, 50, true);
-    luau::object::guiPointerButton(f.window, 50, 50, false);
-    EXPECT_THAT(Fixture::pump(), HasSubstr("behind\tclick"));
-}
-
-TEST(GuiModal, LowerDisplayOrderPutsModalBehind) {
-    Fixture f;
-    f.run(kModal);
-    f.run("modal.Parent = Window base.DisplayOrder = 20");
-    f.layout();
-
-    luau::object::guiPointerButton(f.window, 50, 50, true);
-    luau::object::guiPointerButton(f.window, 50, 50, false);
-    EXPECT_THAT(Fixture::pump(), HasSubstr("behind\tclick"));
-}
-
-TEST(GuiModal, EqualDisplayOrderFollowsParentOrder) {
-    Fixture f;
-    f.run(kModal);
-    f.run(R"(
-        modal.DisplayOrder = 0
-        modal.Parent = Window
-        base.Parent = nil
-        base.Parent = Window
-    )");
-    f.layout();
-
-    luau::object::guiPointerButton(f.window, 50, 50, true);
-    luau::object::guiPointerButton(f.window, 50, 50, false);
-    EXPECT_THAT(Fixture::pump(), HasSubstr("behind\tclick"));
+        luau::object::guiPointerButton(f.window, 50, 50, true);
+        luau::object::guiPointerButton(f.window, 50, 50, false);
+        EXPECT_THAT(Fixture::pump(), HasSubstr("behind\tclick")) << setup;
+    }
 }
 
 TEST(GuiModal, InsetShiftsGuiThatDoesNotIgnoreIt) {
@@ -273,7 +252,7 @@ TEST(GuiModal, InsetShiftsGuiThatDoesNotIgnoreIt) {
         gui = Instance.new("ScreenGui")
         gui.IgnoreGuiInset = false
         gui.Parent = Window
-        top = Instance.new("Frame", gui)
+        top = Instance.new("Frame", { Parent = gui })
         top.Size = UDim2.fromScale(1, 0)
     )");
     f.layout(26.0f);
@@ -304,7 +283,7 @@ local function openModal(message, onClose)
     panel.BackgroundColor3 = Color3.fromRGB(40, 44, 56)
     panel.Active = true
     panel.Parent = cover
-    Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 10)
+    Instance.new("UICorner", { Parent = panel }).CornerRadius = UDim.new(0, 10)
 
     local label = Instance.new("TextLabel")
     label.Text = message
@@ -320,7 +299,7 @@ local function openModal(message, onClose)
     ok.Position = UDim2.new(1, -12, 1, -12)
     ok.AnchorPoint = Vector2.new(1, 1)
     ok.Parent = panel
-    Instance.new("UICorner", ok)
+    Instance.new("UICorner", { Parent = ok })
 
     ok.Activated:Connect(function()
         modal:Destroy()                 -- 닫으면 뒤 UI가 다시 입력을 받음

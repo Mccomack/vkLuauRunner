@@ -55,14 +55,19 @@ namespace {
             : main(std::make_unique<luau::State>(level, caps)) {
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
-            luau::registerObject(**main, shortcuts.info());
+            luau::object::addService(**main, shortcuts.info());
             luau::sandbox(*main);
         }
 
-        std::string run(const std::string& src) {
+        // handOver: GetService 없이 핸들을 전역으로 넘김
+        std::string run(const std::string& src, bool handOver = false) {
             luau::Environment env(*main);
             luau::sandbox(env);
             env.envData->vfs = vfs;
+            if (handOver) {
+                luau::pushObject(*env, shortcuts.info());
+                lua_setglobal(*env, "GlobalShortcut");
+            }
             testing::internal::CaptureStdout();
             try {
                 luau::run::runLuau(*env, src);
@@ -73,9 +78,9 @@ namespace {
             return strip(testing::internal::GetCapturedStdout());
         }
 
-        std::string error(const std::string& src) {
+        std::string error(const std::string& src, bool handOver = false) {
             try {
-                run(src);
+                run(src, handOver);
             } catch (const std::exception& e) {
                 return e.what();
             }
@@ -103,6 +108,9 @@ namespace {
         "GlobalShortcut:UnregisterAll()",
         "GlobalShortcut:IsRegistered('Ctrl+Alt+K')",
     };
+
+    constexpr const char* kGetShortcut =
+        "local GlobalShortcut = engine:GetService('GlobalShortcut') ";
 }
 
 TEST(Permissions, NamesMapToCapabilities) {
@@ -146,10 +154,17 @@ TEST(Permissions, UndeclaredCapabilitiesStayBlocked) {
         f.error(R"(Process.Spawn({"/bin/echo", "x"}))"),
         HasSubstr("permission: \"process\"")
     );
-    for (const char* call : kShortcutCalls)
-        EXPECT_THAT(f.error(call), HasSubstr("permission: \"shortcut\"")) << call;
     EXPECT_THAT(
-        f.error("GlobalShortcut.Triggered:Connect(function() end)"),
+        f.error(kGetShortcut),
+        AllOf(
+            HasSubstr("Cannot get service 'GlobalShortcut'"),
+            HasSubstr("permission: \"shortcut\"")
+        )
+    );
+    for (const char* call : kShortcutCalls)
+        EXPECT_THAT(f.error(call, true), HasSubstr("permission: \"shortcut\"")) << call;
+    EXPECT_THAT(
+        f.error("GlobalShortcut.Triggered:Connect(function() end)", true),
         AllOf(HasSubstr("Cannot connect"), HasSubstr("permission: \"shortcut\""))
     );
     EXPECT_TRUE(f.fake.registered.empty());
@@ -170,8 +185,9 @@ TEST(Permissions, EnvAllowsOnlyEnvFunctions) {
         f.error(R"(Process.Spawn({"/bin/echo", "x"}))"),
         HasSubstr("Cannot access")
     );
+    EXPECT_THAT(f.error(kGetShortcut), HasSubstr("Cannot get service"));
     EXPECT_THAT(
-        f.error("GlobalShortcut:Register('Ctrl+Alt+K')"),
+        f.error("GlobalShortcut:Register('Ctrl+Alt+K')", true),
         HasSubstr("Cannot access")
     );
 }
@@ -194,7 +210,7 @@ TEST(Permissions, ProcessAllowsSpawnAndChildMembers) {
 TEST(Permissions, ShortcutAllowsMethodsAndTriggered) {
     Fixture f(mask({Capability::eShortcut}));
     EXPECT_EQ(
-        f.run(R"(
+        f.run(std::string(kGetShortcut) + R"(
             GlobalShortcut.Triggered:Connect(function() end)
             print(GlobalShortcut:Register('Ctrl+Alt+K'))
             print(GlobalShortcut:IsRegistered('Ctrl+Alt+K'))
@@ -212,8 +228,9 @@ TEST(Permissions, CapabilitiesDoNotLiftLevelsBelowDefault) {
     for (SecurityType level : {SecurityType::eNone, SecurityType::eUntrusted}) {
         Fixture f(all, level);
         EXPECT_THAT(f.error(R"(Process.GetEnv("PATH"))"), HasSubstr("Cannot access"));
+        EXPECT_THAT(f.error(kGetShortcut), HasSubstr("Cannot get service"));
         EXPECT_THAT(
-            f.error("GlobalShortcut:Register('Ctrl+Alt+K')"),
+            f.error("GlobalShortcut:Register('Ctrl+Alt+K')", true),
             HasSubstr("Cannot access")
         );
     }

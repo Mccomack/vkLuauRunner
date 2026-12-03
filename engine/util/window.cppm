@@ -40,7 +40,7 @@ export class Window {
         };
     }
 
-    void initSDL(uint32_t width, uint32_t height);
+    void initSDL(uint32_t width, uint32_t height, bool visible);
     void cleanup();
 
    bool hasFlag(SDL_WindowFlags flag) const {
@@ -50,8 +50,8 @@ export class Window {
    public:
     enum class Mode { eWindowed, eFullscreen, eBorderless };
 
-    Window(uint32_t width = 800, uint32_t height = 600) {
-        initSDL(width, height);
+    Window(uint32_t width = 800, uint32_t height = 600, bool visible = true) {
+        initSDL(width, height, visible);
     }
 
     ~Window() { cleanup(); }
@@ -162,14 +162,15 @@ export class Window {
     void focus() { SDL_RaiseWindow(window); }
 };
 
-void Window::initSDL(uint32_t width, uint32_t height) {
+void Window::initSDL(uint32_t width, uint32_t height, bool visible) {
     SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
 
     SDL_Init(SDL_INIT_VIDEO);
 
-    window = SDL_CreateWindow(
-        "Window", width, height, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE
-    );
+    SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE;
+    if (!visible)
+        flags |= SDL_WINDOW_HIDDEN;
+    window = SDL_CreateWindow("Window", width, height, flags);
 
     if (!window)
         throw std::runtime_error(SDL_GetError());

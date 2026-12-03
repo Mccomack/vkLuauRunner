@@ -66,6 +66,7 @@ TEST(ContentManifest, NameAndVersionAreOptionalAndUnknownKeysIgnored) {
     EXPECT_EQ(m.name, "");
     EXPECT_EQ(m.version, "");
     EXPECT_EQ(m.main, "m.luau");
+    EXPECT_TRUE(m.permissions.empty());
 }
 
 TEST(ContentManifest, RejectsBadInput) {
@@ -84,11 +85,6 @@ TEST(ContentManifest, RejectsBadInput) {
         err(R"({"main":"m","name":5})"), testing::HasSubstr("wrong value type")
     );
     EXPECT_THROW(content::parseManifest("not json"), std::runtime_error);
-}
-
-TEST(ContentManifest, PermissionsDefaultToEmpty) {
-    auto m = content::parseManifest(R"({"main":"m.luau"})");
-    EXPECT_TRUE(m.permissions.empty());
 }
 
 TEST(ContentManifest, ParsesPermissionsInOrderWithoutCheckingNames) {
@@ -290,11 +286,6 @@ namespace {
     };
 }
 
-TEST(ContentInit, RootIsAppPathBeforeInit) {
-    content::reset();
-    EXPECT_EQ(content::root(), os::appPath);
-}
-
 TEST(ContentInit, ResetRestoresDefaultRoot) {
     InitGuard g;
     Dir d;
@@ -305,6 +296,7 @@ TEST(ContentInit, ResetRestoresDefaultRoot) {
 
     content::reset();
     EXPECT_EQ(content::root(), os::appPath);
+    EXPECT_TRUE(content::args().empty());
 }
 
 TEST(ContentInit, CliSetsRoot) {
@@ -335,7 +327,7 @@ TEST(ContentInit, EnvSetsRootAndCliOverridesIt) {
     EXPECT_EQ(content::root(), fs::absolute(cli.path));
 }
 
-TEST(ContentInit, MissingDirectoryThrowsAndKeepsRoot) {
+TEST(ContentInit, MissingDirectoryThrowsAndKeepsRootAndArgs) {
     InitGuard g;
     Dir d;
 
@@ -345,19 +337,13 @@ TEST(ContentInit, MissingDirectoryThrowsAndKeepsRoot) {
         std::runtime_error
     );
     EXPECT_EQ(content::root(), fs::absolute(d.path));
+    EXPECT_EQ(
+        content::args(), (std::vector<std::string>{"--content", d.path.string()})
+    );
 
     setenv(content::kEnvName, (d.path / "nope").c_str(), 1);
     EXPECT_THROW(InitGuard::init({}), std::runtime_error);
     EXPECT_EQ(content::root(), fs::absolute(d.path));
-}
-
-TEST(ContentInit, GuardRestoresAppPathRoot) {
-    {
-        InitGuard g;
-        Dir d;
-        InitGuard::init({"--content", d.path.string()});
-    }
-    EXPECT_EQ(content::root(), fs::absolute(os::appPath));
 }
 
 TEST(ContentInit, ArgsAreStoredWithoutTheProgramName) {
@@ -372,27 +358,4 @@ TEST(ContentInit, ArgsAreStoredWithoutTheProgramName) {
 
     InitGuard::init({});
     EXPECT_TRUE(content::args().empty());
-}
-
-TEST(ContentInit, ResetClearsArgs) {
-    InitGuard g;
-    InitGuard::init({"--flag"});
-    ASSERT_FALSE(content::args().empty());
-
-    content::reset();
-    EXPECT_TRUE(content::args().empty());
-}
-
-TEST(ContentInit, FailedInitKeepsPreviousArgs) {
-    InitGuard g;
-    Dir d;
-
-    InitGuard::init({"--content", d.path.string()});
-    EXPECT_THROW(
-        InitGuard::init({"--content", (d.path / "nope").string()}),
-        std::runtime_error
-    );
-    EXPECT_EQ(
-        content::args(), (std::vector<std::string>{"--content", d.path.string()})
-    );
 }

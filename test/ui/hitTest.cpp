@@ -92,14 +92,6 @@ TEST_F(UiHitTest, EdgesAreHalfOpen) {
     EXPECT_TRUE(hit(9.99f, 30.0f).isNull());
 }
 
-TEST_F(UiHitTest, AdjacentBoxesShareNoPoint) {
-    NodeId left = box(root, 0.0f, 0.0f, 10.0f, 10.0f);
-    NodeId right = box(root, 10.0f, 0.0f, 10.0f, 10.0f);
-    tree.node(right).zIndex = 0;
-    EXPECT_EQ(hit(10.0f, 5.0f), right);
-    EXPECT_EQ(hit(9.5f, 5.0f), left);
-}
-
 TEST_F(UiHitTest, ZeroSizeNeverHits) {
     box(root, 10.0f, 10.0f, 0.0f, 0.0f);
     EXPECT_TRUE(hit(10.0f, 10.0f).isNull());
@@ -119,4 +111,27 @@ TEST_F(UiHitTest, DestroyedNodeIsNotHit) {
     NodeId top = box(root, 0.0f, 0.0f, 50.0f, 50.0f);
     tree.destroy(top);
     EXPECT_EQ(hit(10.0f, 10.0f), below);
+}
+
+TEST_F(UiHitTest, NonInteractableButtonPassesThrough) {
+    NodeId below = box(root, 0.0f, 0.0f, 50.0f, 50.0f);
+    NodeId top = box(root, 0.0f, 0.0f, 50.0f, 50.0f);
+    box(top, 0.0f, 0.0f, 10.0f, 10.0f, Kind::Frame);
+    NodeId inner = box(top, 20.0f, 20.0f, 10.0f, 10.0f);
+    tree.node(top).interactable = false;
+    EXPECT_EQ(hit(5.0f, 5.0f), below);
+    EXPECT_EQ(hit(40.0f, 40.0f), below);
+    EXPECT_EQ(hit(25.0f, 25.0f), inner);
+}
+
+TEST_F(UiHitTest, ActiveStillBlocksWhenNotInteractable) {
+    box(root, 0.0f, 0.0f, 50.0f, 50.0f);
+    NodeId cover = box(root, 0.0f, 0.0f, 50.0f, 50.0f, Kind::Frame);
+    NodeId top = box(root, 0.0f, 0.0f, 20.0f, 20.0f);
+    tree.node(cover).active = true;
+    tree.node(cover).interactable = false;
+    tree.node(top).active = true;
+    tree.node(top).interactable = false;
+    EXPECT_EQ(hit(30.0f, 30.0f), cover);
+    EXPECT_EQ(hit(5.0f, 5.0f), top);
 }

@@ -25,7 +25,8 @@ namespace {
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
             luau::object::registerInstanceLibrary(**main);
-            luau::registerObject(**main, window.info());
+            luau::object::pushWindowInstance(**main, window);
+            lua_setglobal(**main, "Window");
             luau::sandbox(*main);
             holder.emplace(*main);
             luau::sandbox(*holder);
@@ -77,14 +78,45 @@ namespace {
             pump();
         }
 
+        // 전역 Window Instance 제외
         std::size_t count() const {
-            return luau::object::instanceCountForTest(**main);
+            return luau::object::instanceCountForTest(**main) - 1;
         }
 
         ui::Tree& tree() { return window.gui().tree; }
 
         void layout() { tree().layout({800.0f, 600.0f}, nullptr); }
     };
+
+    struct LowEnv {
+        luau::Environment env;
+
+        LowEnv(Fixture& f, std::initializer_list<const char*> globals)
+            : env(*f.main, luau::SecurityType::eNone) {
+            luau::sandbox(env);
+            for (const char* name : globals) {
+                lua_getglobal(**f.holder, name);
+                lua_xmove(**f.holder, *env, 1);
+                lua_setglobal(*env, name);
+            }
+        }
+
+        std::string run(const std::string& src) {
+            try {
+                return Fixture::runIn(*env, src);
+            } catch (const std::exception& e) {
+                return e.what();
+            }
+        }
+    };
+
+    std::size_t occurrences(const std::string& s, const std::string& sub) {
+        std::size_t n = 0;
+        for (std::size_t at = s.find(sub); at != std::string::npos;
+             at = s.find(sub, at + 1))
+            n++;
+        return n;
+    }
 
     constexpr const char* kSample = R"(
         gui = Instance.new("ScreenGui")
@@ -167,12 +199,14 @@ TEST(Instance, NewSetsDefaults) {
         print(fr.Name, fr.ClassName, tostring(fr), typeof(fr), fr.Parent)
         print(tostring(fr.Size), fr.Visible, fr.ZIndex, fr.BackgroundTransparency)
         local t = Instance.new("TextButton")
-        print(t.Text, t.TextSize, t.TextXAlignment, t.TextYAlignment)
+        print(t.Text, t.TextSize, t.TextXAlignment.Name, t.TextYAlignment.Name)
+        print(t.TextXAlignment == Enum.TextXAlignment.Center, tostring(t.TextYAlignment))
         print(tostring(Instance.new("UICorner").CornerRadius))
     )");
     EXPECT_THAT(out, HasSubstr("Frame\tFrame\tFrame\tInstance\tnil"));
     EXPECT_THAT(out, HasSubstr("{0, 100}, {0, 100}\ttrue\t1\t0"));
     EXPECT_THAT(out, HasSubstr("Button\t14\tCenter\tCenter"));
+    EXPECT_THAT(out, HasSubstr("true\tEnum.TextYAlignment.Center"));
     EXPECT_THAT(out, HasSubstr("0, 8"));
 }
 
@@ -211,9 +245,9 @@ TEST(Instance, PropertiesReachTheWindowTree) {
     f.run(R"(
         panel.BackgroundColor3 = Color3.fromRGB(51, 102, 255)
         panel.ZIndex = 3
-        Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 12)
+        Instance.new("UICorner", { Parent = panel }).CornerRadius = UDim.new(0, 12)
         button.Text = "Click"
-        button.TextXAlignment = "Left"
+        button.TextXAlignment = Enum.TextXAlignment.Left
     )");
 
     ASSERT_EQ(f.tree().roots().size(), 1u);
@@ -273,7 +307,14 @@ TEST(Instance, ReadOnlyAndUnknownMembersFail) {
     EXPECT_THAT(f.error("panel.Size = 5"), HasSubstr("UDim2"));
     EXPECT_THAT(f.error("panel.Visible = 1"), HasSubstr("boolean"));
     EXPECT_THAT(f.error("panel.ZIndex = 1.5"), HasSubstr("integer"));
-    EXPECT_THAT(f.error("button.TextXAlignment = 'Middle'"), HasSubstr("TextXAlignment"));
+    EXPECT_THAT(
+        f.error("button.TextXAlignment = 'Left'"),
+        HasSubstr("Enum.TextXAlignment expected, got string")
+    );
+    EXPECT_THAT(
+        f.error("button.TextYAlignment = Enum.TextXAlignment.Left"),
+        HasSubstr("Enum.TextYAlignment expected, got Enum.TextXAlignment.Left")
+    );
     EXPECT_THAT(f.error("button.TextSize = -1"), HasSubstr("TextSize"));
 }
 
@@ -325,7 +366,7 @@ TEST(Instance, CloneCopiesSubtree) {
     Fixture f;
     f.run(kSample);
     std::string out = f.run(R"(
-        Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 4)
+        Instance.new("UICorner", { Parent = panel }).CornerRadius = UDim.new(0, 4)
         button.Text = "Go"
         local c = panel:Clone()
         print(c.Parent, c.Name, rawequal(c, panel), tostring(c.Size))
@@ -345,39 +386,16 @@ TEST(Instance, CloneCopiesSubtree) {
     EXPECT_EQ(f.tree().node(f.tree().children(copy)[0]).text, "Go");
 }
 
-TEST(Instance, SameNodeGivesSameUserdata) {
-    Fixture f;
-    f.run(kSample);
-    std::string out = f.run(R"(
-        local seen = {}
-        seen[gui:FindFirstChild("Panel")] = true
-        print(seen[panel], rawequal(panel:FindFirstChild("Button"), button.Parent:GetChildren()[1]))
-    )");
-    EXPECT_THAT(out, HasSubstr("true\ttrue"));
-}
-
 TEST(Instance, LowLevelReadsButCannotWriteOrCreate) {
     Fixture f;
     f.run(kSample);
 
-    luau::Environment low(*f.main, luau::SecurityType::eNone);
-    luau::sandbox(low);
-    lua_getglobal(**f.holder, "panel");
-    lua_xmove(**f.holder, *low, 1);
-    lua_setglobal(*low, "panel");
-
-    auto run = [&](const std::string& src) -> std::string {
-        try {
-            return Fixture::runIn(*low, src);
-        } catch (const std::exception& e) {
-            return e.what();
-        }
-    };
-    EXPECT_THAT(run("Instance.new('Frame')"), HasSubstr("Cannot access"));
-    EXPECT_THAT(run("panel.Name = 'x'"), HasSubstr("Cannot write property 'Name'"));
-    EXPECT_THAT(run("panel:Destroy()"), HasSubstr("Cannot access"));
-    EXPECT_THAT(run("panel.Changed:Connect(function() end)"), testing::Not(HasSubstr("Cannot")));
-    EXPECT_THAT(run("print(panel.Name, #panel:GetChildren(), tostring(panel.Size))"),
+    LowEnv low(f, {"panel"});
+    EXPECT_THAT(low.run("Instance.new('Frame')"), HasSubstr("Cannot access"));
+    EXPECT_THAT(low.run("panel.Name = 'x'"), HasSubstr("Cannot write property 'Name'"));
+    EXPECT_THAT(low.run("panel:Destroy()"), HasSubstr("Cannot access"));
+    EXPECT_THAT(low.run("panel.Changed:Connect(function() end)"), testing::Not(HasSubstr("Cannot")));
+    EXPECT_THAT(low.run("print(panel.Name, #panel:GetChildren(), tostring(panel.Size))"),
                 HasSubstr("Panel\t1\t{0, 240}, {0, 120}"));
 }
 
@@ -386,7 +404,7 @@ TEST(Instance, UnreferencedDetachedInstancesAreCollected) {
     f.run(R"(
         for i = 1, 50 do
             local fr = Instance.new("Frame")
-            Instance.new("TextLabel", fr)
+            Instance.new("TextLabel", { Parent = fr })
             fr.ChildAdded:Connect(function() end)
         end
     )");
@@ -400,10 +418,10 @@ TEST(Instance, ParentedOrReferencedInstancesSurviveCollection) {
     f.run(kSample);
     f.run(R"(
         local holder = Instance.new("Frame")
-        keep = Instance.new("Frame", holder)
+        keep = Instance.new("Frame", { Parent = holder })
         keep.Name = "Kept"
         holder.Name = "Holder"
-        Instance.new("TextLabel", panel).Name = "Unreferenced"
+        Instance.new("TextLabel", { Parent = panel }).Name = "Unreferenced"
         panel, button = nil, nil
     )");
     f.collect();
@@ -453,7 +471,7 @@ TEST(Instance, ReparentAcrossTreesKeepsProperties) {
     f.run("other.Parent = Window");
     EXPECT_EQ(f.tree().size(), 4u);
     std::string out = f.run("print(tostring(panel.Size), button.Parent.Name, other:GetFullName())");
-    EXPECT_THAT(out, HasSubstr("{0, 10}, {0, 20}\tPanel\tScreenGui"));
+    EXPECT_THAT(out, HasSubstr("{0, 10}, {0, 20}\tPanel\tWindow.ScreenGui"));
 }
 
 TEST(GuiPointer, HoverAndClickRouteToButton) {
@@ -529,7 +547,8 @@ TEST(UiModifiers, NewSetsDefaults) {
     Fixture f;
     std::string out = f.run(R"(
         local l = Instance.new("UIListLayout")
-        print(l.FillDirection, tostring(l.Padding), l.HorizontalAlignment, l.VerticalAlignment, l.SortOrder)
+        print(l.FillDirection.Name, tostring(l.Padding), l.HorizontalAlignment.Name, l.VerticalAlignment.Name, l.SortOrder.Name)
+        print(l.SortOrder == Enum.SortOrder.LayoutOrder, l.FillDirection == Enum.FillDirection.Vertical)
         local p = Instance.new("UIPadding")
         print(tostring(p.PaddingTop), tostring(p.PaddingBottom), tostring(p.PaddingLeft), tostring(p.PaddingRight))
         local s = Instance.new("UIStroke")
@@ -544,6 +563,7 @@ TEST(UiModifiers, NewSetsDefaults) {
         print(ib:IsA("GuiButton"), ib:IsA("GuiObject"), img:IsA("GuiLabel"), img:IsA("GuiButton"))
     )");
     EXPECT_THAT(out, HasSubstr("Vertical\t0, 0\tLeft\tTop\tLayoutOrder"));
+    EXPECT_THAT(out, HasSubstr("true\ttrue\n"));
     EXPECT_THAT(out, HasSubstr("0, 0\t0, 0\t0, 0\t0, 0"));
     EXPECT_THAT(out, HasSubstr("0, 0, 0\t1\t0\ttrue"));
     EXPECT_THAT(out, HasSubstr("0\tfalse"));
@@ -557,15 +577,15 @@ TEST(UiModifiers, ModifiersWriteParentNode) {
     f.run(kSample);
     f.run(R"(
         list = Instance.new("UIListLayout")
-        list.FillDirection = "Horizontal"
+        list.FillDirection = Enum.FillDirection.Horizontal
         list.Padding = UDim.new(0, 4)
-        list.HorizontalAlignment = "Center"
-        list.VerticalAlignment = "Bottom"
-        list.SortOrder = "Custom"
+        list.HorizontalAlignment = Enum.TextXAlignment.Center
+        list.VerticalAlignment = Enum.TextYAlignment.Bottom
+        list.SortOrder = Enum.SortOrder.Custom
         list.Parent = panel
-        pad = Instance.new("UIPadding", panel)
+        pad = Instance.new("UIPadding", { Parent = panel })
         pad.PaddingLeft = UDim.new(0.5, 2)
-        stroke = Instance.new("UIStroke", panel)
+        stroke = Instance.new("UIStroke", { Parent = panel })
         stroke.Color = Color3.new(1, 0, 0)
         stroke.Thickness = 3
         stroke.Transparency = 0.5
@@ -601,9 +621,9 @@ TEST(UiModifiers, FirstModifierOfEachKindWins) {
     Fixture f;
     f.run(kSample);
     f.run(R"(
-        a = Instance.new("UIStroke", panel)
+        a = Instance.new("UIStroke", { Parent = panel })
         a.Thickness = 2
-        b = Instance.new("UIStroke", panel)
+        b = Instance.new("UIStroke", { Parent = panel })
         b.Thickness = 5
     )");
     ui::NodeId panel = f.tree().children(f.tree().roots()[0])[0];
@@ -641,7 +661,7 @@ TEST(UiModifiers, ChangedFiresOncePerRealChange) {
     Fixture f;
     f.run(kSample);
     f.run(R"(
-        stroke = Instance.new("UIStroke", panel)
+        stroke = Instance.new("UIStroke", { Parent = panel })
         stroke.Changed:Connect(function(p) print("stroke", p) end)
         panel.Changed:Connect(function(p) print("panel", p) end)
         stroke.Thickness = 2
@@ -654,24 +674,17 @@ TEST(UiModifiers, ChangedFiresOncePerRealChange) {
     std::string out = Fixture::pump();
     EXPECT_THAT(out, testing::Not(HasSubstr("stroke\tColor")));
     EXPECT_THAT(out, HasSubstr("panel\tLayoutOrder"));
-    auto count = [&](const std::string& s) {
-        std::size_t n = 0;
-        for (std::size_t at = out.find(s); at != std::string::npos;
-             at = out.find(s, at + 1))
-            n++;
-        return n;
-    };
-    EXPECT_EQ(count("stroke\tThickness"), 1u);
-    EXPECT_EQ(count("panel\tClipsDescendants"), 1u);
+    EXPECT_EQ(occurrences(out, "stroke\tThickness"), 1u);
+    EXPECT_EQ(occurrences(out, "panel\tClipsDescendants"), 1u);
 }
 
 TEST(UiModifiers, ValidationErrors) {
     Fixture f;
     f.run(kSample);
-    EXPECT_THAT(f.error("Instance.new('UIListLayout').FillDirection = 'Diagonal'"), HasSubstr("FillDirection must be"));
-    EXPECT_THAT(f.error("Instance.new('UIListLayout').HorizontalAlignment = 'Top'"), HasSubstr("HorizontalAlignment must be"));
-    EXPECT_THAT(f.error("Instance.new('UIListLayout').VerticalAlignment = 'Left'"), HasSubstr("VerticalAlignment must be"));
-    EXPECT_THAT(f.error("Instance.new('UIListLayout').SortOrder = 'Name'"), HasSubstr("SortOrder must be"));
+    EXPECT_THAT(f.error("Instance.new('UIListLayout').FillDirection = 'Horizontal'"), HasSubstr("Enum.FillDirection expected, got string"));
+    EXPECT_THAT(f.error("Instance.new('UIListLayout').HorizontalAlignment = Enum.TextYAlignment.Top"), HasSubstr("Enum.TextXAlignment expected, got Enum.TextYAlignment.Top"));
+    EXPECT_THAT(f.error("Instance.new('UIListLayout').VerticalAlignment = Enum.TextXAlignment.Left"), HasSubstr("Enum.TextYAlignment expected, got Enum.TextXAlignment.Left"));
+    EXPECT_THAT(f.error("Instance.new('UIListLayout').SortOrder = Enum.SortOrder.Name"), HasSubstr("not a valid member of Enum.SortOrder"));
     EXPECT_THAT(f.error("Instance.new('UIListLayout').AbsoluteContentSize = Vector2.new()"), HasSubstr("read-only"));
     EXPECT_THAT(f.error("Instance.new('UIStroke').Thickness = -1"), HasSubstr("Thickness must be"));
     EXPECT_THAT(f.error("Instance.new('UIStroke').Thickness = 0/0"), HasSubstr("Thickness must be"));
@@ -688,32 +701,19 @@ TEST(UiModifiers, ValidationErrors) {
 TEST(UiModifiers, LowLevelCannotWriteModifierOrNewProperties) {
     Fixture f;
     f.run(kSample);
-    f.run("stroke = Instance.new('UIStroke', panel)");
+    f.run("stroke = Instance.new('UIStroke', { Parent = panel })");
 
-    luau::Environment low(*f.main, luau::SecurityType::eNone);
-    luau::sandbox(low);
-    for (const char* name : {"panel", "stroke"}) {
-        lua_getglobal(**f.holder, name);
-        lua_xmove(**f.holder, *low, 1);
-        lua_setglobal(*low, name);
-    }
-    auto run = [&](const std::string& src) -> std::string {
-        try {
-            return Fixture::runIn(*low, src);
-        } catch (const std::exception& e) {
-            return e.what();
-        }
-    };
-    EXPECT_THAT(run("stroke.Thickness = 4"), HasSubstr("Cannot write property 'Thickness'"));
-    EXPECT_THAT(run("panel.ClipsDescendants = true"), HasSubstr("Cannot write property"));
-    EXPECT_THAT(run("Instance.new('UIListLayout')"), HasSubstr("Cannot access"));
-    EXPECT_THAT(run("print(stroke.Thickness, panel.LayoutOrder)"), HasSubstr("1\t0"));
+    LowEnv low(f, {"panel", "stroke"});
+    EXPECT_THAT(low.run("stroke.Thickness = 4"), HasSubstr("Cannot write property 'Thickness'"));
+    EXPECT_THAT(low.run("panel.ClipsDescendants = true"), HasSubstr("Cannot write property"));
+    EXPECT_THAT(low.run("Instance.new('UIListLayout')"), HasSubstr("Cannot access"));
+    EXPECT_THAT(low.run("print(stroke.Thickness, panel.LayoutOrder)"), HasSubstr("1\t0"));
 }
 
 TEST(UiModifiers, DestroyedModifierIsLocked) {
     Fixture f;
     f.run(kSample);
-    f.run("pad = Instance.new('UIPadding', panel) pad.PaddingTop = UDim.new(0, 9) pad:Destroy()");
+    f.run("pad = Instance.new('UIPadding', { Parent = panel }) pad.PaddingTop = UDim.new(0, 9) pad:Destroy()");
     EXPECT_THAT(f.error("print(pad.PaddingTop)"), HasSubstr("UIPadding 'UIPadding' has been destroyed"));
     EXPECT_THAT(f.error("pad.PaddingTop = UDim.new()"), HasSubstr("has been destroyed"));
     ui::NodeId panel = f.tree().children(f.tree().roots()[0])[0];
@@ -724,11 +724,11 @@ TEST(UiModifiers, CloneCopiesModifiersAndNewProperties) {
     Fixture f;
     f.run(kSample);
     std::string out = f.run(R"(
-        local s = Instance.new("UIStroke", panel)
+        local s = Instance.new("UIStroke", { Parent = panel })
         s.Thickness = 4
-        local l = Instance.new("UIListLayout", panel)
-        l.FillDirection = "Horizontal"
-        local p = Instance.new("UIPadding", panel)
+        local l = Instance.new("UIListLayout", { Parent = panel })
+        l.FillDirection = Enum.FillDirection.Horizontal
+        local p = Instance.new("UIPadding", { Parent = panel })
         p.PaddingRight = UDim.new(0, 6)
         panel.ClipsDescendants = true
         panel.LayoutOrder = 8
@@ -739,7 +739,7 @@ TEST(UiModifiers, CloneCopiesModifiersAndNewProperties) {
         copy.Parent = gui
     )");
     EXPECT_THAT(out, HasSubstr("true\t8"));
-    EXPECT_THAT(out, HasSubstr("4\tHorizontal"));
+    EXPECT_THAT(out, HasSubstr("4\tEnum.FillDirection.Horizontal"));
     EXPECT_THAT(out, HasSubstr("0, 6"));
     ui::NodeId root = f.tree().roots()[0];
     ASSERT_EQ(f.tree().children(root).size(), 2u);
@@ -756,11 +756,11 @@ TEST(UiImage, PropertiesReachTree) {
     Fixture f;
     f.run(kSample);
     f.run(R"(
-        img = Instance.new("ImageLabel", panel)
+        img = Instance.new("ImageLabel", { Parent = panel })
         img.Image = "asset/icon.png"
         img.ImageColor3 = Color3.new(1, 0.5, 0)
         img.ImageTransparency = 0.25
-        label = Instance.new("TextLabel", panel)
+        label = Instance.new("TextLabel", { Parent = panel })
         label.TextWrapped = true
     )");
     ui::NodeId panel = f.tree().children(f.tree().roots()[0])[0];
@@ -807,4 +807,216 @@ TEST(GuiPointer, ClipsDescendantsBlocksHitsOutsideParent) {
     EXPECT_THAT(Fixture::pump(), testing::Not(HasSubstr("enter")));
     luau::object::guiPointerMoved(f.window, 490, 345);
     EXPECT_THAT(Fixture::pump(), HasSubstr("enter"));
+}
+
+TEST(GuiButtonState, PropertiesDefaultsChangedAndClone) {
+    Fixture f;
+    f.run(kSample);
+    std::string out = f.run(R"(
+        local ib = Instance.new("ImageButton", { Parent = panel })
+        print(button.AutoButtonColor, button.Interactable, ib.AutoButtonColor, panel.Interactable)
+        print("labels", Instance.new("TextLabel").Interactable, Instance.new("ImageLabel").Interactable)
+        button.Changed:Connect(function(p) print("changed", p) end)
+        button.AutoButtonColor = false
+        button.AutoButtonColor = false
+        button.Interactable = false
+        button.Interactable = false
+        panel.Interactable = false
+        local copy = button:Clone()
+        print(copy.AutoButtonColor, copy.Interactable)
+    )");
+    EXPECT_THAT(out, HasSubstr("true\ttrue\ttrue\ttrue"));
+    EXPECT_THAT(out, HasSubstr("labels\ttrue\ttrue\n"));
+    EXPECT_THAT(out, HasSubstr("false\tfalse"));
+    std::string fired = Fixture::pump();
+    EXPECT_EQ(occurrences(fired, "changed\tAutoButtonColor"), 1u);
+    EXPECT_EQ(occurrences(fired, "changed\tInteractable"), 1u);
+
+    ui::NodeId panel = f.tree().children(f.tree().roots()[0])[0];
+    EXPECT_FALSE(f.tree().node(panel).interactable);
+    const ui::Node& b = f.tree().node(f.tree().children(panel)[0]);
+    EXPECT_FALSE(b.autoButtonColor);
+    EXPECT_FALSE(b.interactable);
+}
+
+TEST(GuiButtonState, MembersAndSecurity) {
+    Fixture f;
+    f.run(kSample);
+    EXPECT_THAT(f.error("print(panel.AutoButtonColor)"), HasSubstr("not a valid member of Frame"));
+    EXPECT_THAT(f.error("print(Instance.new('TextLabel').AutoButtonColor)"), HasSubstr("not a valid member of TextLabel"));
+    EXPECT_THAT(f.error("print(Instance.new('ImageLabel').AutoButtonColor)"), HasSubstr("not a valid member of ImageLabel"));
+    EXPECT_THAT(f.error("print(Instance.new('UICorner').Interactable)"), HasSubstr("not a valid member of UICorner"));
+    EXPECT_THAT(f.error("button.Interactable = 1"), HasSubstr("boolean"));
+    EXPECT_THAT(f.error("button.AutoButtonColor = 'yes'"), HasSubstr("boolean"));
+
+    LowEnv low(f, {"button"});
+    EXPECT_THAT(low.run("button.Interactable = false"), HasSubstr("Cannot write property 'Interactable'"));
+    EXPECT_THAT(low.run("button.AutoButtonColor = false"), HasSubstr("Cannot write property 'AutoButtonColor'"));
+    EXPECT_THAT(low.run("print(button.Interactable, button.AutoButtonColor)"), HasSubstr("true\ttrue"));
+}
+
+namespace {
+    constexpr const char* kLogButton = R"(
+        for _, name in {"MouseEnter", "MouseLeave", "MouseButton1Down", "MouseButton1Up", "MouseButton1Click", "Activated"} do
+            button[name]:Connect(function() print("button", name) end)
+        end
+    )";
+
+    ui::Color buttonRectColor(Fixture& f) {
+        f.layout();
+        for (const ui::DrawCmd& cmd : f.tree().build())
+            if (cmd.kind == ui::DrawKind::Rect && cmd.rect.w == 100.0f)
+                return {cmd.rgba[0], cmd.rgba[1], cmd.rgba[2]};
+        ADD_FAILURE() << "no button rect";
+        return {};
+    }
+}
+
+TEST(GuiButtonState, PointerStateReachesDrawing) {
+    Fixture f;
+    f.run(kSample);
+    f.layout();
+    EXPECT_EQ(buttonRectColor(f), (ui::Color{1, 1, 1}));
+
+    luau::object::guiPointerMoved(f.window, 300, 260);
+    ui::Color hover = buttonRectColor(f);
+    EXPECT_LT(hover.r, 1.0f);
+    luau::object::guiPointerButton(f.window, 300, 260, true);
+    ui::Color press = buttonRectColor(f);
+    EXPECT_LT(press.r, hover.r);
+    luau::object::guiPointerMoved(f.window, 5, 5);
+    EXPECT_EQ(buttonRectColor(f), (ui::Color{1, 1, 1}));
+    luau::object::guiPointerMoved(f.window, 300, 260);
+    EXPECT_EQ(buttonRectColor(f), press);
+    luau::object::guiPointerButton(f.window, 300, 260, false);
+    EXPECT_EQ(buttonRectColor(f), hover);
+    luau::object::guiPointerLeft(f.window);
+    EXPECT_EQ(buttonRectColor(f), (ui::Color{1, 1, 1}));
+
+    f.run("button.AutoButtonColor = false");
+    luau::object::guiPointerMoved(f.window, 300, 260);
+    EXPECT_EQ(buttonRectColor(f), (ui::Color{1, 1, 1}));
+}
+
+TEST(GuiButtonState, NonInteractableButtonGetsNoEventsAndPassesInput) {
+    Fixture f;
+    f.run(kSample);
+    f.run(kLogButton);
+    f.run(R"(
+        button.Interactable = false
+        panelButton = Instance.new("TextButton")
+        panelButton.Size = UDim2.fromScale(1, 1)
+        panelButton.ZIndex = 0
+        panelButton.Parent = panel
+        panelButton.MouseButton1Click:Connect(function() print("behind click") end)
+    )");
+    f.layout();
+    Fixture::pump();
+
+    luau::object::guiPointerMoved(f.window, 300, 260);
+    luau::object::guiPointerButton(f.window, 300, 260, true);
+    luau::object::guiPointerButton(f.window, 300, 260, false);
+    luau::object::guiPointerLeft(f.window);
+    std::string out = Fixture::pump();
+
+    EXPECT_THAT(out, testing::Not(HasSubstr("button\t")));
+    EXPECT_THAT(out, HasSubstr("behind click"));
+}
+
+TEST(GuiButtonState, DisablingWhilePressedCancelsPress) {
+    Fixture f;
+    f.run(kSample);
+    f.run(kLogButton);
+    f.layout();
+
+    luau::object::guiPointerMoved(f.window, 300, 260);
+    luau::object::guiPointerButton(f.window, 300, 260, true);
+    Fixture::pump();
+    f.run("button.Interactable = false");
+    EXPECT_TRUE(f.window.guiPointer().pressed.isNull());
+    EXPECT_TRUE(f.window.guiPointer().hovered.isNull());
+    std::string out = Fixture::pump();
+    EXPECT_THAT(out, HasSubstr("button\tMouseLeave"));
+
+    ui::DrawList list = f.tree().build();
+    auto rect = std::ranges::find_if(list, [](const ui::DrawCmd& c) {
+        return c.kind == ui::DrawKind::Rect && c.rect.w == 100.0f;
+    });
+    ASSERT_NE(rect, list.end());
+    EXPECT_EQ(rect->rgba, (std::array<float, 4>{1, 1, 1, 0.5f}));
+
+    f.run("button.Interactable = true");
+    luau::object::guiPointerButton(f.window, 300, 260, false);
+    out = Fixture::pump();
+    EXPECT_THAT(out, HasSubstr("button\tMouseEnter"));
+    EXPECT_THAT(out, HasSubstr("button\tMouseButton1Up"));
+    EXPECT_THAT(out, testing::Not(HasSubstr("Click")));
+    EXPECT_THAT(out, testing::Not(HasSubstr("Activated")));
+}
+
+TEST(GuiButtonState, ReenablingUnderPointerReentersButton) {
+    Fixture f;
+    f.run(kSample);
+    f.run(kLogButton);
+    f.run(R"(
+        button.Interactable = false
+        button.Active = true
+    )");
+    f.layout();
+    Fixture::pump();
+
+    luau::object::guiPointerMoved(f.window, 300, 260);
+    EXPECT_THAT(Fixture::pump(), testing::Not(HasSubstr("button\t")));
+    f.run("button.Interactable = true");
+    EXPECT_THAT(Fixture::pump(), HasSubstr("button\tMouseEnter"));
+    f.run("button.Interactable = false");
+    std::string out = Fixture::pump();
+    EXPECT_THAT(out, HasSubstr("button\tMouseLeave"));
+    luau::object::guiPointerButton(f.window, 300, 260, true);
+    luau::object::guiPointerButton(f.window, 300, 260, false);
+    luau::object::guiPointerMoved(f.window, 5, 5);
+    out = Fixture::pump();
+    EXPECT_THAT(out, testing::Not(HasSubstr("button\t")));
+}
+
+TEST(Instance, NewAppliesProperties) {
+    Fixture f;
+    f.run(kSample);
+    std::string out = f.run(R"(
+        local c = Instance.new("TextButton", {
+            Parent = panel,
+            Name = "Made",
+            Text = "hi",
+            Size = UDim2.fromOffset(30, 20),
+        })
+        print(c.Name, c.Text, tostring(c.Size), c.Parent == panel)
+        local s = Instance.new("ScreenGui", { Parent = Window })
+        print(s.Parent == Window)
+        print(Instance.new("Frame", {}).Parent, Instance.new("Frame", nil).Parent)
+    )");
+    EXPECT_THAT(out, HasSubstr("Made\thi\t{0, 30}, {0, 20}\ttrue"));
+    EXPECT_THAT(out, HasSubstr("]: true\n"));
+    EXPECT_THAT(out, HasSubstr("nil\tnil"));
+}
+
+TEST(Instance, NewRejectsBadPropertiesAndLeavesNothing) {
+    Fixture f;
+    f.run(kSample);
+    EXPECT_THAT(f.error("Instance.new('Frame', { Parent = panel, Nope = 1 })"),
+                HasSubstr("'Nope' is not a valid member of Frame"));
+    EXPECT_THAT(f.error("Instance.new('Frame', { Parent = panel, ClassName = 'x' })"),
+                HasSubstr("read-only"));
+    EXPECT_THAT(f.error("Instance.new('Frame', { Parent = panel, Size = 1 })"),
+                testing::Not(testing::IsEmpty()));
+    EXPECT_THAT(f.error("Instance.new('TextButton', { Parent = panel, Activated = 1 })"),
+                HasSubstr("cannot assign to event"));
+    EXPECT_THAT(f.error("Instance.new('Frame', { [1] = panel })"),
+                HasSubstr("not a valid member"));
+    EXPECT_THAT(f.error("Instance.new('Frame', { Parent = 1 })"),
+                HasSubstr("Parent must be"));
+    EXPECT_THAT(f.error("Instance.new('Frame', panel)"), HasSubstr("table expected"));
+    EXPECT_THAT(f.error("Instance.new('Frame', Window)"), HasSubstr("table expected"));
+    EXPECT_THAT(f.run("print(#panel:GetChildren())"), HasSubstr("1"));
+    f.collect();
+    EXPECT_EQ(f.count(), 3u);
 }

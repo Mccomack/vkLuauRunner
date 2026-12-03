@@ -120,24 +120,31 @@ export class LuauWindowImpl : public luau::object::LuauWindow {
     bool resizable() const override { return live().resizable(); }
     void setResizable(bool resizable) override { live().setResizable(resizable); }
 
-    std::string mode() const override {
+    luau::object::WindowMode mode() const override {
+        using luau::object::WindowMode;
         switch (live().mode()) {
             case Window::Mode::eFullscreen:
-                return "Fullscreen";
+                return WindowMode::Fullscreen;
             case Window::Mode::eBorderless:
-                return "Borderless";
+                return WindowMode::Borderless;
             case Window::Mode::eWindowed:
                 break;
         }
-        return "Windowed";
+        return WindowMode::Windowed;
     }
-    void setMode(const std::string& mode) override {
-        if (mode == "Fullscreen")
-            live().setMode(Window::Mode::eFullscreen);
-        else if (mode == "Borderless")
-            live().setMode(Window::Mode::eBorderless);
-        else
-            live().setMode(Window::Mode::eWindowed);
+    void setMode(luau::object::WindowMode mode) override {
+        using luau::object::WindowMode;
+        switch (mode) {
+            case WindowMode::Fullscreen:
+                live().setMode(Window::Mode::eFullscreen);
+                break;
+            case WindowMode::Borderless:
+                live().setMode(Window::Mode::eBorderless);
+                break;
+            case WindowMode::Windowed:
+                live().setMode(Window::Mode::eWindowed);
+                break;
+        }
     }
 
     bool visible() const override { return live().visible(); }
@@ -153,21 +160,14 @@ export class LuauWindowImpl : public luau::object::LuauWindow {
 
     int fpsLimit() const override { return frames.getFpsLimit(); }
     void setFpsLimit(int fps) override { frames.setFpsLimit(fps); }
+    int fps() const override { return frames.getFps(); }
 
-    bool keyDown(const std::string& key) const override {
-        auto k = input::keyFromName(key);
-        if (!k)
-            throw std::invalid_argument(std::format("unknown key '{}'", key));
-        return focused() && inputs.isKeyDown(*k);
+    bool keyDown(input::keyboard key) const override {
+        return focused() && inputs.isKeyDown(key);
     }
 
-    bool mouseButtonDown(const std::string& button) const override {
-        auto b = input::mouseButtonFromName(button);
-        if (!b)
-            throw std::invalid_argument(
-                std::format("unknown mouse button '{}'", button)
-            );
-        return inputs.isMouseDown(SDL_GetWindowID(live()), *b);
+    bool mouseButtonDown(input::mouseButton button) const override {
+        return inputs.isMouseDown(SDL_GetWindowID(live()), button);
     }
 
     std::pair<float, float> mousePosition() const override {
@@ -181,16 +181,17 @@ export class LuauWindowImpl : public luau::object::LuauWindow {
         return menus.topInset(live());
     }
 
-    std::string menuBarKind() const override {
+    luau::object::MenuBarKind menuBarKind() const override {
+        using luau::object::MenuBarKind;
         switch (menus.kind()) {
             case menu::BackendKind::Native:
-                return "Native";
+                return MenuBarKind::Native;
             case menu::BackendKind::Virtual:
-                return "Virtual";
+                return MenuBarKind::Virtual;
             case menu::BackendKind::None:
                 break;
         }
-        return "None";
+        return MenuBarKind::None;
     }
 
     void setMenu(const menu::Menu& menu) override {
@@ -302,6 +303,8 @@ export class LuauWindowImpl : public luau::object::LuauWindow {
         if (!SDL_SetWindowMinimumSize(live(), width, height))
             throw std::runtime_error(SDL_GetError());
     }
+
+    std::optional<menu::Menu> menu() const override { return menu_; }
 
     std::optional<menu::Item> menuItem(const std::string& id) const override {
         if (!menu_)

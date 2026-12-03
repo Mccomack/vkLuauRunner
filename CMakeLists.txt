@@ -6,7 +6,7 @@ set(CMAKE_CXX_MODULE_STD ON)
 # set(CMAKE_CXX_SCAN_FOR_MODULES ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-project(vkLuauRunner VERSION 0.3.1)
+project(vkLuauRunner VERSION 0.4.0)
 
 if(APPLE)
     enable_language(OBJCXX)
