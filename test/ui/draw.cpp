@@ -196,3 +196,168 @@ TEST_F(UiDrawTest, FrameNeverDrawsTextAndEmptyTextIsSkipped) {
         EXPECT_EQ(cmd.kind, DrawKind::Rect);
     EXPECT_EQ(tree.build().size(), 3u);
 }
+
+namespace {
+    class UiButtonEffectTest : public UiDrawTest {
+       protected:
+        NodeId button(Kind kind = Kind::Button) {
+            NodeId b = child(root, 0.0f, kind);
+            ui::Node& n = tree.node(b);
+            n.size = {{0.0f, 40.0f}, {0.0f, 20.0f}};
+            n.text = kind == Kind::Button ? "ok" : "";
+            n.image = kind == Kind::ImageButton ? "a.png" : "";
+            return b;
+        }
+
+        const ui::DrawCmd& first(const ui::DrawList& list, DrawKind kind) {
+            auto it = std::ranges::find(list, kind, &ui::DrawCmd::kind);
+            if (it == list.end()) {
+                ADD_FAILURE() << "no command of the requested kind";
+                static const ui::DrawCmd none{};
+                return none;
+            }
+            return *it;
+        }
+
+        ui::DrawList draw() {
+            tree.layout({200.0f, 200.0f}, fakeMeasure);
+            return tree.build();
+        }
+    };
+
+    void expectRgb(const ui::DrawCmd& cmd, ui::Color c) {
+        EXPECT_NEAR(cmd.rgba[0], c.r, 1e-5f);
+        EXPECT_NEAR(cmd.rgba[1], c.g, 1e-5f);
+        EXPECT_NEAR(cmd.rgba[2], c.b, 1e-5f);
+    }
+}
+
+TEST_F(UiButtonEffectTest, LightBackgroundDarkensOnHoverMoreOnPress) {
+    NodeId b = button();
+    tree.node(b).backgroundColor = {1.0f, 0.8f, 0.6f};
+    tree.node(b).textColor = {0.2f, 0.2f, 0.2f};
+
+    tree.setPointer(b, NodeId{});
+    ui::DrawList hover = draw();
+    expectRgb(first(hover, DrawKind::Rect), {0.85f, 0.68f, 0.51f});
+    expectRgb(first(hover, DrawKind::Text), {0.2f, 0.2f, 0.2f});
+    EXPECT_FLOAT_EQ(first(hover, DrawKind::Rect).rgba[3], 1.0f);
+
+    tree.setPointer(b, b);
+    expectRgb(first(draw(), DrawKind::Rect), {0.7f, 0.56f, 0.42f});
+}
+
+TEST_F(UiButtonEffectTest, DarkBackgroundLightensOnHoverAndPress) {
+    NodeId b = button();
+    tree.node(b).backgroundColor = {0.0f, 0.2f, 0.4f};
+
+    tree.setPointer(b, NodeId{});
+    expectRgb(first(draw(), DrawKind::Rect), {0.15f, 0.32f, 0.49f});
+    tree.setPointer(b, b);
+    expectRgb(first(draw(), DrawKind::Rect), {0.3f, 0.44f, 0.58f});
+}
+
+TEST_F(UiButtonEffectTest, PressedElsewhereOrNotHoveredShowsNoPress) {
+    NodeId a = button();
+    NodeId b = button();
+    tree.node(a).backgroundColor = {1.0f, 1.0f, 1.0f};
+    tree.node(b).backgroundColor = {1.0f, 1.0f, 1.0f};
+
+    tree.setPointer(NodeId{}, a);
+    for (const ui::DrawCmd& cmd : draw())
+        if (cmd.kind == DrawKind::Rect)
+            expectRgb(cmd, {1.0f, 1.0f, 1.0f});
+
+    tree.setPointer(b, a);
+    ui::DrawList list = draw();
+    expectRgb(list[0], {1.0f, 1.0f, 1.0f});
+    expectRgb(list[2], {0.85f, 0.85f, 0.85f});
+}
+
+TEST_F(UiButtonEffectTest, TransparentTextButtonShadesText) {
+    NodeId b = button();
+    tree.node(b).backgroundTransparency = 1.0f;
+    tree.node(b).textColor = {0.0f, 0.0f, 0.0f};
+
+    tree.setPointer(b, b);
+    ui::DrawList list = draw();
+    ASSERT_EQ(list.size(), 1u);
+    expectRgb(list[0], {0.3f, 0.3f, 0.3f});
+}
+
+TEST_F(UiButtonEffectTest, ImageButtonShadesImageAndVisibleBackground) {
+    NodeId b = button(Kind::ImageButton);
+    tree.node(b).backgroundColor = {0.0f, 0.0f, 0.0f};
+
+    tree.setPointer(b, NodeId{});
+    ui::DrawList list = draw();
+    expectRgb(first(list, DrawKind::Rect), {0.15f, 0.15f, 0.15f});
+    expectRgb(first(list, DrawKind::Image), {0.85f, 0.85f, 0.85f});
+
+    tree.node(b).backgroundTransparency = 1.0f;
+    list = draw();
+    ASSERT_EQ(list.size(), 1u);
+    expectRgb(list[0], {0.85f, 0.85f, 0.85f});
+}
+
+TEST_F(UiButtonEffectTest, AutoButtonColorOffKeepsColors) {
+    NodeId b = button(Kind::ImageButton);
+    NodeId t = button();
+    tree.node(b).autoButtonColor = false;
+    tree.node(t).autoButtonColor = false;
+    tree.node(t).backgroundTransparency = 1.0f;
+    tree.node(t).textColor = {0.5f, 0.5f, 0.5f};
+
+    tree.setPointer(b, b);
+    for (const ui::DrawCmd& cmd : draw())
+        if (cmd.kind != DrawKind::Text)
+            expectRgb(cmd, {1.0f, 1.0f, 1.0f});
+    tree.setPointer(t, t);
+    expectRgb(first(draw(), DrawKind::Text), {0.5f, 0.5f, 0.5f});
+}
+
+TEST_F(UiButtonEffectTest, NonButtonsIgnorePointer) {
+    NodeId frame = child(root, 0.0f);
+    NodeId label = child(root, 0.0f, Kind::Text);
+    tree.node(label).text = "x";
+    tree.node(label).backgroundTransparency = 1.0f;
+    tree.setPointer(frame, frame);
+    expectRgb(first(draw(), DrawKind::Rect), {1.0f, 1.0f, 1.0f});
+    tree.setPointer(label, label);
+    expectRgb(first(draw(), DrawKind::Text), {0.0f, 0.0f, 0.0f});
+}
+
+TEST_F(UiButtonEffectTest, DisabledButtonsDimAndSkipEffects) {
+    NodeId t = button();
+    NodeId i = button(Kind::ImageButton);
+    for (NodeId id : {t, i}) {
+        ui::Node& n = tree.node(id);
+        n.interactable = false;
+        n.backgroundTransparency = 0.2f;
+        n.stroke = ui::Stroke{};
+    }
+    tree.node(t).textTransparency = 0.5f;
+
+    tree.setPointer(t, t);
+    ui::DrawList list = draw();
+    ASSERT_EQ(list.size(), 4u);
+    expectRgb(list[0], {1.0f, 1.0f, 1.0f});
+    EXPECT_FLOAT_EQ(list[0].rgba[3], 0.4f);
+    EXPECT_FLOAT_EQ(list[0].strokeRgba[3], 0.5f);
+    EXPECT_EQ(list[1].kind, DrawKind::Text);
+    EXPECT_FLOAT_EQ(list[1].rgba[3], 0.25f);
+    EXPECT_EQ(list[3].kind, DrawKind::Image);
+    EXPECT_FLOAT_EQ(list[3].rgba[3], 0.5f);
+}
+
+TEST_F(UiButtonEffectTest, DisabledFrameAndLabelLookTheSame) {
+    NodeId frame = child(root, 0.0f);
+    NodeId label = child(root, 0.0f, Kind::Text);
+    tree.node(label).text = "x";
+    tree.node(frame).interactable = false;
+    tree.node(label).interactable = false;
+    ui::DrawList list = draw();
+    ASSERT_EQ(list.size(), 3u);
+    for (const ui::DrawCmd& cmd : list)
+        EXPECT_FLOAT_EQ(cmd.rgba[3], 1.0f);
+}
