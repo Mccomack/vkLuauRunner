@@ -11,13 +11,15 @@ export class FrameDriver {
     static constexpr int64_t kLoopGapTraceNs = 25'000'000;
     static constexpr int64_t kTimerTickNs = 2'000'000;
     static constexpr int64_t kTickSlackNs = 1'250'000;
+    static constexpr auto kPausedSleep = std::chrono::milliseconds(10);
 
     std::function<void()> drawFn;
 
-    std::atomic<int> fpsLimit{0};
+    std::atomic<int> fpsLimit{-1};
     std::atomic<int64_t> frameIntervalNs{0};
     std::atomic<int64_t> lastFrameNs{0};
     std::atomic<int64_t> lastLoopTickNs{0};
+    std::atomic<int> measuredFps{0};
 
     static constexpr auto kStopReleaseWait = std::chrono::milliseconds(100);
 
@@ -54,17 +56,23 @@ export class FrameDriver {
     FrameDriver(const FrameDriver&) = delete;
     FrameDriver& operator=(const FrameDriver&) = delete;
 
+    // 음수는 -1(제한 없음), 0은 그리지 않음
     void setFpsLimit(int fps) {
-        fpsLimit = fps > 0 ? fps : 0;
+        fpsLimit = fps < 0 ? -1 : fps;
         frameIntervalNs = fps > 0 ? 1'000'000'000LL / fps : 0;
     }
 
     int getFpsLimit() const { return fpsLimit; }
 
+    // 마지막 1초간 그린 프레임 수
+    void setFps(int fps) { measuredFps = fps; }
+    int getFps() const { return measuredFps; }
+
     void start();
     void stop();
 
-    void waitForNextFrame();
+    // 제한 없음은 0, 정지(0fps)는 kPausedSleep
+    std::chrono::nanoseconds untilNextFrame() const;
 
     bool isFrameDue();
 
@@ -114,19 +122,20 @@ void FrameDriver::stop() {
     });
 }
 
-void FrameDriver::waitForNextFrame() {
-    int64_t interval = frameIntervalNs;
-    if (interval > 0)
-        std::this_thread::sleep_until(
-            std::chrono::steady_clock::time_point(
-                std::chrono::nanoseconds(lastFrameNs + interval)
-            )
+std::chrono::nanoseconds FrameDriver::untilNextFrame() const {
+    if (fpsLimit == 0)
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(
+            kPausedSleep
         );
 
-    lastFrameNs = nowNs();
+    int64_t left = lastFrameNs + frameIntervalNs - nowNs();
+    return std::chrono::nanoseconds(left > 0 ? left : 0);
 }
 
 bool FrameDriver::isFrameDue() {
+    if (fpsLimit == 0)
+        return false;
+
     int64_t now = nowNs();
     if (now - lastFrameNs < frameIntervalNs)
         return false;
@@ -143,6 +152,9 @@ void FrameDriver::drawNow() {
 }
 
 void FrameDriver::draw() {
+    if (fpsLimit == 0)
+        return;
+
     std::scoped_lock lock(drawMutex);
 
     drawFn();
@@ -184,7 +196,8 @@ FrameDriver::timerCallback(void* userdata, SDL_TimerID id, uint64_t interval) {
 
     int64_t now = nowNs();
 
-    if (now - self->lastLoopTickNs >= kLoopStallNs &&
+    if (self->fpsLimit != 0 &&
+        now - self->lastLoopTickNs >= kLoopStallNs &&
         now - self->lastFrameNs >= self->frameIntervalNs - kTickSlackNs) {
         std::unique_lock drawLock(self->drawMutex, std::try_to_lock);
         if (drawLock.owns_lock()) {

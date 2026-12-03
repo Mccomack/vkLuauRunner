@@ -419,6 +419,24 @@ TEST(Task, StaleWaitTimerDoesNotResumeOtherYield) {
     EXPECT_THAT(out, testing::HasSubstr("woke=fired;"));
 }
 
+TEST(Task, CoroutineOutlivesEnvironmentKeepsItsSecurityLevel) {
+    Fixture f;
+
+    luau::run::runLuau(
+        **f.env,
+        "local co = coroutine.create(function() "
+        "print('coalive;' .. getSecurityLevel()) end) "
+        "task.delay(0.02, co)"
+    );
+    f.holder.reset();
+    lua_gc(*f.main, LUA_GCCOLLECT, 0);
+
+    testing::internal::CaptureStdout();
+    f.pump();
+    std::string out = testing::internal::GetCapturedStdout();
+    EXPECT_THAT(out, testing::HasSubstr("coalive;2"));
+}
+
 TEST(Task, ScheduledThreadSurvivesGC) {
     Fixture f;
 

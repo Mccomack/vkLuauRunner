@@ -1,15 +1,326 @@
 export type stringable = string | number | {[any]: any} | boolean | nil
 
-declare engine: {
-    smth: () -> (),
-}
-
-declare extern type Enum with
-    member: string
-    function something(self): number
+-- Enum (docs/luau.md#enum). Enum.WindowMode 항목의 타입은 EnumWindowMode
+declare extern type EnumItem with
+    Name: string
+    Value: number
+    EnumType: Enum
 end
 
-declare Enum: Enum
+declare extern type Enum with
+end
+
+declare extern type EnumKey extends EnumItem with
+end
+
+declare extern type EnumKey_INTERNAL extends Enum with
+    Unknown: EnumKey
+    Space: EnumKey
+    Apostrophe: EnumKey
+    Comma: EnumKey
+    Minus: EnumKey
+    Period: EnumKey
+    Slash: EnumKey
+    Num0: EnumKey
+    Num1: EnumKey
+    Num2: EnumKey
+    Num3: EnumKey
+    Num4: EnumKey
+    Num5: EnumKey
+    Num6: EnumKey
+    Num7: EnumKey
+    Num8: EnumKey
+    Num9: EnumKey
+    Semicolon: EnumKey
+    Equal: EnumKey
+    A: EnumKey
+    B: EnumKey
+    C: EnumKey
+    D: EnumKey
+    E: EnumKey
+    F: EnumKey
+    G: EnumKey
+    H: EnumKey
+    I: EnumKey
+    J: EnumKey
+    K: EnumKey
+    L: EnumKey
+    M: EnumKey
+    N: EnumKey
+    O: EnumKey
+    P: EnumKey
+    Q: EnumKey
+    R: EnumKey
+    S: EnumKey
+    T: EnumKey
+    U: EnumKey
+    V: EnumKey
+    W: EnumKey
+    X: EnumKey
+    Y: EnumKey
+    Z: EnumKey
+    LeftBracket: EnumKey
+    Backslash: EnumKey
+    RightBracket: EnumKey
+    GraveAccent: EnumKey
+    Escape: EnumKey
+    Enter: EnumKey
+    Tab: EnumKey
+    Backspace: EnumKey
+    Insert: EnumKey
+    Delete: EnumKey
+    ArrowRight: EnumKey
+    ArrowLeft: EnumKey
+    ArrowDown: EnumKey
+    ArrowUp: EnumKey
+    PageUp: EnumKey
+    PageDown: EnumKey
+    Home: EnumKey
+    End: EnumKey
+    CapsLock: EnumKey
+    ScrollLock: EnumKey
+    NumLock: EnumKey
+    PrintScreen: EnumKey
+    Pause: EnumKey
+    F1: EnumKey
+    F2: EnumKey
+    F3: EnumKey
+    F4: EnumKey
+    F5: EnumKey
+    F6: EnumKey
+    F7: EnumKey
+    F8: EnumKey
+    F9: EnumKey
+    F10: EnumKey
+    F11: EnumKey
+    F12: EnumKey
+    NumPad0: EnumKey
+    NumPad1: EnumKey
+    NumPad2: EnumKey
+    NumPad3: EnumKey
+    NumPad4: EnumKey
+    NumPad5: EnumKey
+    NumPad6: EnumKey
+    NumPad7: EnumKey
+    NumPad8: EnumKey
+    NumPad9: EnumKey
+    NumPadDecimal: EnumKey
+    NumPadDivide: EnumKey
+    NumPadMultiply: EnumKey
+    NumPadSubtract: EnumKey
+    NumPadAdd: EnumKey
+    NumPadEnter: EnumKey
+    NumPadEqual: EnumKey
+    LeftShift: EnumKey
+    LeftControl: EnumKey
+    LeftAlt: EnumKey
+    LeftSuper: EnumKey
+    RightShift: EnumKey
+    RightControl: EnumKey
+    RightAlt: EnumKey
+    RightSuper: EnumKey
+    Menu: EnumKey
+    function GetEnumItems(self): { EnumKey }
+end
+
+declare extern type EnumMouseButton extends EnumItem with
+end
+
+declare extern type EnumMouseButton_INTERNAL extends Enum with
+    Left: EnumMouseButton
+    Middle: EnumMouseButton
+    Right: EnumMouseButton
+    X1: EnumMouseButton
+    X2: EnumMouseButton
+    function GetEnumItems(self): { EnumMouseButton }
+end
+
+declare extern type EnumWindowMode extends EnumItem with
+end
+
+declare extern type EnumWindowMode_INTERNAL extends Enum with
+    Windowed: EnumWindowMode
+    Fullscreen: EnumWindowMode
+    Borderless: EnumWindowMode
+    function GetEnumItems(self): { EnumWindowMode }
+end
+
+declare extern type EnumMenuBarKind extends EnumItem with
+end
+
+declare extern type EnumMenuBarKind_INTERNAL extends Enum with
+    Native: EnumMenuBarKind
+    Virtual: EnumMenuBarKind
+    None: EnumMenuBarKind
+    function GetEnumItems(self): { EnumMenuBarKind }
+end
+
+declare extern type EnumTheme extends EnumItem with
+end
+
+declare extern type EnumTheme_INTERNAL extends Enum with
+    Light: EnumTheme
+    Dark: EnumTheme
+    Unknown: EnumTheme
+    function GetEnumItems(self): { EnumTheme }
+end
+
+declare extern type EnumOS extends EnumItem with
+end
+
+declare extern type EnumOS_INTERNAL extends Enum with
+    Windows: EnumOS
+    macOS: EnumOS
+    Linux: EnumOS
+    Unknown: EnumOS
+    function GetEnumItems(self): { EnumOS }
+end
+
+declare extern type EnumPowerState extends EnumItem with
+end
+
+declare extern type EnumPowerState_INTERNAL extends Enum with
+    OnBattery: EnumPowerState
+    NoBattery: EnumPowerState
+    Charging: EnumPowerState
+    Charged: EnumPowerState
+    Unknown: EnumPowerState
+    function GetEnumItems(self): { EnumPowerState }
+end
+
+declare extern type EnumGamepadButton extends EnumItem with
+end
+
+declare extern type EnumGamepadButton_INTERNAL extends Enum with
+    South: EnumGamepadButton
+    East: EnumGamepadButton
+    West: EnumGamepadButton
+    North: EnumGamepadButton
+    Back: EnumGamepadButton
+    Guide: EnumGamepadButton
+    Start: EnumGamepadButton
+    LeftStick: EnumGamepadButton
+    RightStick: EnumGamepadButton
+    LeftShoulder: EnumGamepadButton
+    RightShoulder: EnumGamepadButton
+    DPadUp: EnumGamepadButton
+    DPadDown: EnumGamepadButton
+    DPadLeft: EnumGamepadButton
+    DPadRight: EnumGamepadButton
+    Misc1: EnumGamepadButton
+    RightPaddle1: EnumGamepadButton
+    LeftPaddle1: EnumGamepadButton
+    RightPaddle2: EnumGamepadButton
+    LeftPaddle2: EnumGamepadButton
+    Touchpad: EnumGamepadButton
+    Misc2: EnumGamepadButton
+    Misc3: EnumGamepadButton
+    Misc4: EnumGamepadButton
+    Misc5: EnumGamepadButton
+    Misc6: EnumGamepadButton
+    function GetEnumItems(self): { EnumGamepadButton }
+end
+
+declare extern type EnumGamepadAxis extends EnumItem with
+end
+
+declare extern type EnumGamepadAxis_INTERNAL extends Enum with
+    LeftX: EnumGamepadAxis
+    LeftY: EnumGamepadAxis
+    RightX: EnumGamepadAxis
+    RightY: EnumGamepadAxis
+    LeftTrigger: EnumGamepadAxis
+    RightTrigger: EnumGamepadAxis
+    function GetEnumItems(self): { EnumGamepadAxis }
+end
+
+declare extern type EnumGamepadType extends EnumItem with
+end
+
+declare extern type EnumGamepadType_INTERNAL extends Enum with
+    Standard: EnumGamepadType
+    Xbox360: EnumGamepadType
+    XboxOne: EnumGamepadType
+    PS3: EnumGamepadType
+    PS4: EnumGamepadType
+    PS5: EnumGamepadType
+    SwitchPro: EnumGamepadType
+    JoyConLeft: EnumGamepadType
+    JoyConRight: EnumGamepadType
+    JoyConPair: EnumGamepadType
+    GameCube: EnumGamepadType
+    Steam: EnumGamepadType
+    Unknown: EnumGamepadType
+    function GetEnumItems(self): { EnumGamepadType }
+end
+
+declare extern type EnumTextXAlignment extends EnumItem with
+end
+
+declare extern type EnumTextXAlignment_INTERNAL extends Enum with
+    Left: EnumTextXAlignment
+    Center: EnumTextXAlignment
+    Right: EnumTextXAlignment
+    function GetEnumItems(self): { EnumTextXAlignment }
+end
+
+declare extern type EnumTextYAlignment extends EnumItem with
+end
+
+declare extern type EnumTextYAlignment_INTERNAL extends Enum with
+    Top: EnumTextYAlignment
+    Center: EnumTextYAlignment
+    Bottom: EnumTextYAlignment
+    function GetEnumItems(self): { EnumTextYAlignment }
+end
+
+declare extern type EnumFillDirection extends EnumItem with
+end
+
+declare extern type EnumFillDirection_INTERNAL extends Enum with
+    Horizontal: EnumFillDirection
+    Vertical: EnumFillDirection
+    function GetEnumItems(self): { EnumFillDirection }
+end
+
+declare extern type EnumSortOrder extends EnumItem with
+end
+
+declare extern type EnumSortOrder_INTERNAL extends Enum with
+    LayoutOrder: EnumSortOrder
+    Custom: EnumSortOrder
+    function GetEnumItems(self): { EnumSortOrder }
+end
+
+declare extern type EnumMessageKind extends EnumItem with
+end
+
+declare extern type EnumMessageKind_INTERNAL extends Enum with
+    Info: EnumMessageKind
+    Warning: EnumMessageKind
+    Error: EnumMessageKind
+    function GetEnumItems(self): { EnumMessageKind }
+end
+
+declare extern type Enums with
+    Key: EnumKey_INTERNAL
+    MouseButton: EnumMouseButton_INTERNAL
+    WindowMode: EnumWindowMode_INTERNAL
+    MenuBarKind: EnumMenuBarKind_INTERNAL
+    Theme: EnumTheme_INTERNAL
+    OS: EnumOS_INTERNAL
+    PowerState: EnumPowerState_INTERNAL
+    GamepadButton: EnumGamepadButton_INTERNAL
+    GamepadAxis: EnumGamepadAxis_INTERNAL
+    GamepadType: EnumGamepadType_INTERNAL
+    TextXAlignment: EnumTextXAlignment_INTERNAL
+    TextYAlignment: EnumTextYAlignment_INTERNAL
+    FillDirection: EnumFillDirection_INTERNAL
+    SortOrder: EnumSortOrder_INTERNAL
+    MessageKind: EnumMessageKind_INTERNAL
+end
+
+declare Enum: Enums
 
 declare function add(v1: number, v2: number): number
 declare function security(): string
@@ -33,7 +344,7 @@ declare test: {
 }
 
 declare Platform: {
-    OS: "Windows" | "macOS" | "Linux" | "Unknown",
+    OS: EnumOS,
 }
 
 declare task: {
@@ -55,10 +366,6 @@ export type Event<T...> = {
     Wait: (self: Event<T...>) -> T...,
 }
 
-export type Key = "Unknown" | "Space" | "Apostrophe" | "Comma" | "Minus" | "Period" | "Slash" | "Num0" | "Num1" | "Num2" | "Num3" | "Num4" | "Num5" | "Num6" | "Num7" | "Num8" | "Num9" | "Semicolon" | "Equal" | "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J" | "K" | "L" | "M" | "N" | "O" | "P" | "Q" | "R" | "S" | "T" | "U" | "V" | "W" | "X" | "Y" | "Z" | "LeftBracket" | "Backslash" | "RightBracket" | "GraveAccent" | "Escape" | "Enter" | "Tab" | "Backspace" | "Insert" | "Delete" | "ArrowRight" | "ArrowLeft" | "ArrowDown" | "ArrowUp" | "PageUp" | "PageDown" | "Home" | "End" | "CapsLock" | "ScrollLock" | "NumLock" | "PrintScreen" | "Pause" | "F1" | "F2" | "F3" | "F4" | "F5" | "F6" | "F7" | "F8" | "F9" | "F10" | "F11" | "F12" | "NumPad0" | "NumPad1" | "NumPad2" | "NumPad3" | "NumPad4" | "NumPad5" | "NumPad6" | "NumPad7" | "NumPad8" | "NumPad9" | "NumPadDecimal" | "NumPadDivide" | "NumPadMultiply" | "NumPadSubtract" | "NumPadAdd" | "NumPadEnter" | "NumPadEqual" | "LeftShift" | "LeftControl" | "LeftAlt" | "LeftSuper" | "RightShift" | "RightControl" | "RightAlt" | "RightSuper" | "Menu"
-
-export type MouseButton = "Left" | "Middle" | "Right" | "X1" | "X2"
-
 export type MenuItem = {
     Id: string?,
     Title: string?,
@@ -72,123 +379,17 @@ export type MenuItem = {
     Group: string?,
 }
 
-export type Window = {
-    Title: string,
-    Width: number,
-    Height: number,
-    X: number,
-    Y: number,
-    Resizable: boolean,
-    Mode: "Windowed" | "Fullscreen" | "Borderless",
-    Visible: boolean,
-    FpsLimit: number,
-
-    PixelWidth: number,
-    PixelHeight: number,
-    Minimized: boolean,
-    Focused: boolean,
-
-    Maximize: (self: any) -> (),
-    Restore: (self: any) -> (),
-    Minimize: (self: any) -> (),
-    Focus: (self: any) -> (),
-    Close: (self: any, force: boolean?) -> (),
-    BindOnClose: (self: any, handler: (() -> boolean?)?) -> (),
-
-    Resized: Event<number, number>,
-    Moved: Event<number, number>,
-    FocusChanged: Event<boolean>,
-    Closed: Event<>,
-
-    MouseX: number,
-    MouseY: number,
-    MouseInside: boolean,
-    MenuBarHeight: number,
-    MenuBarKind: "Native" | "Virtual" | "None",
-    TextInputEnabled: boolean,
-    RelativeMouse: boolean,
-    CursorVisible: boolean,
-
-    IsClosed: boolean,
-    Maximized: boolean,
-    PixelDensity: number,
-    DisplayId: number,
-    AlwaysOnTop: boolean,
-    Opacity: number,
-    MinWidth: number,
-    MinHeight: number,
-
-    SetMenu: (self: any, menu: { MenuItem }?) -> (),
-    SetMenuItem: (self: any, id: string, props: { Title: string?, Enabled: boolean?, Checked: boolean? }) -> (),
-
-    GetMenuItem: (self: any, id: string) -> { Title: string, Enabled: boolean, Check: boolean, Checked: boolean, Shortcut: string, Radio: boolean, Group: string? }?,
-    ShowContextMenu: (self: any, items: { MenuItem }, x: number?, y: number?) -> (),
-
-    IsKeyDown: (self: any, key: Key) -> boolean,
-    IsMouseDown: (self: any, button: MouseButton) -> boolean,
-    GetTouches: (self: any) -> { Touch },
-
-    KeyDown: Event<Key, boolean, string>,
-    KeyUp: Event<Key, string>,
-    FileDropped: Event<string, number, number>,
-    TextInput: Event<string>,
-    MouseMoved: Event<number, number, number, number>,
-    MouseDown: Event<MouseButton, number, number>,
-    MouseUp: Event<MouseButton, number, number>,
-    MouseWheel: Event<number, number>,
-    MouseEntered: Event<>,
-    MouseLeft: Event<>,
-    MenuClicked: Event<string, boolean>,
-    TouchDown: Event<number, number, number, number>,
-    TouchMoved: Event<number, number, number, number, number, number>,
-    TouchUp: Event<number, number, number>,
-    PenDown: Event<number, number, number, boolean>,
-    PenMoved: Event<number, number, number, number, number>,
-    PenUp: Event<number, number>,
-    ContextMenuClicked: Event<string, boolean>,
-    ContextMenuClosed: Event<>,
-}
 
 type Display = {
     Id: number,
     Name: string,
-    X: number,
-    Y: number,
-    Width: number,
-    Height: number,
-    UsableX: number,
-    UsableY: number,
-    UsableWidth: number,
-    UsableHeight: number,
+    Position: Vector2,
+    Size: Vector2,
+    UsablePosition: Vector2,
+    UsableSize: Vector2,
     RefreshRate: number,
     Scale: number,
     Primary: boolean,
-}
-
-declare App: {
-    Name: string,
-    Version: string,
-    GitHash: string,
-    IsDebug: boolean,
-    DataPath: string,
-    Theme: "Light" | "Dark" | "Unknown",
-    Clipboard: string,
-    Fps: number,
-    DeltaTime: number,
-
-    Quit: (self: any) -> (),
-    GetDisplays: (self: any) -> { Display },
-    GetArgs: (self: any) -> { string },
-
-    Frame: Event<number>,
-    ThemeChanged: Event<string>,
-
-    SetAboutMenuItem: (self: any, title: string?) -> boolean,
-    AboutMenuClicked: Event<>,
-}
-
-declare Window: {
-    new: (title: string?, width: number?, height: number?) -> Window,
 }
 
 -- UI (docs/ui.md)
@@ -248,9 +449,6 @@ declare Color3: {
     fromHex: (hex: string) -> Color3,
 }
 
-export type TextXAlignment = "Left" | "Center" | "Right"
-export type TextYAlignment = "Top" | "Center" | "Bottom"
-
 declare extern type Instance with
     Name: string
     ClassName: string
@@ -262,12 +460,88 @@ declare extern type Instance with
     function FindFirstChild(self, name: string, recursive: boolean?): Instance?
     function IsA(self, className: string): boolean
     function GetFullName(self): string
-    function IsDescendantOf(self, ancestor: Instance | Window): boolean
+    function IsDescendantOf(self, ancestor: Instance): boolean
 
     ChildAdded: Event<Instance>
     ChildRemoved: Event<Instance>
     Destroying: Event<>
     Changed: Event<string>
+end
+
+declare extern type Window extends Instance with
+    Title: string
+    Size: Vector2
+    Position: Vector2
+    Resizable: boolean
+    Mode: EnumWindowMode
+    Visible: boolean
+    FpsLimit: number
+    Fps: number
+
+    PixelWidth: number
+    PixelHeight: number
+    Minimized: boolean
+    Focused: boolean
+
+    function Maximize(self): ()
+    function Restore(self): ()
+    function Minimize(self): ()
+    function Focus(self): ()
+    function Close(self, force: boolean?): ()
+    function BindOnClose(self, handler: (() -> boolean?)?): ()
+
+    Render: Event<number>
+    Resized: Event<number, number>
+    Moved: Event<number, number>
+    FocusChanged: Event<boolean>
+    Closed: Event<>
+
+    MouseX: number
+    MouseY: number
+    MouseInside: boolean
+    MenuBarHeight: number
+    MenuBarKind: EnumMenuBarKind
+    TextInputEnabled: boolean
+    RelativeMouse: boolean
+    CursorVisible: boolean
+
+    IsClosed: boolean
+    Maximized: boolean
+    PixelDensity: number
+    DisplayId: number
+    AlwaysOnTop: boolean
+    Opacity: number
+    MinSize: Vector2
+
+    function SetMenu(self, menu: { MenuItem }?): ()
+    function SetMenuItem(self, id: string, props: { Title: string?, Enabled: boolean?, Checked: boolean? }): ()
+
+    function GetMenuItem(self, id: string): { Title: string, Enabled: boolean, Check: boolean, Checked: boolean, Shortcut: string, Radio: boolean, Group: string? }?
+    function ShowContextMenu(self, items: { MenuItem }, position: Vector2?): ()
+
+    function IsKeyDown(self, key: EnumKey): boolean
+    function IsMouseDown(self, button: EnumMouseButton): boolean
+    function GetTouches(self): { Touch }
+
+    KeyDown: Event<EnumKey, boolean, string>
+    KeyUp: Event<EnumKey, string>
+    FileDropped: Event<string, number, number>
+    TextInput: Event<string>
+    MouseMoved: Event<number, number, number, number>
+    MouseDown: Event<EnumMouseButton, number, number>
+    MouseUp: Event<EnumMouseButton, number, number>
+    MouseWheel: Event<number, number>
+    MouseEntered: Event<>
+    MouseLeft: Event<>
+    MenuClicked: Event<string, boolean>
+    TouchDown: Event<number, number, number, number>
+    TouchMoved: Event<number, number, number, number, number, number>
+    TouchUp: Event<number, number, number>
+    PenDown: Event<number, number, number, boolean>
+    PenMoved: Event<number, number, number, number, number>
+    PenUp: Event<number, number>
+    ContextMenuClicked: Event<string, boolean>
+    ContextMenuClosed: Event<>
 end
 
 declare extern type ScreenGui extends Instance with
@@ -284,6 +558,7 @@ declare extern type GuiObject extends Instance with
     BackgroundTransparency: number
     Visible: boolean
     Active: boolean
+    Interactable: boolean
     ZIndex: number
     AbsolutePosition: Vector2
     AbsoluteSize: Vector2
@@ -299,8 +574,8 @@ declare extern type TextLabel extends GuiObject with
     TextColor3: Color3
     TextTransparency: number
     TextSize: number
-    TextXAlignment: TextXAlignment
-    TextYAlignment: TextYAlignment
+    TextXAlignment: EnumTextXAlignment
+    TextYAlignment: EnumTextYAlignment
     TextWrapped: boolean
 end
 
@@ -309,9 +584,10 @@ declare extern type TextButton extends GuiObject with
     TextColor3: Color3
     TextTransparency: number
     TextSize: number
-    TextXAlignment: TextXAlignment
-    TextYAlignment: TextYAlignment
+    TextXAlignment: EnumTextXAlignment
+    TextYAlignment: EnumTextYAlignment
     TextWrapped: boolean
+    AutoButtonColor: boolean
 
     MouseButton1Click: Event<>
     MouseButton1Down: Event<number, number>
@@ -332,6 +608,7 @@ declare extern type ImageButton extends GuiObject with
     Image: string
     ImageColor3: Color3
     ImageTransparency: number
+    AutoButtonColor: boolean
 
     MouseButton1Click: Event<>
     MouseButton1Down: Event<number, number>
@@ -346,11 +623,11 @@ declare extern type UICorner extends Instance with
 end
 
 declare extern type UIListLayout extends Instance with
-    FillDirection: "Horizontal" | "Vertical"
+    FillDirection: EnumFillDirection
     Padding: UDim
-    HorizontalAlignment: TextXAlignment
-    VerticalAlignment: TextYAlignment
-    SortOrder: "LayoutOrder" | "Custom"
+    HorizontalAlignment: EnumTextXAlignment
+    VerticalAlignment: EnumTextYAlignment
+    SortOrder: EnumSortOrder
     AbsoluteContentSize: Vector2
 end
 
@@ -368,50 +645,179 @@ declare extern type UIStroke extends Instance with
     Enabled: boolean
 end
 
--- 네이티브 대화상자 (docs/luau.md#대화상자)
-export type FileDialogFilter = {
-    Name: string,
-    Pattern: string,
+type WindowProps = {
+    Name: string?,
+    Title: string?,
+    Size: Vector2?,
+    Position: Vector2?,
+    Resizable: boolean?,
+    Mode: EnumWindowMode?,
+    Visible: boolean?,
+    FpsLimit: number?,
+    TextInputEnabled: boolean?,
+    RelativeMouse: boolean?,
+    CursorVisible: boolean?,
+    AlwaysOnTop: boolean?,
+    Opacity: number?,
+    MinSize: Vector2?,
 }
 
-declare extern type FileDialog extends Instance with
-    Title: string
-    Mode: "Open" | "Save" | "Folder"
-    AllowMultiple: boolean
-    DefaultPath: string
-    Filters: { FileDialogFilter }
+type ScreenGuiProps = {
+    Name: string?,
+    Parent: Window?,
+    Enabled: boolean?,
+    DisplayOrder: number?,
+    IgnoreGuiInset: boolean?,
+}
 
-    function Show(self): ()
+type FrameProps = {
+    Name: string?,
+    Parent: any,
+    Position: UDim2?,
+    Size: UDim2?,
+    AnchorPoint: Vector2?,
+    BackgroundColor3: Color3?,
+    BackgroundTransparency: number?,
+    Visible: boolean?,
+    Active: boolean?,
+    Interactable: boolean?,
+    ZIndex: number?,
+    LayoutOrder: number?,
+    ClipsDescendants: boolean?,
+}
 
-    Selected: Event<{ string }>
-    Canceled: Event<>
-end
+type TextLabelProps = {
+    Name: string?,
+    Parent: any,
+    Position: UDim2?,
+    Size: UDim2?,
+    AnchorPoint: Vector2?,
+    BackgroundColor3: Color3?,
+    BackgroundTransparency: number?,
+    Visible: boolean?,
+    Active: boolean?,
+    Interactable: boolean?,
+    ZIndex: number?,
+    LayoutOrder: number?,
+    ClipsDescendants: boolean?,
+    Text: string?,
+    TextColor3: Color3?,
+    TextTransparency: number?,
+    TextSize: number?,
+    TextXAlignment: EnumTextXAlignment?,
+    TextYAlignment: EnumTextYAlignment?,
+    TextWrapped: boolean?,
+}
 
-declare extern type MessageDialog extends Instance with
-    Title: string
-    Message: string
-    Kind: "Info" | "Warning" | "Error"
-    Buttons: { string }
-    DefaultButton: number
+type TextButtonProps = {
+    Name: string?,
+    Parent: any,
+    Position: UDim2?,
+    Size: UDim2?,
+    AnchorPoint: Vector2?,
+    BackgroundColor3: Color3?,
+    BackgroundTransparency: number?,
+    Visible: boolean?,
+    Active: boolean?,
+    Interactable: boolean?,
+    ZIndex: number?,
+    LayoutOrder: number?,
+    ClipsDescendants: boolean?,
+    Text: string?,
+    TextColor3: Color3?,
+    TextTransparency: number?,
+    TextSize: number?,
+    TextXAlignment: EnumTextXAlignment?,
+    TextYAlignment: EnumTextYAlignment?,
+    TextWrapped: boolean?,
+    AutoButtonColor: boolean?,
+}
 
-    function Show(self): ()
+type ImageLabelProps = {
+    Name: string?,
+    Parent: any,
+    Position: UDim2?,
+    Size: UDim2?,
+    AnchorPoint: Vector2?,
+    BackgroundColor3: Color3?,
+    BackgroundTransparency: number?,
+    Visible: boolean?,
+    Active: boolean?,
+    Interactable: boolean?,
+    ZIndex: number?,
+    LayoutOrder: number?,
+    ClipsDescendants: boolean?,
+    Image: string?,
+    ImageColor3: Color3?,
+    ImageTransparency: number?,
+}
 
-    Result: Event<number, string>
-end
+type ImageButtonProps = {
+    Name: string?,
+    Parent: any,
+    Position: UDim2?,
+    Size: UDim2?,
+    AnchorPoint: Vector2?,
+    BackgroundColor3: Color3?,
+    BackgroundTransparency: number?,
+    Visible: boolean?,
+    Active: boolean?,
+    Interactable: boolean?,
+    ZIndex: number?,
+    LayoutOrder: number?,
+    ClipsDescendants: boolean?,
+    Image: string?,
+    ImageColor3: Color3?,
+    ImageTransparency: number?,
+    AutoButtonColor: boolean?,
+}
+
+type UICornerProps = {
+    Name: string?,
+    Parent: any,
+    CornerRadius: UDim?,
+}
+
+type UIListLayoutProps = {
+    Name: string?,
+    Parent: any,
+    FillDirection: EnumFillDirection?,
+    Padding: UDim?,
+    HorizontalAlignment: EnumTextXAlignment?,
+    VerticalAlignment: EnumTextYAlignment?,
+    SortOrder: EnumSortOrder?,
+}
+
+type UIPaddingProps = {
+    Name: string?,
+    Parent: any,
+    PaddingTop: UDim?,
+    PaddingBottom: UDim?,
+    PaddingLeft: UDim?,
+    PaddingRight: UDim?,
+}
+
+type UIStrokeProps = {
+    Name: string?,
+    Parent: any,
+    Color: Color3?,
+    Thickness: number?,
+    Transparency: number?,
+    Enabled: boolean?,
+}
 
 declare Instance: {
-    new: ((className: "ScreenGui", parent: Window?) -> ScreenGui)
-        & ((className: "Frame", parent: Instance?) -> Frame)
-        & ((className: "TextLabel", parent: Instance?) -> TextLabel)
-        & ((className: "TextButton", parent: Instance?) -> TextButton)
-        & ((className: "ImageLabel", parent: Instance?) -> ImageLabel)
-        & ((className: "ImageButton", parent: Instance?) -> ImageButton)
-        & ((className: "UICorner", parent: Instance?) -> UICorner)
-        & ((className: "UIListLayout", parent: Instance?) -> UIListLayout)
-        & ((className: "UIPadding", parent: Instance?) -> UIPadding)
-        & ((className: "UIStroke", parent: Instance?) -> UIStroke)
-        & ((className: "FileDialog", parent: Window?) -> FileDialog)
-        & ((className: "MessageDialog", parent: Window?) -> MessageDialog),
+    new: ((className: "Window", properties: WindowProps?) -> Window)
+        & ((className: "ScreenGui", properties: ScreenGuiProps?) -> ScreenGui)
+        & ((className: "Frame", properties: FrameProps?) -> Frame)
+        & ((className: "TextLabel", properties: TextLabelProps?) -> TextLabel)
+        & ((className: "TextButton", properties: TextButtonProps?) -> TextButton)
+        & ((className: "ImageLabel", properties: ImageLabelProps?) -> ImageLabel)
+        & ((className: "ImageButton", properties: ImageButtonProps?) -> ImageButton)
+        & ((className: "UICorner", properties: UICornerProps?) -> UICorner)
+        & ((className: "UIListLayout", properties: UIListLayoutProps?) -> UIListLayout)
+        & ((className: "UIPadding", properties: UIPaddingProps?) -> UIPadding)
+        & ((className: "UIStroke", properties: UIStrokeProps?) -> UIStroke),
 }
 
 -- Process와 Ipc
@@ -464,33 +870,26 @@ type Touch = {
     Pressure: number,
 }
 
-export type GamepadButton = "South" | "East" | "West" | "North" | "Back" | "Guide" | "Start"
-    | "LeftStick" | "RightStick" | "LeftShoulder" | "RightShoulder"
-    | "DPadUp" | "DPadDown" | "DPadLeft" | "DPadRight"
-    | "Misc1" | "RightPaddle1" | "LeftPaddle1" | "RightPaddle2" | "LeftPaddle2" | "Touchpad"
-    | "Misc2" | "Misc3" | "Misc4" | "Misc5" | "Misc6"
-export type GamepadAxis = "LeftX" | "LeftY" | "RightX" | "RightY" | "LeftTrigger" | "RightTrigger"
-
 type GamepadInfo = {
     Id: number,
     Name: string,
-    Type: string,
+    Type: EnumGamepadType,
 }
 
-declare Gamepad: {
+export type Gamepad = {
     Deadzone: number,
 
     GetConnected: (self: any) -> { GamepadInfo },
-    IsButtonDown: (self: any, id: number, button: GamepadButton) -> boolean,
-    GetAxis: (self: any, id: number, axis: GamepadAxis) -> number,
-    GetRawAxis: (self: any, id: number, axis: GamepadAxis) -> number,
+    IsButtonDown: (self: any, id: number, button: EnumGamepadButton) -> boolean,
+    GetAxis: (self: any, id: number, axis: EnumGamepadAxis) -> number,
+    GetRawAxis: (self: any, id: number, axis: EnumGamepadAxis) -> number,
     Rumble: (self: any, id: number, low: number, high: number, ms: number) -> boolean,
 
     Connected: Event<number, string>,
     Disconnected: Event<number>,
-    ButtonDown: Event<number, GamepadButton>,
-    ButtonUp: Event<number, GamepadButton>,
-    AxisMoved: Event<number, GamepadAxis, number>,
+    ButtonDown: Event<number, EnumGamepadButton>,
+    ButtonUp: Event<number, EnumGamepadButton>,
+    AxisMoved: Event<number, EnumGamepadAxis, number>,
 }
 
 -- 클립보드 확장, 전역 단축키, 전원 정보 (docs/system.md)
@@ -501,7 +900,7 @@ type ClipboardImage = {
     Pixels: string,
 }
 
-declare Clipboard: {
+export type Clipboard = {
     HasText: (self: any) -> boolean,
     GetText: (self: any) -> string,
     SetText: (self: any, text: string) -> (),
@@ -513,7 +912,7 @@ declare Clipboard: {
     Changed: Event<>,
 }
 
-declare GlobalShortcut: {
+export type GlobalShortcut = {
     Supported: boolean,
 
     Register: (self: any, accelerator: string) -> boolean,
@@ -524,17 +923,15 @@ declare GlobalShortcut: {
     Triggered: Event<string>,
 }
 
-type PowerState = "OnBattery" | "NoBattery" | "Charging" | "Charged" | "Unknown"
-
-declare Power: {
-    State: PowerState,
+export type Power = {
+    State: EnumPowerState,
     Percent: number,
     SecondsLeft: number,
     OnBattery: boolean,
 
-    GetInfo: (self: any) -> { State: PowerState, Percent: number?, SecondsLeft: number?, OnBattery: boolean },
+    GetInfo: (self: any) -> { State: EnumPowerState, Percent: number?, SecondsLeft: number?, OnBattery: boolean },
 
-    Changed: Event<PowerState, number>,
+    Changed: Event<EnumPowerState, number>,
     Suspend: Event<>,
     Resume: Event<>,
 }
@@ -546,7 +943,7 @@ export type NotificationOptions = {
     Silent: boolean?,
 }
 
-declare Notification: {
+export type Notification = {
     Supported: boolean,
 
     Show: (self: any, title: string, body: string?, options: NotificationOptions?) -> number,
@@ -581,3 +978,77 @@ export type Tray = {
 declare Tray: {
     new: (iconPath: string?, tooltip: string?) -> Tray,
 }
+
+-- 서비스 (docs/luau.md#engine과-서비스)
+
+export type FileDialogFilter = {
+    Name: string,
+    Pattern: string,
+}
+
+export type OpenFileOptions = {
+    Title: string?,
+    DefaultPath: string?,
+    Filters: { FileDialogFilter }?,
+    AllowMultiple: boolean?,
+}
+
+export type FileDialogOptions = {
+    Title: string?,
+    DefaultPath: string?,
+    Filters: { FileDialogFilter }?,
+}
+
+export type MessageOptions = {
+    Title: string?,
+    Message: string?,
+    Kind: EnumMessageKind?,
+    Buttons: { string }?,
+    DefaultButton: number?,
+}
+
+-- 콜백을 주면 yield하지 않고 결과를 콜백으로 (docs/luau.md#대화상자)
+export type Dialog = {
+    ShowOpenFile: ((self: any, parent: Window?, options: OpenFileOptions?) -> { string }?)
+        & ((self: any, parent: Window?, options: OpenFileOptions?, callback: (paths: { string }?) -> ()) -> ())
+        & ((self: any, parent: Window?, callback: (paths: { string }?) -> ()) -> ()),
+    ShowSaveFile: ((self: any, parent: Window?, options: FileDialogOptions?) -> string?)
+        & ((self: any, parent: Window?, options: FileDialogOptions?, callback: (path: string?) -> ()) -> ())
+        & ((self: any, parent: Window?, callback: (path: string?) -> ()) -> ()),
+    ShowFolder: ((self: any, parent: Window?, options: FileDialogOptions?) -> string?)
+        & ((self: any, parent: Window?, options: FileDialogOptions?, callback: (path: string?) -> ()) -> ())
+        & ((self: any, parent: Window?, callback: (path: string?) -> ()) -> ()),
+    ShowMessage: ((self: any, parent: Window?, options: MessageOptions?) -> (number, string))
+        & ((self: any, parent: Window?, options: MessageOptions?, callback: (button: number, label: string) -> ()) -> ())
+        & ((self: any, parent: Window?, callback: (button: number, label: string) -> ()) -> ()),
+}
+
+export type Engine = {
+    GetService: ((self: any, name: "Clipboard") -> Clipboard)
+        & ((self: any, name: "Power") -> Power)
+        & ((self: any, name: "GlobalShortcut") -> GlobalShortcut)
+        & ((self: any, name: "Gamepad") -> Gamepad)
+        & ((self: any, name: "Notification") -> Notification)
+        & ((self: any, name: "Dialog") -> Dialog),
+
+    Name: string,
+    Version: string,
+    GitHash: string,
+    IsDebug: boolean,
+    DataPath: string,
+    Theme: EnumTheme,
+    Clipboard: string,
+    DeltaTime: number,
+
+    Quit: (self: any) -> (),
+    GetDisplays: (self: any) -> { Display },
+    GetArgs: (self: any) -> { string },
+
+    Frame: Event<number>,
+    ThemeChanged: Event<EnumTheme>,
+
+    SetAboutMenuItem: (self: any, title: string?) -> boolean,
+    AboutMenuClicked: Event<>,
+}
+
+declare engine: Engine

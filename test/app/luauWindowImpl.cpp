@@ -6,6 +6,7 @@ import luauWindowImpl;
 import frameDriver;
 import input;
 import menu;
+import luau;
 
 namespace {
     struct RecordingBackend : menu::Backend {
@@ -71,14 +72,15 @@ TEST_F(LuauWindowImplTest, ForwardsTitleAndSizeToWindow) {
     EXPECT_EQ(impl->size(), (std::pair{500, 400}));
 }
 
-TEST_F(LuauWindowImplTest, ModeMapsBetweenStringAndEnum) {
-    impl->setMode("Borderless");
+TEST_F(LuauWindowImplTest, ModeMapsBetweenLuauAndWindowEnums) {
+    using luau::object::WindowMode;
+    impl->setMode(WindowMode::Borderless);
     EXPECT_EQ(win->mode(), Window::Mode::eBorderless);
-    EXPECT_EQ(impl->mode(), "Borderless");
+    EXPECT_EQ(impl->mode(), WindowMode::Borderless);
 
-    impl->setMode("Windowed");
+    impl->setMode(WindowMode::Windowed);
     EXPECT_EQ(win->mode(), Window::Mode::eWindowed);
-    EXPECT_EQ(impl->mode(), "Windowed");
+    EXPECT_EQ(impl->mode(), WindowMode::Windowed);
 }
 
 TEST_F(LuauWindowImplTest, VisibleAndResizableForwarded) {
@@ -96,6 +98,12 @@ TEST_F(LuauWindowImplTest, PixelSizeComesFromSdlNotCachedFlag) {
     EXPECT_EQ(impl->pixelSize(), win->queryPixelSize());
 }
 
+TEST_F(LuauWindowImplTest, FpsComesFromFrameDriver) {
+    EXPECT_EQ(impl->fps(), 0);
+    frames.setFps(58);
+    EXPECT_EQ(impl->fps(), 58);
+}
+
 TEST_F(LuauWindowImplTest, FpsLimitForwardedToFrameDriver) {
     impl->setFpsLimit(144);
     EXPECT_EQ(frames.getFpsLimit(), 144);
@@ -103,6 +111,9 @@ TEST_F(LuauWindowImplTest, FpsLimitForwardedToFrameDriver) {
 
     impl->setFpsLimit(0);
     EXPECT_EQ(impl->fpsLimit(), 0);
+
+    impl->setFpsLimit(-1);
+    EXPECT_EQ(impl->fpsLimit(), -1);
 }
 
 TEST_F(LuauWindowImplTest, DetachedWindowThrowsOnEveryAccess) {
@@ -178,12 +189,13 @@ TEST_F(LuauWindowImplTest, DetachNotifiesBackendAndForgetsMenu) {
 }
 
 TEST_F(LuauWindowImplTest, MenuBarKindMapsFromTheBackend) {
+    using luau::object::MenuBarKind;
     menus.backendKind = menu::BackendKind::Native;
-    EXPECT_EQ(impl->menuBarKind(), "Native");
+    EXPECT_EQ(impl->menuBarKind(), MenuBarKind::Native);
     menus.backendKind = menu::BackendKind::Virtual;
-    EXPECT_EQ(impl->menuBarKind(), "Virtual");
+    EXPECT_EQ(impl->menuBarKind(), MenuBarKind::Virtual);
     menus.backendKind = menu::BackendKind::None;
-    EXPECT_EQ(impl->menuBarKind(), "None");
+    EXPECT_EQ(impl->menuBarKind(), MenuBarKind::None);
 }
 
 TEST_F(LuauWindowImplTest, MenuBarHeightIsTheBackendsInset) {
@@ -251,7 +263,7 @@ TEST_F(LuauWindowImplTest, EveryWindowAccessThrowsAfterDetach) {
     EXPECT_THROW(impl->resizable(), std::runtime_error);
     EXPECT_THROW(impl->setResizable(true), std::runtime_error);
     EXPECT_THROW(impl->mode(), std::runtime_error);
-    EXPECT_THROW(impl->setMode("Windowed"), std::runtime_error);
+    EXPECT_THROW(impl->setMode(luau::object::WindowMode::Windowed), std::runtime_error);
     EXPECT_THROW(impl->visible(), std::runtime_error);
     EXPECT_THROW(impl->setVisible(true), std::runtime_error);
     EXPECT_THROW(impl->minimized(), std::runtime_error);
@@ -259,8 +271,8 @@ TEST_F(LuauWindowImplTest, EveryWindowAccessThrowsAfterDetach) {
     EXPECT_THROW(impl->maximize(), std::runtime_error);
     EXPECT_THROW(impl->restore(), std::runtime_error);
     EXPECT_THROW(impl->minimize(), std::runtime_error);
-    EXPECT_THROW(impl->keyDown("A"), std::runtime_error);
-    EXPECT_THROW(impl->mouseButtonDown("Left"), std::runtime_error);
+    EXPECT_THROW(impl->keyDown(input::keyboard::A), std::runtime_error);
+    EXPECT_THROW(impl->mouseButtonDown(input::mouseButton::Left), std::runtime_error);
     EXPECT_THROW(impl->mousePosition(), std::runtime_error);
     EXPECT_THROW(impl->mouseInside(), std::runtime_error);
     EXPECT_THROW(impl->textInput(), std::runtime_error);
@@ -295,12 +307,6 @@ TEST_F(LuauWindowImplTest, DetachTwiceNotifiesTheBackendOnce) {
     EXPECT_EQ(menus.calls, (std::vector<std::string>{"destroyed"}));
 }
 
-TEST_F(LuauWindowImplTest, UnknownKeyAndButtonNamesAreInvalidArguments) {
-    EXPECT_THROW(impl->keyDown("Bogus"), std::invalid_argument);
-    EXPECT_THROW(impl->keyDown("a"), std::invalid_argument);
-    EXPECT_THROW(impl->mouseButtonDown("left"), std::invalid_argument);
-}
-
 TEST_F(LuauWindowImplTest, MouseStateIsReadForThisWindowOnly) {
     SDL_WindowID mine = SDL_GetWindowID(*win);
     SDL_Event e{};
@@ -311,12 +317,12 @@ TEST_F(LuauWindowImplTest, MouseStateIsReadForThisWindowOnly) {
     e.button.x = 9;
     e.button.y = 9;
     inputs.process(e);
-    EXPECT_FALSE(impl->mouseButtonDown("Left"));
+    EXPECT_FALSE(impl->mouseButtonDown(input::mouseButton::Left));
     EXPECT_FALSE(impl->mouseInside());
 
     e.button.windowID = mine;
     inputs.process(e);
-    EXPECT_TRUE(impl->mouseButtonDown("Left"));
+    EXPECT_TRUE(impl->mouseButtonDown(input::mouseButton::Left));
     EXPECT_EQ(impl->mousePosition(), (std::pair{9.f, 9.f}));
 }
 

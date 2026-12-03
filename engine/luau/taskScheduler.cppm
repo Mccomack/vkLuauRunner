@@ -61,6 +61,7 @@ export namespace luau {
 
         std::size_t drain();
 
+        bool hasReady() const;
         bool hasPending() const;
 
         std::optional<Clock::time_point> nextDue() const;
@@ -141,6 +142,11 @@ std::size_t luau::TaskScheduler::drain() {
         run(fn);
 
     return ready.size();
+}
+
+bool luau::TaskScheduler::hasReady() const {
+    std::scoped_lock lock(mutex);
+    return !queue.empty();
 }
 
 bool luau::TaskScheduler::hasPending() const {

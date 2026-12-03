@@ -5,7 +5,9 @@ module;
 export module luau:object.registry;
 import :common;
 import :object.event;
+import :object.instance.values;
 import property;
+import ui;
 
 import std;
 
@@ -14,6 +16,10 @@ export namespace luau {
     void* checkObjectInstance(lua_State* L, int idx, const char* name);
     // 그 이름의 객체가 아니면 nullptr
     void* toObjectInstance(lua_State* L, int idx, const char* name);
+
+    // 객체 핸들이 아닌 userdata를 위 두 함수가 풀 때. 못 풀면 nullptr
+    using ObjectResolver = const objRegInfo* (*)(lua_State* L, int idx);
+    void setObjectResolver(ObjectResolver resolver);
 }
 
 namespace {
@@ -22,6 +28,17 @@ namespace {
     struct ObjectHandle {
         const luau::objRegInfo* info;
     };
+
+    luau::ObjectResolver objectResolver = nullptr;
+
+    const luau::objRegInfo* resolveInfo(lua_State* L, int idx) {
+        auto* h = static_cast<ObjectHandle*>(
+            lua_touserdatatagged(L, idx, kObjectTag)
+        );
+        if (h)
+            return h->info;
+        return objectResolver ? objectResolver(L, idx) : nullptr;
+    }
 
     ObjectHandle& checkHandle(lua_State* L, int idx) {
         auto* h = static_cast<ObjectHandle*>(
@@ -62,6 +79,8 @@ namespace {
             lua_pushlstring(L, v.data(), v.size());
         else if constexpr (std::is_same_v<T, luau::EnumItem>)
             luau::pushEnumItem(L, v);
+        else if constexpr (std::is_same_v<T, ui::Vec2>)
+            luau::object::pushVector2(L, v);
         else if constexpr (std::is_same_v<T, bool>)
             lua_pushboolean(L, v);
         else
@@ -74,6 +93,8 @@ namespace {
             std::size_t len;
             const char* s = luaL_checklstring(L, idx, &len);
             return std::string(s, len);
+        } else if constexpr (std::is_same_v<T, ui::Vec2>) {
+            return luau::object::checkVector2(L, idx);
         } else if constexpr (std::is_same_v<T, bool>) {
             luaL_checktype(L, idx, LUA_TBOOLEAN);
             return lua_toboolean(L, idx) != 0;
@@ -212,22 +233,30 @@ namespace {
 }
 
 void* luau::checkObjectInstance(lua_State* L, int idx) {
-    return checkHandle(L, idx).info->instance;
+    const luau::objRegInfo* info = resolveInfo(L, idx);
+    if (!info)
+        luaL_typeerror(L, idx, "object");
+    return info->instance;
 }
 
 void* luau::checkObjectInstance(lua_State* L, int idx, const char* name) {
-    const luau::objRegInfo* info = checkHandle(L, idx).info;
+    const luau::objRegInfo* info = resolveInfo(L, idx);
+    if (!info)
+        luaL_typeerror(L, idx, "object");
     if (info->name != name)
         luaL_typeerror(L, idx, name);
     return info->instance;
 }
 
 void* luau::toObjectInstance(lua_State* L, int idx, const char* name) {
-    auto* h =
-        static_cast<ObjectHandle*>(lua_touserdatatagged(L, idx, kObjectTag));
-    if (!h || h->info->name != name)
+    const luau::objRegInfo* info = resolveInfo(L, idx);
+    if (!info || info->name != name)
         return nullptr;
-    return h->info->instance;
+    return info->instance;
+}
+
+void luau::setObjectResolver(ObjectResolver resolver) {
+    objectResolver = resolver;
 }
 
 void luau::pushObject(lua_State* L, const luau::objRegInfo& info) {

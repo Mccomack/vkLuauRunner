@@ -1,6 +1,7 @@
 export module stubWindow;
 import luau;
 import menumodel;
+import input;
 import std;
 
 // 모든 조회가 고정값인 창. 800x600, 밀도 2
@@ -15,8 +16,10 @@ export namespace testing_support {
         void setPosition(int, int) override {}
         bool resizable() const override { return true; }
         void setResizable(bool) override {}
-        std::string mode() const override { return "Windowed"; }
-        void setMode(const std::string&) override {}
+        luau::object::WindowMode mode() const override {
+            return luau::object::WindowMode::Windowed;
+        }
+        void setMode(luau::object::WindowMode) override {}
         bool visible() const override { return true; }
         void setVisible(bool) override {}
         bool minimized() const override { return false; }
@@ -26,13 +29,18 @@ export namespace testing_support {
         void minimize() override {}
         void focus() override {}
         int fpsLimit() const override { return 60; }
+        int fps() const override { return 0; }
         void setFpsLimit(int) override {}
-        bool keyDown(const std::string&) const override { return false; }
-        bool mouseButtonDown(const std::string&) const override { return false; }
+        bool keyDown(input::keyboard) const override { return false; }
+        bool mouseButtonDown(input::mouseButton) const override {
+            return false;
+        }
         std::pair<float, float> mousePosition() const override { return {0, 0}; }
         bool mouseInside() const override { return true; }
         float menuBarHeight() const override { return 0; }
-        std::string menuBarKind() const override { return "None"; }
+        luau::object::MenuBarKind menuBarKind() const override {
+            return luau::object::MenuBarKind::None;
+        }
         void setMenu(const menu::Menu&) override {}
         void clearMenu() override {}
         void updateMenuItem(
@@ -57,6 +65,7 @@ export namespace testing_support {
         void setOpacity(float) override {}
         std::pair<int, int> minSize() const override { return {0, 0}; }
         void setMinSize(int, int) override {}
+        std::optional<menu::Menu> menu() const override { return std::nullopt; }
         std::optional<menu::Item> menuItem(const std::string&) const override {
             return std::nullopt;
         }

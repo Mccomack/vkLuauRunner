@@ -12,8 +12,7 @@ import std;
 
 export namespace luau::object {
     struct PowerInfo {
-        // "OnBattery", "NoBattery", "Charging", "Charged", "Unknown"
-        std::string state = "Unknown";
+        PowerState state = PowerState::Unknown;
         // 모르면 -1
         int percent = -1;
         int secondsLeft = -1;
@@ -40,7 +39,7 @@ export namespace luau::object {
         LuauPower& power;
         PowerInfo last;
 
-        Property<std::string> state;
+        Property<EnumItem> state{toEnumItem(PowerState::Unknown)};
         Property<int> percent;
         Property<int> secondsLeft;
         Property<bool> onBattery;
@@ -77,11 +76,13 @@ using luau::object::PowerObject;
 PowerObject::PowerObject(LuauPower& impl)
     : power(impl),
       last(impl.info()) {
-    state.bindGet([this](const std::string&) { return power.info().state; });
+    state.bindGet([this](const EnumItem&) {
+        return toEnumItem(power.info().state);
+    });
     percent.bindGet([this](const int&) { return power.info().percent; });
     secondsLeft.bindGet([this](const int&) { return power.info().secondsLeft; });
     onBattery.bindGet([this](const bool&) {
-        return power.info().state == "OnBattery";
+        return power.info().state == PowerState::OnBattery;
     });
 
     constexpr SecurityType kRead = SecurityType::eNone;
@@ -95,7 +96,7 @@ PowerObject::PowerObject(LuauPower& impl)
     };
 
     regInfo.properties = {
-        prop<std::string>{"State", kRead, kWrite, &state, true},
+        prop<EnumItem>{"State", kRead, kWrite, &state, true},
         prop<int>{"Percent", kRead, kWrite, &percent, true},
         prop<int>{"SecondsLeft", kRead, kWrite, &secondsLeft, true},
         prop<bool>{"OnBattery", kRead, kWrite, &onBattery, true},
@@ -120,7 +121,7 @@ int PowerObject::lGetInfo(lua_State* L) {
     luau::object::PowerInfo i = self(L).power.info();
 
     lua_createtable(L, 0, 4);
-    lua_pushlstring(L, i.state.data(), i.state.size());
+    luau::pushEnum(L, i.state);
     lua_setfield(L, -2, "State");
     if (i.percent >= 0) {
         lua_pushinteger(L, i.percent);
@@ -130,7 +131,7 @@ int PowerObject::lGetInfo(lua_State* L) {
         lua_pushinteger(L, i.secondsLeft);
         lua_setfield(L, -2, "SecondsLeft");
     }
-    lua_pushboolean(L, i.state == "OnBattery");
+    lua_pushboolean(L, i.state == luau::object::PowerState::OnBattery);
     lua_setfield(L, -2, "OnBattery");
     return 1;
 }

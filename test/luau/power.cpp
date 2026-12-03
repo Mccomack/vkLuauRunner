@@ -7,10 +7,11 @@ using namespace std::chrono_literals;
 using luau::object::LuauPower;
 using luau::object::PowerInfo;
 using luau::object::PowerObject;
+using luau::object::PowerState;
 
 namespace {
     struct FakePower : LuauPower {
-        PowerInfo now{"OnBattery", 80, 3600};
+        PowerInfo now{PowerState::OnBattery, 80, 3600};
         mutable int queries = 0;
 
         PowerInfo info() const override {
@@ -27,7 +28,8 @@ namespace {
         explicit Fixture(luau::SecurityType level = luau::SecurityType::eDefault)
             : main(std::make_unique<luau::State>(level)) {
             luau::global::registerDefaultFunctions(**main);
-            luau::registerObject(**main, power.info());
+            luau::registerEnum(**main);
+            luau::object::addService(**main, power.info());
             luau::sandbox(*main);
         }
 
@@ -36,7 +38,9 @@ namespace {
             luau::sandbox(env);
             testing::internal::CaptureStdout();
             try {
-                luau::run::runLuau(*env, src);
+                luau::run::runLuau(
+                    *env, "local Power = engine:GetService('Power') " + src
+                );
             } catch (...) {
                 testing::internal::GetCapturedStdout();
                 throw;
@@ -67,12 +71,12 @@ namespace {
 }
 
 TEST(PowerChanged, ComparesStateAndPercentOnly) {
-    PowerInfo a{"OnBattery", 80, 3600};
+    PowerInfo a{PowerState::OnBattery, 80, 3600};
     EXPECT_FALSE(luau::object::powerChanged(a, a));
-    EXPECT_FALSE(luau::object::powerChanged(a, PowerInfo{"OnBattery", 80, 10}));
-    EXPECT_TRUE(luau::object::powerChanged(a, PowerInfo{"Charging", 80, 3600}));
-    EXPECT_TRUE(luau::object::powerChanged(a, PowerInfo{"OnBattery", 79, 3600}));
-    EXPECT_TRUE(luau::object::powerChanged(a, PowerInfo{"OnBattery", -1, 3600}));
+    EXPECT_FALSE(luau::object::powerChanged(a, PowerInfo{PowerState::OnBattery, 80, 10}));
+    EXPECT_TRUE(luau::object::powerChanged(a, PowerInfo{PowerState::Charging, 80, 3600}));
+    EXPECT_TRUE(luau::object::powerChanged(a, PowerInfo{PowerState::OnBattery, 79, 3600}));
+    EXPECT_TRUE(luau::object::powerChanged(a, PowerInfo{PowerState::OnBattery, -1, 3600}));
 }
 
 TEST(Power, PropertiesReadBackend) {
@@ -82,7 +86,7 @@ TEST(Power, PropertiesReadBackend) {
         testing::HasSubstr("OnBattery\t80\t3600\ttrue")
     );
 
-    f.fake.now = PowerInfo{"Charging", 81, -1};
+    f.fake.now = PowerInfo{PowerState::Charging, 81, -1};
     EXPECT_THAT(
         f.run("print(Power.State, Power.Percent, Power.SecondsLeft, Power.OnBattery)"),
         testing::HasSubstr("Charging\t81\t-1\tfalse")
@@ -91,16 +95,28 @@ TEST(Power, PropertiesReadBackend) {
 
 TEST(Power, GetInfoLeavesUnknownValuesNil) {
     Fixture f;
-    f.fake.now = PowerInfo{"NoBattery", -1, -1};
+    f.fake.now = PowerInfo{PowerState::NoBattery, -1, -1};
     EXPECT_THAT(
         f.run("local i = Power:GetInfo() print(i.State, i.Percent, i.SecondsLeft, i.OnBattery)"),
         testing::HasSubstr("NoBattery\tnil\tnil\tfalse")
     );
 
-    f.fake.now = PowerInfo{"OnBattery", 50, 120};
+    f.fake.now = PowerInfo{PowerState::OnBattery, 50, 120};
     EXPECT_THAT(
         f.run("local i = Power:GetInfo() print(i.State, i.Percent, i.SecondsLeft, i.OnBattery)"),
         testing::HasSubstr("OnBattery\t50\t120\ttrue")
+    );
+}
+
+TEST(Power, StateIsAnEnumItem) {
+    Fixture f;
+    EXPECT_THAT(
+        f.run(
+            "print(Power.State == Enum.PowerState.OnBattery, "
+            "Power:GetInfo().State == Enum.PowerState.OnBattery, "
+            "typeof(Power.State))"
+        ),
+        testing::HasSubstr("true\ttrue\tEnumItem")
     );
 }
 
@@ -142,12 +158,12 @@ TEST(Power, PollFiresOnlyWhenStateOrPercentChanges) {
     f.power.poll();
     f.power.poll();
     std::string out = Fixture::pump();
-    EXPECT_THAT(out, testing::HasSubstr("changed#2\tOnBattery\t79"));
+    EXPECT_THAT(out, testing::HasSubstr("changed#2\tEnum.PowerState.OnBattery\t79"));
     EXPECT_EQ(out.find("changed", out.find("changed") + 1), std::string::npos);
 
-    f.fake.now = PowerInfo{"Charging", -1, -1};
+    f.fake.now = PowerInfo{PowerState::Charging, -1, -1};
     f.power.poll();
-    EXPECT_THAT(Fixture::pump(), testing::HasSubstr("changed#2\tCharging\t-1"));
+    EXPECT_THAT(Fixture::pump(), testing::HasSubstr("changed#2\tEnum.PowerState.Charging\t-1"));
 }
 
 TEST(Power, SuspendAndResumeEvents) {

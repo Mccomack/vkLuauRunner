@@ -1,5 +1,6 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <lua.h>
 import std;
 import luau;
 
@@ -49,13 +50,25 @@ namespace {
         explicit Fixture(luau::SecurityType level = luau::SecurityType::ePlugin)
             : main(std::make_unique<luau::State>(level)) {
             luau::global::registerDefaultFunctions(**main);
-            luau::registerObject(**main, shortcuts.info());
+            luau::object::addService(**main, shortcuts.info());
             luau::sandbox(*main);
         }
 
+        // 같은 줄에 붙여 줄 번호 유지
         std::string run(const std::string& src) {
+            return exec(
+                "local GlobalShortcut = engine:GetService('GlobalShortcut') " + src
+            );
+        }
+
+        // GetService를 거치지 않고 핸들을 전역으로 넘김: 멤버별 검사 확인용
+        std::string exec(const std::string& src, bool handOver = false) {
             luau::Environment env(*main);
             luau::sandbox(env);
+            if (handOver) {
+                luau::pushObject(*env, shortcuts.info());
+                lua_setglobal(*env, "GlobalShortcut");
+            }
             testing::internal::CaptureStdout();
             try {
                 luau::run::runLuau(*env, src);
@@ -66,9 +79,9 @@ namespace {
             return testing::internal::GetCapturedStdout();
         }
 
-        std::string error(const std::string& src) {
+        std::string error(const std::string& src, bool handOver = false) {
             try {
-                run(src);
+                handOver ? exec(src, true) : run(src);
             } catch (const std::exception& e) {
                 return e.what();
             }
@@ -135,14 +148,31 @@ TEST(GlobalShortcut, ErrorsReachTheScript) {
     EXPECT_THAT(f.error("GlobalShortcut:Register('A3')"), testing::HasSubstr("too many global shortcuts"));
 }
 
-TEST(GlobalShortcut, SupportedIsReadOnlyAndPublic) {
-    Fixture low(luau::SecurityType::eNone);
-    EXPECT_THAT(low.run("print(GlobalShortcut.Supported)"), testing::HasSubstr("true"));
-    low.fake.isSupported = false;
-    EXPECT_THAT(low.run("print(GlobalShortcut.Supported)"), testing::HasSubstr("false"));
-
+TEST(GlobalShortcut, SupportedIsReadOnly) {
     Fixture f;
+    EXPECT_THAT(f.run("print(GlobalShortcut.Supported)"), testing::HasSubstr("true"));
+    f.fake.isSupported = false;
+    EXPECT_THAT(f.run("print(GlobalShortcut.Supported)"), testing::HasSubstr("false"));
+
     EXPECT_THAT(f.error("GlobalShortcut.Supported = false"), testing::HasSubstr("read-only"));
+
+    Fixture low(luau::SecurityType::eNone);
+    EXPECT_THAT(
+        low.error("GlobalShortcut.Supported = false", true),
+        testing::HasSubstr("read-only")
+    );
+}
+
+TEST(GlobalShortcut, ServiceNeedsPluginLevel) {
+    for (luau::SecurityType level : {luau::SecurityType::eNone, luau::SecurityType::eDefault})
+        EXPECT_THAT(
+            Fixture(level).error("print('unreached')"),
+            testing::AllOf(
+                testing::HasSubstr("Cannot get service 'GlobalShortcut'"),
+                testing::HasSubstr("required level: 3"),
+                testing::HasSubstr("permission: \"shortcut\"")
+            )
+        ) << static_cast<int>(level);
 }
 
 TEST(GlobalShortcut, MethodsNeedPluginLevel) {
@@ -153,10 +183,10 @@ TEST(GlobalShortcut, MethodsNeedPluginLevel) {
              "GlobalShortcut:UnregisterAll()",
              "GlobalShortcut:IsRegistered('Ctrl+Alt+K')",
          })
-        EXPECT_THAT(normal.error(call), testing::HasSubstr("Cannot access")) << call;
+        EXPECT_THAT(normal.error(call, true), testing::HasSubstr("Cannot access")) << call;
 
     EXPECT_THAT(
-        normal.error("GlobalShortcut.Triggered:Connect(function() end)"),
+        normal.error("GlobalShortcut.Triggered:Connect(function() end)", true),
         testing::HasSubstr("Cannot connect")
     );
     EXPECT_TRUE(normal.fake.registered.empty());

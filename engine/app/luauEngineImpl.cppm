@@ -1,25 +1,38 @@
 module;
 #include <SDL3/SDL.h>
 
-export module luauAppImpl;
+export module luauEngineImpl;
 import luau;
 import content;
 import osinfo;
 
 import std;
 
-export class LuauAppImpl : public luau::object::LuauApp {
+export class LuauEngineImpl : public luau::object::LuauEngine {
    private:
     std::function<void()> quitRequest;
 
    public:
-    // 메인 스레드에서만 갱신: 그린 프레임 수(1초 단위)와 직전 프레임 간격
-    std::atomic<int> currentFps{0};
+    // 메인 스레드에서만 갱신: 직전 프레임 간격
     double lastDelta = 0;
+    // 기본은 SDL 시스템 클립보드. 테스트가 바꿔 끼움
+    std::function<std::string()> readClipboard = [] {
+        char* text = SDL_GetClipboardText();
+        if (!text)
+            return std::string{};
+        std::string out = text;
+        SDL_free(text);
+        return out;
+    };
+    std::function<void(const std::string&)> writeClipboard =
+        [](const std::string& text) {
+            if (!SDL_SetClipboardText(text.c_str()))
+                throw std::runtime_error(SDL_GetError());
+        };
     // 메뉴 백엔드로 이어 줌. 비면 앱 메뉴 없음
     std::function<bool(const std::optional<std::string>&)> setAboutMenu;
 
-    explicit LuauAppImpl(std::function<void()> onQuit)
+    explicit LuauEngineImpl(std::function<void()> onQuit)
         : quitRequest(std::move(onQuit)) {}
 
     void quit() override { quitRequest(); }
@@ -64,31 +77,23 @@ export class LuauAppImpl : public luau::object::LuauApp {
         return out;
     }
 
-    std::string clipboard() const override {
-        char* text = SDL_GetClipboardText();
-        if (!text)
-            return {};
-        std::string out = text;
-        SDL_free(text);
-        return out;
-    }
+    std::string clipboard() const override { return readClipboard(); }
     void setClipboard(const std::string& text) override {
-        if (!SDL_SetClipboardText(text.c_str()))
-            throw std::runtime_error(SDL_GetError());
+        writeClipboard(text);
     }
 
-    std::string theme() const override {
+    luau::object::Theme theme() const override {
+        using luau::object::Theme;
         switch (SDL_GetSystemTheme()) {
             case SDL_SYSTEM_THEME_LIGHT:
-                return "Light";
+                return Theme::Light;
             case SDL_SYSTEM_THEME_DARK:
-                return "Dark";
+                return Theme::Dark;
             default:
-                return "Unknown";
+                return Theme::Unknown;
         }
     }
 
-    int fps() const override { return currentFps; }
     double deltaTime() const override { return lastDelta; }
 
     std::vector<std::string> args() const override { return content::args(); }

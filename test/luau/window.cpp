@@ -5,10 +5,13 @@
 import std;
 import luau;
 import menumodel;
+import input;
 
 using namespace std::chrono_literals;
 using luau::object::LuauWindow;
 using luau::object::WindowObject;
+using luau::object::MenuBarKind;
+using luau::object::WindowMode;
 
 namespace {
     struct FakeWindow : LuauWindow {
@@ -17,8 +20,8 @@ namespace {
         int pw = 1600, ph = 1200;
         bool isResizable = true, isVisible = true, isMinimized = false,
              isFocused = true;
-        std::string m = "Windowed";
-        int fps = 60;
+        WindowMode m = WindowMode::Windowed;
+        int limit = 60;
         std::vector<std::string> calls;
 
         // LuauWindowImpl::detach 뒤처럼 창 접근이 예외
@@ -37,8 +40,8 @@ namespace {
         void setPosition(int a, int b) override { px = a; py = b; calls.push_back("pos"); }
         bool resizable() const override { return isResizable; }
         void setResizable(bool v) override { isResizable = v; }
-        std::string mode() const override { return m; }
-        void setMode(const std::string& v) override { m = v; }
+        WindowMode mode() const override { return m; }
+        void setMode(WindowMode v) override { m = v; }
         bool visible() const override { return isVisible; }
         void setVisible(bool v) override { isVisible = v; }
         bool minimized() const override { return isMinimized; }
@@ -47,18 +50,20 @@ namespace {
         void restore() override { calls.push_back("restore"); }
         void minimize() override { calls.push_back("minimize"); }
         void focus() override { calls.push_back("focus"); }
-        int fpsLimit() const override { return fps; }
-        void setFpsLimit(int v) override { fps = v; }
+        int fpsLimit() const override { return limit; }
+        void setFpsLimit(int v) override { limit = v; }
+        int fps() const override { return measuredFps; }
+        int measuredFps = 0;
 
-        std::set<std::string> keysDown;
-        std::set<std::string> buttonsDown;
+        std::set<input::keyboard> keysDown;
+        std::set<input::mouseButton> buttonsDown;
         float mx = 12.5f, my = 30.f;
         bool inside = true, text = false, relative = false, cursor = true;
 
         float barHeight = 0;
-        std::string barKind = "Native";
+        MenuBarKind barKind = MenuBarKind::Native;
         float menuBarHeight() const override { return barHeight; }
-        std::string menuBarKind() const override { return barKind; }
+        MenuBarKind menuBarKind() const override { return barKind; }
 
         bool isClosedFlag = false, isMaximized = false, onTop = false;
         float density = 2.0f, alpha = 1.0f;
@@ -73,6 +78,7 @@ namespace {
         void setOpacity(float v) override { alpha = v; }
         std::pair<int, int> minSize() const override { return {minW, minH}; }
         void setMinSize(int a, int b) override { minW = a; minH = b; }
+        std::optional<menu::Menu> menu() const override { return menuSet; }
         std::optional<menu::Item> menuItem(const std::string& id) const override {
             if (!menuSet)
                 return std::nullopt;
@@ -117,14 +123,10 @@ namespace {
             ));
         }
 
-        bool keyDown(const std::string& k) const override {
-            if (k == "Bogus")
-                throw std::invalid_argument("unknown key 'Bogus'");
+        bool keyDown(input::keyboard k) const override {
             return keysDown.contains(k);
         }
-        bool mouseButtonDown(const std::string& b) const override {
-            if (b == "Bogus")
-                throw std::invalid_argument("unknown mouse button 'Bogus'");
+        bool mouseButtonDown(input::mouseButton b) const override {
             return buttonsDown.contains(b);
         }
         std::pair<float, float> mousePosition() const override { return {mx, my}; }
@@ -156,6 +158,7 @@ namespace {
 
             luau::global::registerDefaultFunctions(*main);
             luau::library::registerDefaultLibraries(*main);
+            luau::object::registerValueTypes(*main);
             luau::registerObject(*main, window.info());
             luau::sandbox(main);
             freshEnv();
@@ -229,40 +232,44 @@ TEST(Window, ReadsPropertiesFromBackend) {
     Fixture f;
 
     std::string out = f.run(
-        "print('v=' .. Window.Title .. ',' .. Window.Width .. 'x' .. Window.Height "
-        ".. ',' .. Window.X .. ',' .. Window.Y .. ',' .. Window.Mode .. ',' .. "
-        "tostring(Window.Resizable) .. ',' .. tostring(Window.Visible))"
+        "print('v=' .. Window.Title .. ',' .. Window.Size.X .. 'x' .. Window.Size.Y "
+        ".. ',' .. Window.Position.X .. ',' .. Window.Position.Y .. ',' .. "
+        "Window.Mode.Name .. ',' .. tostring(Window.Resizable) .. ',' .. tostring(Window.Visible))"
     );
 
     EXPECT_THAT(out, testing::HasSubstr("v=Window,800x600,10,20,Windowed,true,true"));
+    EXPECT_THAT(
+        f.run("print(Window.Mode == Enum.WindowMode.Windowed, Window.Mode)"),
+        testing::HasSubstr("true\tEnum.WindowMode.Windowed")
+    );
 }
 
 TEST(Window, ReadsAreLiveNotCached) {
     Fixture f;
 
     f.freshEnv();
-    luau::run::runLuau(**f.holder, "print('a=' .. Window.Width)");
+    luau::run::runLuau(**f.holder, "print('a=' .. Window.Size.X)");
     f.fake.w = 1024;
 
-    EXPECT_THAT(f.run("print('b=' .. Window.Width)"), testing::HasSubstr("b=1024"));
+    EXPECT_THAT(f.run("print('b=' .. Window.Size.X)"), testing::HasSubstr("b=1024"));
 }
 
 TEST(Window, WritesGoToBackend) {
     Fixture f;
 
     f.run(
-        "Window.Title = 'Hello' Window.Width = 1280 Window.Height = 720 "
-        "Window.X = 5 Window.Y = 6 Window.Resizable = false "
-        "Window.Mode = 'Fullscreen' Window.Visible = false"
+        "Window.Title = 'Hello' Window.Size = Vector2.new(1280, 720) "
+        "Window.Position = Vector2.new(5, -6) Window.Resizable = false "
+        "Window.Mode = Enum.WindowMode.Fullscreen Window.Visible = false"
     );
 
     EXPECT_EQ(f.fake.t, "Hello");
     EXPECT_EQ(f.fake.w, 1280);
     EXPECT_EQ(f.fake.h, 720);
     EXPECT_EQ(f.fake.px, 5);
-    EXPECT_EQ(f.fake.py, 6);
+    EXPECT_EQ(f.fake.py, -6);
     EXPECT_FALSE(f.fake.isResizable);
-    EXPECT_EQ(f.fake.m, "Fullscreen");
+    EXPECT_EQ(f.fake.m, WindowMode::Fullscreen);
     EXPECT_FALSE(f.fake.isVisible);
 }
 
@@ -272,24 +279,43 @@ TEST(Window, FpsLimitReadsAndWritesBackend) {
     EXPECT_THAT(f.run("print('f=' .. Window.FpsLimit)"), testing::HasSubstr("f=60"));
 
     f.run("Window.FpsLimit = 144");
-    EXPECT_EQ(f.fake.fps, 144);
+    EXPECT_EQ(f.fake.limit, 144);
 
     f.run("Window.FpsLimit = 0");
-    EXPECT_EQ(f.fake.fps, 0);
+    EXPECT_EQ(f.fake.limit, 0);
 }
 
-TEST(Window, NegativeFpsLimitIsScriptError) {
+TEST(Window, NegativeFpsLimitMeansUnlimited) {
     Fixture f;
 
-    EXPECT_THAT(f.error("Window.FpsLimit = -1"), testing::HasSubstr("0 or greater"));
-    EXPECT_EQ(f.fake.fps, 60);
+    f.run("Window.FpsLimit = -1");
+    EXPECT_EQ(f.fake.limit, -1);
+
+    f.run("Window.FpsLimit = -30");
+    EXPECT_EQ(f.fake.limit, -1);
 }
 
-TEST(Window, SizeChangesKeepTheOtherDimension) {
+TEST(Window, FractionsAreRounded) {
     Fixture f;
 
-    f.run("Window.Width = 900");
-    EXPECT_EQ(f.fake.w, 900);
+    f.run("Window.Size = Vector2.new(640.4, 480.6) Window.Position = Vector2.new(-3.6, 7.5)");
+    EXPECT_EQ(f.fake.w, 640);
+    EXPECT_EQ(f.fake.h, 481);
+    EXPECT_EQ(f.fake.px, -4);
+    EXPECT_EQ(f.fake.py, 8);
+    EXPECT_THAT(
+        f.run("print(Window.Size.X, Window.Size.Y, Window.Position.X)"),
+        testing::HasSubstr("640\t481\t-4")
+    );
+}
+
+TEST(Window, SizeAndPositionRoundTrip) {
+    Fixture f;
+
+    f.run("Window.Position = Window.Position Window.Size = Window.Size");
+    EXPECT_EQ(f.fake.px, 10);
+    EXPECT_EQ(f.fake.py, 20);
+    EXPECT_EQ(f.fake.w, 800);
     EXPECT_EQ(f.fake.h, 600);
 }
 
@@ -310,13 +336,31 @@ TEST(Window, ReadOnlyProperties) {
 TEST(Window, InvalidValuesAreScriptErrors) {
     Fixture f;
 
-    EXPECT_THAT(f.error("Window.Mode = 'Sideways'"), testing::HasSubstr("invalid window mode"));
-    EXPECT_THAT(f.error("Window.Width = 0"), testing::HasSubstr("greater than 0"));
-    EXPECT_THAT(f.error("Window.Height = -5"), testing::HasSubstr("greater than 0"));
-    EXPECT_THAT(f.error("Window.Width = 'wide'"), testing::HasSubstr("number expected"));
+    EXPECT_THAT(
+        f.error("Window.Mode = 'Fullscreen'"),
+        testing::HasSubstr("Enum.WindowMode expected, got string")
+    );
+    EXPECT_THAT(
+        f.error("Window.Mode = Enum.Theme.Dark"),
+        testing::HasSubstr("Enum.WindowMode expected, got Enum.Theme.Dark")
+    );
+    EXPECT_THAT(
+        f.error("Window.Mode = Enum.WindowMode.Sideways"),
+        testing::HasSubstr("not a valid member of Enum.WindowMode")
+    );
+    EXPECT_THAT(f.error("Window.Size = Vector2.new(0, 10)"), testing::HasSubstr("greater than 0"));
+    EXPECT_THAT(f.error("Window.Size = Vector2.new(10, -5)"), testing::HasSubstr("greater than 0"));
+    EXPECT_THAT(f.error("Window.Size = Vector2.new(0.4, 10)"), testing::HasSubstr("greater than 0"));
+    EXPECT_THAT(f.error("Window.Size = Vector2.new(0/0, 10)"), testing::HasSubstr("finite"));
+    EXPECT_THAT(f.error("Window.Size = Vector2.new(3e9, 10)"), testing::HasSubstr("in range"));
+    EXPECT_THAT(f.error("Window.Size = 800"), testing::HasSubstr("Vector2 expected"));
+    EXPECT_THAT(f.error("Window.Position = UDim2.fromOffset(1, 2)"), testing::HasSubstr("Vector2 expected"));
+    EXPECT_THAT(f.error("Window.Position = Vector2.new(math.huge, 0)"), testing::HasSubstr("finite"));
+    EXPECT_THAT(f.error("Window.MinSize = {}"), testing::HasSubstr("Vector2 expected"));
     EXPECT_THAT(f.error("Window.Title = {}"), testing::HasSubstr("string expected"));
-    EXPECT_EQ(f.fake.m, "Windowed");
+    EXPECT_EQ(f.fake.m, WindowMode::Windowed);
     EXPECT_EQ(f.fake.w, 800);
+    EXPECT_EQ(f.fake.px, 10);
 }
 
 TEST(Window, InvalidValueErrorCanBeCaught) {
@@ -371,21 +415,28 @@ TEST(Window, EventsReachScripts) {
     EXPECT_THAT(out, testing::HasSubstr("fc=false"));
 }
 
+TEST(Window, RenderEventCarriesDeltaTime) {
+    Fixture f;
+    f.run("Window.Render:Connect(function(dt) print('render=' .. dt) end)");
+    f.window.notifyRender(0.5);
+    EXPECT_THAT(Fixture::pump(), testing::HasSubstr("render=0.5"));
+}
+
 TEST(WindowInput, KeyEventsCarryNameAndRepeatFlag) {
     Fixture f;
     f.run(
-        "Window.KeyDown:Connect(function(k, r) print('kd=' .. k .. ',' .. tostring(r)) end) "
-        "Window.KeyUp:Connect(function(k) print('ku=' .. k) end)"
+        "Window.KeyDown:Connect(function(k, r) print('kd=' .. k.Name .. ',' .. tostring(r)) end) "
+        "Window.KeyUp:Connect(function(k) print('ku=' .. k.Name, k == Enum.Key.A) end)"
     );
 
-    f.window.notifyKeyDown("A", false);
-    f.window.notifyKeyDown("A", true);
-    f.window.notifyKeyUp("A");
+    f.window.notifyKeyDown(input::keyboard::A, false);
+    f.window.notifyKeyDown(input::keyboard::A, true);
+    f.window.notifyKeyUp(input::keyboard::A);
 
     std::string out = Fixture::pump();
     EXPECT_THAT(out, testing::HasSubstr("kd=A,false"));
     EXPECT_THAT(out, testing::HasSubstr("kd=A,true"));
-    EXPECT_THAT(out, testing::HasSubstr("ku=A"));
+    EXPECT_THAT(out, testing::HasSubstr("ku=A\ttrue"));
 }
 
 TEST(WindowInput, TextInputEventCarriesUtf8) {
@@ -410,15 +461,15 @@ TEST(WindowInput, MouseEventsCarryPositionsAndButtons) {
 
     f.window.notifyMouseEntered();
     f.window.notifyMouseMoved(10, 20, 1, -2);
-    f.window.notifyMouseDown("Left", 10, 20);
-    f.window.notifyMouseUp("Right", 11, 21);
+    f.window.notifyMouseDown(input::mouseButton::Left, 10, 20);
+    f.window.notifyMouseUp(input::mouseButton::Right, 11, 21);
     f.window.notifyMouseWheel(0, 3);
     f.window.notifyMouseLeft();
 
     std::string out = Fixture::pump();
     EXPECT_THAT(out, testing::HasSubstr("mm=10,20,1,-2"));
-    EXPECT_THAT(out, testing::HasSubstr("md=Left,10,20"));
-    EXPECT_THAT(out, testing::HasSubstr("mu=Right,11,21"));
+    EXPECT_THAT(out, testing::HasSubstr("md=Enum.MouseButton.Left,10,20"));
+    EXPECT_THAT(out, testing::HasSubstr("mu=Enum.MouseButton.Right,11,21"));
     EXPECT_THAT(out, testing::HasSubstr("mw=0,3"));
     EXPECT_THAT(out, testing::HasSubstr("enter"));
     EXPECT_THAT(out, testing::HasSubstr("leave"));
@@ -426,13 +477,14 @@ TEST(WindowInput, MouseEventsCarryPositionsAndButtons) {
 
 TEST(WindowInput, PollingReadsBackend) {
     Fixture f;
-    f.fake.keysDown = {"W", "LeftShift"};
-    f.fake.buttonsDown = {"Middle"};
+    f.fake.keysDown = {input::keyboard::W, input::keyboard::LeftShift};
+    f.fake.buttonsDown = {input::mouseButton::Middle};
 
     std::string out = f.run(
-        "print(Window:IsKeyDown('W'), Window:IsKeyDown('S'), "
-        "Window:IsKeyDown('LeftShift'))"
-        "print(Window:IsMouseDown('Left'), Window:IsMouseDown('Middle'))"
+        "print(Window:IsKeyDown(Enum.Key.W), Window:IsKeyDown(Enum.Key.S), "
+        "Window:IsKeyDown(Enum.Key.LeftShift))"
+        "print(Window:IsMouseDown(Enum.MouseButton.Left), "
+        "Window:IsMouseDown(Enum.MouseButton.Middle))"
         "print(Window.MouseX, Window.MouseY, Window.MouseInside)"
     );
     EXPECT_THAT(out, testing::HasSubstr("true\tfalse\ttrue"));
@@ -440,17 +492,22 @@ TEST(WindowInput, PollingReadsBackend) {
     EXPECT_THAT(out, testing::HasSubstr("12.5\t30\ttrue"));
 }
 
-TEST(WindowInput, UnknownNamesAreScriptErrors) {
+TEST(WindowInput, WrongArgumentsAreScriptErrors) {
     Fixture f;
-    EXPECT_THAT(f.error("Window:IsKeyDown('Bogus')"), testing::HasSubstr("unknown key"));
-    EXPECT_THAT(f.error("Window:IsMouseDown('Bogus')"), testing::HasSubstr("unknown mouse button"));
-    EXPECT_THAT(f.error("Window:IsKeyDown({})"), testing::HasSubstr("string"));
+    EXPECT_THAT(f.error("Window:IsKeyDown(Enum.Key.Bogus)"), testing::HasSubstr("not a valid member of Enum.Key"));
+    EXPECT_THAT(f.error("Window:IsKeyDown('W')"), testing::HasSubstr("Enum.Key expected, got string"));
+    EXPECT_THAT(
+        f.error("Window:IsMouseDown(Enum.Key.A)"),
+        testing::HasSubstr("Enum.MouseButton expected, got Enum.Key.A")
+    );
+    EXPECT_THAT(f.error("Window:IsKeyDown({})"), testing::HasSubstr("Enum.Key expected, got table"));
 }
 
 TEST(WindowInput, MousePositionIsReadOnly) {
     Fixture f;
     EXPECT_THAT(f.error("Window.MouseX = 1"), testing::HasSubstr("read-only"));
     EXPECT_THAT(f.error("Window.MouseInside = true"), testing::HasSubstr("read-only"));
+    EXPECT_THAT(f.error("Window.Fps = 1"), testing::HasSubstr("read-only"));
 }
 
 TEST(WindowInput, ModesWriteToBackend) {
@@ -470,7 +527,7 @@ TEST(WindowInput, ModesNeedDefaultLevelToWrite) {
     Fixture low(luau::SecurityType::eUntrusted);
     EXPECT_THAT(low.error("Window.CursorVisible = false"), testing::HasSubstr("Cannot write"));
     EXPECT_TRUE(low.fake.cursor);
-    EXPECT_THAT(low.run("print(Window:IsKeyDown('A'))"), testing::HasSubstr("false"));
+    EXPECT_THAT(low.run("print(Window:IsKeyDown(Enum.Key.A))"), testing::HasSubstr("false"));
 }
 
 TEST(Window, CloseWithoutHandlerClosesImmediately) {
@@ -877,6 +934,7 @@ namespace {
             fake.t = s.title;
             fake.w = s.width;
             fake.h = s.height;
+            fake.isVisible = s.visible;
         }
     };
 
@@ -895,7 +953,7 @@ namespace {
 
             luau::global::registerDefaultFunctions(*main);
             luau::library::registerDefaultLibraries(*main);
-            WindowObject::registerLibrary(*main);
+            luau::object::registerInstanceLibrary(*main);
             luau::sandbox(main);
 
             holder.emplace(main);
@@ -917,24 +975,33 @@ namespace {
     };
 }
 
-TEST(WindowNew, DotAndColonCreateWindowsWithSpec) {
+TEST(WindowNew, InstanceNewCreatesWindowsWithSpec) {
     MultiFixture f;
     f.run(R"(
-        local a = Window.new("A", 320, 240)
-        local b = Window:new()
-        print(a.Title, a.Width, a.Height, b.Title, b.Width, b.Height)
+        local a = Instance.new("Window", {
+            Title = "A", Size = Vector2.new(320, 240.5), Visible = false,
+        })
+        local b = Instance.new("Window")
+        print(a.Title, a.Size.X, b.Title, b.Size.Y)
     )");
     ASSERT_EQ(f.spawned.size(), 2u);
-    EXPECT_EQ(f.spawned.front().fake.t, "A");
+    Spawned& a = f.spawned.front();
+    EXPECT_EQ(a.fake.t, "A");
+    EXPECT_EQ(a.fake.w, 320);
+    EXPECT_EQ(a.fake.h, 241);
+    EXPECT_FALSE(a.fake.isVisible);
+    EXPECT_TRUE(a.fake.calls.empty());
     EXPECT_EQ(f.spawned.back().fake.t, "Window");
     EXPECT_EQ(f.spawned.back().fake.w, 800);
+    EXPECT_EQ(f.spawned.back().fake.h, 600);
+    EXPECT_TRUE(f.spawned.back().fake.isVisible);
 }
 
 TEST(WindowNew, CreatedWindowsAreIndependent) {
     MultiFixture f;
     f.run(R"(
-        local a = Window.new("A")
-        local b = Window.new("B")
+        local a = Instance.new("Window", { Title = "A" })
+        local b = Instance.new("Window", { Title = "B" })
         a.Title = "A2"
         a.Resized:Connect(function(w, h) print("a", w, h) end)
         b.Resized:Connect(function(w, h) print("b", w, h) end)
@@ -951,10 +1018,24 @@ TEST(WindowNew, CreatedWindowsAreIndependent) {
     );
 }
 
-TEST(WindowNew, InvalidSizeIsScriptError) {
+TEST(WindowNew, InvalidCreationPropsCreateNothing) {
     MultiFixture f;
-    EXPECT_THROW(f.run("Window.new('x', 0, 10)"), std::runtime_error);
-    EXPECT_THROW(f.run("Window.new('x', 10, -1)"), std::runtime_error);
+    for (const char* size :
+         {"Vector2.new(0, 10)",
+          "Vector2.new(10, -1)",
+          "Vector2.new(0/0, 10)",
+          "UDim2.fromOffset(10, 10)",
+          "320"})
+        EXPECT_THROW(
+            f.run(std::format("Instance.new('Window', {{ Size = {} }})", size)),
+            std::runtime_error
+        );
+    EXPECT_THROW(
+        f.run("Instance.new('Window', { Title = 5 })"), std::runtime_error
+    );
+    EXPECT_THROW(
+        f.run("Instance.new('Window', { Visible = 'no' })"), std::runtime_error
+    );
     EXPECT_TRUE(f.spawned.empty());
 }
 
@@ -963,30 +1044,23 @@ TEST(WindowNew, FactoryFailureIsScriptError) {
     WindowObject::setFactory([](const WindowObject::Spec&) -> WindowObject& {
         throw std::runtime_error("no gpu");
     });
-    EXPECT_THROW(f.run("Window.new()"), std::runtime_error);
+    EXPECT_THROW(f.run("Instance.new('Window')"), std::runtime_error);
 }
 
 TEST(WindowNew, WithoutFactoryIsScriptError) {
     MultiFixture f;
     WindowObject::setFactory({});
-    EXPECT_THROW(f.run("Window.new()"), std::runtime_error);
+    EXPECT_THROW(f.run("Instance.new('Window')"), std::runtime_error);
 }
 
-TEST(WindowNew, CreatedWindowsHaveNoNew) {
+TEST(WindowNew, WindowGlobalIsGone) {
     MultiFixture f;
-    EXPECT_THROW(
-        f.run("local a = Window.new() ; a.new()"), std::runtime_error
-    );
-}
-
-TEST(WindowNew, WindowTableIsReadOnly) {
-    MultiFixture f;
-    EXPECT_THROW(f.run("Window.new = nil"), std::runtime_error);
+    EXPECT_THAT(f.run("print(Window == nil)"), testing::HasSubstr("true"));
 }
 
 TEST(WindowNew, CreatingNeedsDefaultLevel) {
     MultiFixture f(luau::SecurityType::eUntrusted);
-    EXPECT_THROW(f.run("Window.new()"), std::runtime_error);
+    EXPECT_THROW(f.run("Instance.new('Window')"), std::runtime_error);
     EXPECT_TRUE(f.spawned.empty());
 }
 
@@ -1133,21 +1207,21 @@ TEST(WindowMenu, NeedsDefaultLevel) {
 TEST(WindowMenu, MenuBarHeightAndKindComeFromTheBackend) {
     Fixture f;
     std::string out = f.run("print(Window.MenuBarHeight, Window.MenuBarKind)");
-    EXPECT_THAT(out, testing::HasSubstr("0\tNative"));
+    EXPECT_THAT(out, testing::HasSubstr("0\tEnum.MenuBarKind.Native"));
 
     f.fake.barHeight = 26;
-    f.fake.barKind = "Virtual";
-    out = f.run("print(Window.MenuBarHeight, Window.MenuBarKind)");
-    EXPECT_THAT(out, testing::HasSubstr("26\tVirtual"));
+    f.fake.barKind = MenuBarKind::Virtual;
+    out = f.run("print(Window.MenuBarHeight, Window.MenuBarKind == Enum.MenuBarKind.Virtual)");
+    EXPECT_THAT(out, testing::HasSubstr("26\ttrue"));
 
-    f.fake.barKind = "None";
-    EXPECT_THAT(f.run("print(Window.MenuBarKind)"), testing::HasSubstr("None"));
+    f.fake.barKind = MenuBarKind::None;
+    EXPECT_THAT(f.run("print(Window.MenuBarKind.Name)"), testing::HasSubstr("None"));
 }
 
 TEST(WindowMenu, MenuBarHeightAndKindAreReadOnly) {
     Fixture f;
     EXPECT_THAT(f.error("Window.MenuBarHeight = 10"), testing::HasSubstr("read-only"));
-    EXPECT_THAT(f.error("Window.MenuBarKind = 'Native'"), testing::HasSubstr("read-only"));
+    EXPECT_THAT(f.error("Window.MenuBarKind = Enum.MenuBarKind.Native"), testing::HasSubstr("read-only"));
 }
 
 TEST(WindowMenu, WindowWithoutAMenuHasNoneSetAndCanReadTheBarProps) {
@@ -1196,24 +1270,28 @@ TEST(WindowInfo, DensityDisplayAndMaximizedAreReadOnly) {
 
 TEST(WindowAttributes, AlwaysOnTopOpacityAndMinSizeWriteThrough) {
     Fixture f;
-    f.run("Window.AlwaysOnTop = true Window.Opacity = 0.5 Window.MinWidth = 200 Window.MinHeight = 100");
+    f.run("Window.AlwaysOnTop = true Window.Opacity = 0.5 Window.MinSize = Vector2.new(200, 100)");
     EXPECT_TRUE(f.fake.onTop);
     EXPECT_FLOAT_EQ(f.fake.alpha, 0.5f);
     EXPECT_EQ(f.fake.minW, 200);
     EXPECT_EQ(f.fake.minH, 100);
 
     EXPECT_THAT(
-        f.run("print(Window.AlwaysOnTop, Window.Opacity, Window.MinWidth, Window.MinHeight)"),
+        f.run("print(Window.AlwaysOnTop, Window.Opacity, Window.MinSize.X, Window.MinSize.Y)"),
         testing::HasSubstr("true\t0.5\t200\t100")
     );
+
+    f.run("Window.MinSize = Vector2.new(0, 0)");
+    EXPECT_EQ(f.fake.minW, 0);
+    EXPECT_EQ(f.fake.minH, 0);
 }
 
 TEST(WindowAttributes, RejectsOutOfRangeValues) {
     Fixture f;
     EXPECT_THAT(f.error("Window.Opacity = 1.5"), testing::HasSubstr("between 0 and 1"));
     EXPECT_THAT(f.error("Window.Opacity = -0.1"), testing::HasSubstr("between 0 and 1"));
-    EXPECT_THAT(f.error("Window.MinWidth = -1"), testing::HasSubstr("MinWidth"));
-    EXPECT_THAT(f.error("Window.MinHeight = -1"), testing::HasSubstr("MinHeight"));
+    EXPECT_THAT(f.error("Window.MinSize = Vector2.new(-1, 0)"), testing::HasSubstr("MinSize"));
+    EXPECT_THAT(f.error("Window.MinSize = Vector2.new(0, -1)"), testing::HasSubstr("MinSize"));
 }
 
 TEST(WindowAttributes, WritesNeedDefaultLevel) {
@@ -1251,13 +1329,13 @@ TEST(WindowMenuQuery, UnknownIdOrNoMenuIsNil) {
 TEST(WindowEvents, KeyEventsCarryModifiers) {
     Fixture f;
     f.run(R"(
-        Window.KeyDown:Connect(function(k, rep, mods) print('kd=' .. k .. ',' .. tostring(rep) .. ',' .. mods) end)
-        Window.KeyUp:Connect(function(k, mods) print('ku=' .. k .. ',' .. mods) end)
+        Window.KeyDown:Connect(function(k, rep, mods) print('kd=' .. k.Name .. ',' .. tostring(rep) .. ',' .. mods) end)
+        Window.KeyUp:Connect(function(k, mods) print('ku=' .. k.Name .. ',' .. mods) end)
     )");
 
-    f.window.notifyKeyDown("S", false, "Ctrl+Shift");
-    f.window.notifyKeyDown("A", false);
-    f.window.notifyKeyUp("S", "Ctrl");
+    f.window.notifyKeyDown(input::keyboard::S, false, "Ctrl+Shift");
+    f.window.notifyKeyDown(input::keyboard::A, false);
+    f.window.notifyKeyUp(input::keyboard::S, "Ctrl");
 
     std::string out = Fixture::pump();
     EXPECT_THAT(out, testing::HasSubstr("kd=S,false,Ctrl+Shift"));
@@ -1278,9 +1356,9 @@ TEST(WindowInfo, ReadingAClosedWindowIsACatchableScriptError) {
     f.fake.gone = true;
 
     EXPECT_THAT(f.error("print(Window.Title)"), testing::HasSubstr("window has been closed"));
-    EXPECT_THAT(f.error("Window.Width = 5"), testing::HasSubstr("window has been closed"));
+    EXPECT_THAT(f.error("Window.Size = Vector2.new(5, 5)"), testing::HasSubstr("window has been closed"));
     EXPECT_THAT(
-        f.run("print('ok=' .. tostring(pcall(function() return Window.Height end)))"),
+        f.run("print('ok=' .. tostring(pcall(function() return Window.Size end)))"),
         testing::HasSubstr("ok=false")
     );
     EXPECT_THAT(f.run("print(Window.IsClosed)"), testing::HasSubstr("true"));

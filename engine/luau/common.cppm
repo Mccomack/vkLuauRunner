@@ -12,6 +12,7 @@ module;
 export module luau:common;
 export import :object._enum;
 import property;
+import ui;
 import logger;
 import vfs;
 
@@ -72,7 +73,8 @@ namespace luau {
         prop<float>,
         prop<double>,
         prop<bool>,
-        prop<EnumItem> >;
+        prop<EnumItem>,
+        prop<ui::Vec2> >;
 
     struct libRegInfo {
         std::string_view name;
@@ -98,8 +100,6 @@ namespace luau {
         std::vector<anyProp> properties;
         std::vector<eventProp> events;
     };
-
-    std::vector<objRegInfo*>& getDefaultObjects();
 
     // State 수명 복사본. 같은 내용이면 같은 포인터, 없으면 nullptr
     environmentContext* internContext(lua_State* L);
@@ -143,11 +143,6 @@ namespace luau {
     export void registerObject(lua_State* L, const objRegInfo& objInfo);
     // 전역 등록 없이 userdata만 스택 맨 위에 올림. 수명 조건은 같음
     export void pushObject(lua_State* L, const objRegInfo& objInfo);
-}
-
-std::vector<luau::objRegInfo*>& luau::getDefaultObjects() {
-    static std::vector<objRegInfo*> defaultObjects;
-    return defaultObjects;
 }
 
 namespace {
@@ -469,8 +464,8 @@ namespace {
 
 luau::environmentContext* luau::internContext(lua_State* L) {
     auto* cur = static_cast<environmentContext*>(lua_getthreaddata(L));
-    if (!cur)
-        return nullptr;
+    if (!cur || !lua_checkstack(L, 3))
+        return cur;
 
     lua_getfield(L, LUA_REGISTRYINDEX, kContextPoolKey);
     if (lua_isnil(L, -1)) {

@@ -40,7 +40,7 @@ namespace {
             state = std::make_unique<luau::State>(luau::SecurityType::eDefault);
             luau::global::registerDefaultFunctions(**state);
             luau::registerEnum(**state);
-            luau::registerObject(**state, object->info());
+            luau::object::addService(**state, object->info());
             luau::sandbox(*state);
         }
 
@@ -80,7 +80,9 @@ namespace {
             luau::Environment env(*state);
             luau::sandbox(env);
             testing::internal::CaptureStdout();
-            luau::run::runLuau(*env, src);
+            luau::run::runLuau(
+                *env, "local Gamepad = engine:GetService('Gamepad') " + src
+            );
             return testing::internal::GetCapturedStdout();
         }
 

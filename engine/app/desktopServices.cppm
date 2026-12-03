@@ -66,7 +66,7 @@ export class DesktopServices {
     DesktopServices& operator=(const DesktopServices&) = delete;
 
     void install(lua_State* L) {
-        luau::registerObject(L, notification.info());
+        luau::object::addService(L, notification.info());
         luau::object::TrayObject::registerLibrary(L);
         luau::object::TrayObject::setFactory([this](const auto& spec) -> auto& {
             return createTray(spec);

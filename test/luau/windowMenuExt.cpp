@@ -3,6 +3,7 @@
 import std;
 import luau;
 import menumodel;
+import input;
 
 using namespace std::chrono_literals;
 using luau::object::LuauWindow;
@@ -26,8 +27,10 @@ namespace {
         void setPosition(int, int) override {}
         bool resizable() const override { return true; }
         void setResizable(bool) override {}
-        std::string mode() const override { return "Windowed"; }
-        void setMode(const std::string&) override {}
+        luau::object::WindowMode mode() const override {
+            return luau::object::WindowMode::Windowed;
+        }
+        void setMode(luau::object::WindowMode) override {}
         bool visible() const override { return true; }
         void setVisible(bool) override {}
         bool minimized() const override { return false; }
@@ -37,13 +40,18 @@ namespace {
         void minimize() override {}
         void focus() override {}
         int fpsLimit() const override { return 60; }
+        int fps() const override { return 0; }
         void setFpsLimit(int) override {}
-        bool keyDown(const std::string&) const override { return false; }
-        bool mouseButtonDown(const std::string&) const override { return false; }
+        bool keyDown(input::keyboard) const override { return false; }
+        bool mouseButtonDown(input::mouseButton) const override {
+            return false;
+        }
         std::pair<float, float> mousePosition() const override { return mouse; }
         bool mouseInside() const override { return true; }
         float menuBarHeight() const override { return 0; }
-        std::string menuBarKind() const override { return "Native"; }
+        luau::object::MenuBarKind menuBarKind() const override {
+            return luau::object::MenuBarKind::Native;
+        }
         void setMenu(const menu::Menu& m) override { menuSet = m; }
         void clearMenu() override { menuSet.reset(); }
         void updateMenuItem(
@@ -76,6 +84,7 @@ namespace {
         void setOpacity(float) override {}
         std::pair<int, int> minSize() const override { return {0, 0}; }
         void setMinSize(int, int) override {}
+        std::optional<menu::Menu> menu() const override { return menuSet; }
         std::optional<menu::Item> menuItem(const std::string& id) const override {
             const menu::Item* item = menuSet ? menu::find(*menuSet, id) : nullptr;
             if (!item)
@@ -104,6 +113,7 @@ namespace {
             : main(level) {
             luau::global::registerDefaultFunctions(*main);
             luau::library::registerDefaultLibraries(*main);
+            luau::object::registerValueTypes(*main);
             luau::registerObject(*main, window.info());
             luau::sandbox(main);
         }
@@ -225,7 +235,7 @@ TEST(WindowContextMenu, ParsesItemsUnderARootAndUsesTheGivenPoint) {
                 { Id = "left", Title = "Left", Radio = true, Group = "a", Checked = true },
                 { Id = "right", Title = "Right", Radio = true, Group = "a" },
             }},
-        }, 120, 45.5)
+        }, Vector2.new(120, 45.5))
     )");
 
     ASSERT_TRUE(f.fake.contextShown);
@@ -250,21 +260,23 @@ TEST(WindowContextMenu, WithoutAPointItOpensAtTheMouse) {
 TEST(WindowContextMenu, IdsAreIndependentOfTheMenuBar) {
     Fixture f;
     f.run(kRadioMenu);
-    EXPECT_NO_THROW(f.run("Window:ShowContextMenu({ { Id = 'small', Title = 'Small' } }, 0, 0)"));
+    EXPECT_NO_THROW(f.run("Window:ShowContextMenu({ { Id = 'small', Title = 'Small' } }, Vector2.new())"));
 }
 
 TEST(WindowContextMenu, BadInputIsAScriptError) {
     Fixture f;
     EXPECT_THAT(f.error("Window:ShowContextMenu(5)"), testing::HasSubstr("table"));
-    EXPECT_THAT(f.error("Window:ShowContextMenu({ { Title = 'A' } }, 0, 0)"), testing::HasSubstr("needs an Id"));
-    EXPECT_THAT(f.error("Window:ShowContextMenu({ 5 }, 0, 0)"), testing::HasSubstr("items[1] must be a table"));
+    EXPECT_THAT(f.error("Window:ShowContextMenu({ { Title = 'A' } }, Vector2.new())"), testing::HasSubstr("needs an Id"));
+    EXPECT_THAT(f.error("Window:ShowContextMenu({ 5 }, Vector2.new())"), testing::HasSubstr("items[1] must be a table"));
     EXPECT_THAT(
-        f.error("Window:ShowContextMenu({ { Id = 'a', Title = 'A' }, { Id = 'a', Title = 'B' } }, 0, 0)"),
+        f.error("Window:ShowContextMenu({ { Id = 'a', Title = 'A' }, { Id = 'a', Title = 'B' } }, Vector2.new())"),
         testing::HasSubstr("duplicate")
     );
-    EXPECT_THAT(f.error("Window:ShowContextMenu({}, 'x', 0)"), testing::HasSubstr("number"));
-    EXPECT_THAT(f.error("Window:ShowContextMenu({}, 0)"), testing::HasSubstr("number"));
-    EXPECT_THAT(f.error("Window:ShowContextMenu({}, 0/0, 0)"), testing::HasSubstr("finite"));
+    EXPECT_THAT(f.error("Window:ShowContextMenu({}, 'x')"), testing::HasSubstr("Vector2 expected"));
+    EXPECT_THAT(f.error("Window:ShowContextMenu({}, 0, 0)"), testing::HasSubstr("Vector2 expected"));
+    EXPECT_THAT(f.error("Window:ShowContextMenu({}, UDim2.new())"), testing::HasSubstr("Vector2 expected"));
+    EXPECT_THAT(f.error("Window:ShowContextMenu({}, Vector2.new(0/0, 0))"), testing::HasSubstr("finite"));
+    EXPECT_THAT(f.error("Window:ShowContextMenu({}, Vector2.new(math.huge, 0))"), testing::HasSubstr("finite"));
     EXPECT_FALSE(f.fake.contextShown);
 }
 
@@ -272,7 +284,7 @@ TEST(WindowContextMenu, UnsupportedBackendIsAScriptError) {
     Fixture f;
     f.fake.popupsSupported = false;
     EXPECT_THAT(
-        f.error("Window:ShowContextMenu({ { Id = 'a', Title = 'A' } }, 0, 0)"),
+        f.error("Window:ShowContextMenu({ { Id = 'a', Title = 'A' } }, Vector2.new())"),
         testing::HasSubstr("not supported")
     );
 }
@@ -280,7 +292,7 @@ TEST(WindowContextMenu, UnsupportedBackendIsAScriptError) {
 TEST(WindowContextMenu, NeedsDefaultLevel) {
     Fixture low(luau::SecurityType::eUntrusted);
     EXPECT_THAT(
-        low.error("Window:ShowContextMenu({ { Id = 'a', Title = 'A' } }, 0, 0)"),
+        low.error("Window:ShowContextMenu({ { Id = 'a', Title = 'A' } }, Vector2.new())"),
         testing::HasSubstr("Cannot access")
     );
     EXPECT_FALSE(low.fake.contextShown);
