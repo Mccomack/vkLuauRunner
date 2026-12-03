@@ -7,11 +7,12 @@ import osinfo;
 namespace {
     std::string run(
         const std::string& src,
-        std::string_view osName,
+        os::OS osName,
         luau::SecurityType level = luau::SecurityType::eDefault
     ) {
         luau::State main(level);
         luau::global::registerDefaultFunctions(*main);
+        luau::registerEnum(*main);
         luau::library::registerPlatform(*main, osName);
         luau::sandbox(main);
         luau::Environment env(main);
@@ -28,40 +29,42 @@ namespace {
     }
 }
 
-TEST(Platform, ReportsTheGivenOsName) {
-    for (std::string_view name : {"Windows", "macOS", "Linux", "Unknown"})
+TEST(Platform, ReportsTheGivenOs) {
+    for (os::OS o : {os::Windows, os::macOS, os::Linux, os::Unknown})
         EXPECT_THAT(
-            run("print(Platform.OS)", name), testing::HasSubstr(std::string(name))
+            run("print(Platform.OS)", o),
+            testing::HasSubstr("Enum.OS." + std::string(os::OSname[o]))
         );
 }
 
-TEST(Platform, IsAStringSoScriptsCanBranchOnIt) {
+TEST(Platform, IsAnEnumItemSoScriptsCanBranchOnIt) {
     EXPECT_THAT(
-        run("print(type(Platform.OS), Platform.OS == 'Linux')", "Linux"),
-        testing::HasSubstr("string\ttrue")
+        run("print(typeof(Platform.OS), Platform.OS == Enum.OS.Linux)", os::Linux),
+        testing::HasSubstr("EnumItem\ttrue")
     );
     EXPECT_THAT(
-        run("print(Platform.OS == 'Linux')", "macOS"), testing::HasSubstr("false")
+        run("print(Platform.OS == Enum.OS.Linux, Platform.OS == 'macOS')", os::macOS),
+        testing::HasSubstr("false\tfalse")
     );
 }
 
 TEST(Platform, IsReadOnly) {
-    EXPECT_THROW(run("Platform.OS = 'Linux'", "macOS"), std::runtime_error);
-    EXPECT_THROW(run("Platform.Other = 1", "macOS"), std::runtime_error);
+    EXPECT_THROW(run("Platform.OS = Enum.OS.Linux", os::macOS), std::runtime_error);
+    EXPECT_THROW(run("Platform.Other = 1", os::macOS), std::runtime_error);
 }
 
 TEST(Platform, ReassigningTheGlobalOnlyShadowsItInThatScript) {
     // 스크립트마다 전역 테이블이 따로라 대입해도 공유 Platform은 그대로
     EXPECT_THAT(
-        run("Platform = {OS = 'Fake'} print(Platform.OS)", "Linux"),
+        run("Platform = {OS = 'Fake'} print(Platform.OS)", os::Linux),
         testing::HasSubstr("Fake")
     );
-    EXPECT_THAT(run("print(Platform.OS)", "Linux"), testing::HasSubstr("Linux"));
+    EXPECT_THAT(run("print(Platform.OS)", os::Linux), testing::HasSubstr("Enum.OS.Linux"));
 }
 
 TEST(Platform, ReadableAtTheLowestSecurityLevel) {
     EXPECT_THAT(
-        run("print(Platform.OS)", "Windows", luau::SecurityType::eNone),
+        run("print(Platform.OS)", os::Windows, luau::SecurityType::eNone),
         testing::HasSubstr("Windows")
     );
 }
@@ -78,13 +81,13 @@ TEST(Platform, DefaultLibrariesUseTheHostOs) {
     luau::run::runLuau(*env, "print(Platform.OS)");
     std::string out = testing::internal::GetCapturedStdout();
 
-    EXPECT_THAT(out, testing::HasSubstr(std::string(os::name)));
+    EXPECT_THAT(out, testing::HasSubstr("Enum.OS." + std::string(os::name)));
     EXPECT_NE(os::name, "Unknown");
 }
 
 TEST(Platform, UnaffectedByLuauOsLibrary) {
     EXPECT_THAT(
-        run("print(type(os.time()), Platform.OS)", "Linux"),
-        testing::HasSubstr("number\tLinux")
+        run("print(type(os.time()), Platform.OS)", os::Linux),
+        testing::HasSubstr("number\tEnum.OS.Linux")
     );
 }

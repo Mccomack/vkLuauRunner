@@ -14,24 +14,6 @@ export class LuauGamepadImpl : public luau::object::LuauGamepad {
     input::gamepads state;
     std::map<SDL_JoystickID, SDL_Gamepad*> opened;
 
-    static input::gamepadButton button(const std::string& name) {
-        auto b = input::gamepadButtonFromName(name);
-        if (!b)
-            throw std::invalid_argument(
-                std::format("unknown gamepad button '{}'", name)
-            );
-        return *b;
-    }
-
-    static input::gamepadAxis axisOf(const std::string& name) {
-        auto a = input::gamepadAxisFromName(name);
-        if (!a)
-            throw std::invalid_argument(
-                std::format("unknown gamepad axis '{}'", name)
-            );
-        return *a;
-    }
-
     void close(SDL_JoystickID id) {
         auto it = opened.find(id);
         if (it == opened.end())
@@ -67,7 +49,7 @@ export class LuauGamepadImpl : public luau::object::LuauGamepad {
             opened[id] = pad;
             const char* name = SDL_GetGamepadName(pad);
             std::string n = name ? name : "";
-            state.add(id, n, std::string(input::gamepadTypeName(SDL_GetGamepadType(pad))));
+            state.add(id, n, input::gamepadTypeFromSDL(SDL_GetGamepadType(pad)));
             sink.notifyConnected(static_cast<int>(id), n);
             return;
         }
@@ -84,14 +66,10 @@ export class LuauGamepadImpl : public luau::object::LuauGamepad {
                 sink.notifyDisconnected(id);
                 break;
             case Kind::Button:
-                sink.notifyButton(
-                    id, input::gamepadButtonName(change->button), change->down
-                );
+                sink.notifyButton(id, change->button, change->down);
                 break;
             case Kind::Axis:
-                sink.notifyAxisMoved(
-                    id, input::gamepadAxisName(change->axis), change->value
-                );
+                sink.notifyAxisMoved(id, change->axis, change->value);
                 break;
         }
     }
@@ -103,13 +81,11 @@ export class LuauGamepadImpl : public luau::object::LuauGamepad {
         return out;
     }
 
-    bool buttonDown(int id, const std::string& name) const override {
-        auto b = button(name);
+    bool buttonDown(int id, input::gamepadButton b) const override {
         return id > 0 && state.isDown(static_cast<SDL_JoystickID>(id), b);
     }
 
-    float axis(int id, const std::string& name) const override {
-        auto a = axisOf(name);
+    float axis(int id, input::gamepadAxis a) const override {
         return id > 0 ? state.axis(static_cast<SDL_JoystickID>(id), a) : 0.0f;
     }
 

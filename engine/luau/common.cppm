@@ -10,6 +10,7 @@ module;
     X(eEngineScript)
 
 export module luau:common;
+export import :object._enum;
 import property;
 import logger;
 import vfs;
@@ -70,7 +71,8 @@ namespace luau {
         prop<long long>,
         prop<float>,
         prop<double>,
-        prop<bool> >;
+        prop<bool>,
+        prop<EnumItem> >;
 
     struct libRegInfo {
         std::string_view name;

@@ -33,6 +33,13 @@ export namespace luau {
     void pushArg(lua_State* L, T v) {
         lua_pushnumber(L, static_cast<double>(v));
     }
+    inline void pushArg(lua_State* L, EnumItem v) {
+        pushEnumItem(L, v);
+    }
+    template <MappedEnum E>
+    void pushArg(lua_State* L, E v) {
+        pushEnum(L, v);
+    }
 
     // State 닫기 전 호출: 핸들러 제거. 함수 ref는 해제 안 함
     void releaseEventsFor(lua_State* main);

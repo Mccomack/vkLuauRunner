@@ -60,6 +60,8 @@ namespace {
     void pushValue(lua_State* L, const T& v) {
         if constexpr (std::is_same_v<T, std::string>)
             lua_pushlstring(L, v.data(), v.size());
+        else if constexpr (std::is_same_v<T, luau::EnumItem>)
+            luau::pushEnumItem(L, v);
         else if constexpr (std::is_same_v<T, bool>)
             lua_pushboolean(L, v);
         else
@@ -180,7 +182,11 @@ namespace {
                 luaL_error(L, "property '%s' is not bound", k);
 
             using T = std::remove_cvref_t<decltype(p.value->rawGet())>;
-            *p.value = checkValue<T>(L, 3);
+            // 기대 타입은 초기값의 타입
+            if constexpr (std::is_same_v<T, luau::EnumItem>)
+                *p.value = luau::checkEnumItem(L, 3, p.value->rawGet().type);
+            else
+                *p.value = checkValue<T>(L, 3);
         });
         if (isProp)
             return 0;

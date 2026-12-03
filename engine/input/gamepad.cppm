@@ -38,6 +38,20 @@ module;
     X(LeftTrigger, SDL_GAMEPAD_AXIS_LEFT_TRIGGER)      \
     X(RightTrigger, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)
 
+#define GAMEPAD_TYPES                                                  \
+    X(Standard, SDL_GAMEPAD_TYPE_STANDARD)                             \
+    X(Xbox360, SDL_GAMEPAD_TYPE_XBOX360)                               \
+    X(XboxOne, SDL_GAMEPAD_TYPE_XBOXONE)                               \
+    X(PS3, SDL_GAMEPAD_TYPE_PS3)                                       \
+    X(PS4, SDL_GAMEPAD_TYPE_PS4)                                       \
+    X(PS5, SDL_GAMEPAD_TYPE_PS5)                                       \
+    X(SwitchPro, SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO)                 \
+    X(JoyConLeft, SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT)        \
+    X(JoyConRight, SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT)      \
+    X(JoyConPair, SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR)        \
+    X(GameCube, SDL_GAMEPAD_TYPE_GAMECUBE)                             \
+    X(Steam, SDL_GAMEPAD_TYPE_STEAM)
+
 export module input:gamepad;
 
 import std;
@@ -46,6 +60,7 @@ export namespace input {
 #define X(name, sdl) name,
     enum class gamepadButton { GAMEPAD_BUTTONS Count };
     enum class gamepadAxis { GAMEPAD_AXES Count };
+    enum class gamepadType { GAMEPAD_TYPES Unknown };
 #undef X
 
     inline constexpr size_t kGamepadButtons =
@@ -70,6 +85,13 @@ export namespace input {
 #define X(name, sdl) #name,
         GAMEPAD_AXES
 #undef X
+    };
+
+    inline constexpr std::array gamepadTypeNames = {
+#define X(name, sdl) std::string_view(#name),
+        GAMEPAD_TYPES
+#undef X
+        std::string_view("Unknown"),
     };
 
     constexpr std::string_view gamepadButtonName(gamepadButton b) {
@@ -114,34 +136,20 @@ export namespace input {
         return std::max(-1.0f, static_cast<float>(v) / 32767.0f);
     }
 
-    constexpr std::string_view gamepadTypeName(SDL_GamepadType t) {
+    constexpr std::string_view gamepadTypeName(gamepadType t) {
+        return gamepadTypeNames[static_cast<size_t>(t)];
+    }
+
+    // 모르는 SDL 종류는 Unknown
+    constexpr gamepadType gamepadTypeFromSDL(SDL_GamepadType t) {
         switch (t) {
-            case SDL_GAMEPAD_TYPE_STANDARD:
-                return "Standard";
-            case SDL_GAMEPAD_TYPE_XBOX360:
-                return "Xbox360";
-            case SDL_GAMEPAD_TYPE_XBOXONE:
-                return "XboxOne";
-            case SDL_GAMEPAD_TYPE_PS3:
-                return "PS3";
-            case SDL_GAMEPAD_TYPE_PS4:
-                return "PS4";
-            case SDL_GAMEPAD_TYPE_PS5:
-                return "PS5";
-            case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
-                return "SwitchPro";
-            case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
-                return "JoyConLeft";
-            case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
-                return "JoyConRight";
-            case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
-                return "JoyConPair";
-            case SDL_GAMEPAD_TYPE_GAMECUBE:
-                return "GameCube";
-            case SDL_GAMEPAD_TYPE_STEAM:
-                return "Steam";
+#define X(name, sdl) \
+    case sdl:        \
+        return gamepadType::name;
+            GAMEPAD_TYPES
+#undef X
             default:
-                return "Unknown";
+                return gamepadType::Unknown;
         }
     }
 
@@ -154,7 +162,7 @@ class input::gamepads {
     struct Info {
         SDL_JoystickID id = 0;
         std::string name;
-        std::string type;
+        gamepadType type = gamepadType::Unknown;
     };
 
     struct Change {
@@ -178,9 +186,9 @@ class input::gamepads {
 
    public:
     // 이미 있으면 정보만 바꾸고 상태는 유지
-    void add(SDL_JoystickID id, std::string name, std::string type) {
+    void add(SDL_JoystickID id, std::string name, gamepadType type) {
         Pad& p = pads[id];
-        p.info = Info{id, std::move(name), std::move(type)};
+        p.info = Info{id, std::move(name), type};
     }
 
     bool remove(SDL_JoystickID id) { return pads.erase(id) > 0; }

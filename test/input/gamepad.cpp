@@ -65,10 +65,17 @@ TEST(GamepadNames, UnknownNamesAndCodesAreRejected) {
 }
 
 TEST(GamepadNames, TypeNames) {
-    EXPECT_EQ(input::gamepadTypeName(SDL_GAMEPAD_TYPE_PS5), "PS5");
-    EXPECT_EQ(input::gamepadTypeName(SDL_GAMEPAD_TYPE_XBOXONE), "XboxOne");
-    EXPECT_EQ(input::gamepadTypeName(SDL_GAMEPAD_TYPE_UNKNOWN), "Unknown");
-    EXPECT_EQ(input::gamepadTypeName(static_cast<SDL_GamepadType>(999)), "Unknown");
+    using input::gamepadType;
+    EXPECT_EQ(input::gamepadTypeFromSDL(SDL_GAMEPAD_TYPE_PS5), gamepadType::PS5);
+    EXPECT_EQ(input::gamepadTypeFromSDL(SDL_GAMEPAD_TYPE_XBOXONE), gamepadType::XboxOne);
+    EXPECT_EQ(input::gamepadTypeFromSDL(SDL_GAMEPAD_TYPE_UNKNOWN), gamepadType::Unknown);
+    EXPECT_EQ(
+        input::gamepadTypeFromSDL(static_cast<SDL_GamepadType>(999)),
+        gamepadType::Unknown
+    );
+    EXPECT_EQ(input::gamepadTypeName(gamepadType::PS5), "PS5");
+    EXPECT_EQ(input::gamepadTypeName(gamepadType::JoyConPair), "JoyConPair");
+    EXPECT_EQ(input::gamepadTypeName(gamepadType::Unknown), "Unknown");
 }
 
 TEST(GamepadNames, AxisNormalization) {
@@ -81,14 +88,14 @@ TEST(GamepadNames, AxisNormalization) {
 
 TEST(Gamepads, AddedPadsAreListedInIdOrder) {
     gamepads g;
-    g.add(9, "Pad B", "PS5");
-    g.add(3, "Pad A", "XboxOne");
+    g.add(9, "Pad B", input::gamepadType::PS5);
+    g.add(3, "Pad A", input::gamepadType::XboxOne);
 
     auto list = g.list();
     ASSERT_EQ(list.size(), 2u);
     EXPECT_EQ(list[0].id, 3u);
     EXPECT_EQ(list[0].name, "Pad A");
-    EXPECT_EQ(list[0].type, "XboxOne");
+    EXPECT_EQ(list[0].type, input::gamepadType::XboxOne);
     EXPECT_EQ(list[1].id, 9u);
     EXPECT_TRUE(g.connected(9));
     EXPECT_FALSE(g.connected(4));
@@ -96,7 +103,7 @@ TEST(Gamepads, AddedPadsAreListedInIdOrder) {
 
 TEST(Gamepads, ButtonsTrackPressAndRelease) {
     gamepads g;
-    g.add(1, "Pad", "Standard");
+    g.add(1, "Pad", input::gamepadType::Standard);
 
     auto c = g.process(padButton(1, SDL_GAMEPAD_BUTTON_SOUTH, true));
     ASSERT_TRUE(c);
@@ -115,7 +122,7 @@ TEST(Gamepads, ButtonsTrackPressAndRelease) {
 
 TEST(Gamepads, RepeatedButtonStateIsNotAChange) {
     gamepads g;
-    g.add(1, "Pad", "Standard");
+    g.add(1, "Pad", input::gamepadType::Standard);
     EXPECT_TRUE(g.process(padButton(1, SDL_GAMEPAD_BUTTON_START, true)));
     EXPECT_FALSE(g.process(padButton(1, SDL_GAMEPAD_BUTTON_START, true)));
     EXPECT_FALSE(g.process(padButton(1, SDL_GAMEPAD_BUTTON_BACK, false)));
@@ -123,7 +130,7 @@ TEST(Gamepads, RepeatedButtonStateIsNotAChange) {
 
 TEST(Gamepads, AxesAreNormalizedAndOnlyChangesReported) {
     gamepads g;
-    g.add(2, "Pad", "Standard");
+    g.add(2, "Pad", input::gamepadType::Standard);
 
     auto c = g.process(padAxis(2, SDL_GAMEPAD_AXIS_LEFTX, -32768));
     ASSERT_TRUE(c);
@@ -142,7 +149,7 @@ TEST(Gamepads, AxesAreNormalizedAndOnlyChangesReported) {
 
 TEST(Gamepads, EventsFromUnknownPadsOrButtonsAreIgnored) {
     gamepads g;
-    g.add(1, "Pad", "Standard");
+    g.add(1, "Pad", input::gamepadType::Standard);
 
     EXPECT_FALSE(g.process(padButton(5, SDL_GAMEPAD_BUTTON_SOUTH, true)));
     EXPECT_FALSE(g.process(padAxis(5, SDL_GAMEPAD_AXIS_LEFTX, 100)));
@@ -160,7 +167,7 @@ TEST(Gamepads, AddedEventAloneDoesNotConnect) {
 
 TEST(Gamepads, RemovalClearsStateAndIsReportedOnce) {
     gamepads g;
-    g.add(1, "Pad", "Standard");
+    g.add(1, "Pad", input::gamepadType::Standard);
     g.process(padButton(1, SDL_GAMEPAD_BUTTON_NORTH, true));
     g.process(padAxis(1, SDL_GAMEPAD_AXIS_LEFTY, 20000));
 
@@ -178,17 +185,17 @@ TEST(Gamepads, RemovalClearsStateAndIsReportedOnce) {
 
 TEST(Gamepads, ReconnectStartsFromCleanState) {
     gamepads g;
-    g.add(1, "Pad", "Standard");
+    g.add(1, "Pad", input::gamepadType::Standard);
     g.process(padButton(1, SDL_GAMEPAD_BUTTON_EAST, true));
     g.process(padDevice(SDL_EVENT_GAMEPAD_REMOVED, 1));
-    g.add(1, "Pad", "Standard");
+    g.add(1, "Pad", input::gamepadType::Standard);
     EXPECT_FALSE(g.isDown(1, gamepadButton::East));
 }
 
 TEST(Gamepads, PadsAreIndependent) {
     gamepads g;
-    g.add(1, "A", "Standard");
-    g.add(2, "B", "Standard");
+    g.add(1, "A", input::gamepadType::Standard);
+    g.add(2, "B", input::gamepadType::Standard);
     g.process(padButton(1, SDL_GAMEPAD_BUTTON_WEST, true));
     EXPECT_TRUE(g.isDown(1, gamepadButton::West));
     EXPECT_FALSE(g.isDown(2, gamepadButton::West));
