@@ -204,6 +204,9 @@ TEST(WindowInstance, WindowMembersWorkThroughTheInstance) {
     EXPECT_THAT(f.at(0).fake.calls, testing::Contains("maximize"));
     EXPECT_THAT(f.at(0).fake.calls, testing::Not(testing::Contains("title")));
     EXPECT_THAT(f.at(0).fake.calls, testing::Not(testing::Contains("size")));
+    EXPECT_THAT(
+        f.error("win.Maximize(Instance.new('Frame'))"), HasSubstr("expected")
+    );
 }
 
 TEST(WindowInstance, BadPropertiesCloseTheNewWindow) {
@@ -292,16 +295,13 @@ TEST(WindowInstance, ChangedFiresOnlyForScriptWrites) {
     EXPECT_THAT(out, HasSubstr("changed\tTitle"));
     EXPECT_THAT(out, HasSubstr("changed\tSize"));
     EXPECT_THAT(out, HasSubstr("changed\tName"));
-    std::size_t titles = 0;
-    for (std::size_t p = out.find("changed\tTitle"); p != std::string::npos;
-         p = out.find("changed\tTitle", p + 1))
-        titles++;
-    EXPECT_EQ(titles, 1u);
-    std::size_t sizes = 0;
-    for (std::size_t p = out.find("changed\tSize"); p != std::string::npos;
-         p = out.find("changed\tSize", p + 1))
-        sizes++;
-    EXPECT_EQ(sizes, 1u);
+    for (const char* line : {"changed\tTitle", "changed\tSize"}) {
+        std::size_t n = 0;
+        for (std::size_t p = out.find(line); p != std::string::npos;
+             p = out.find(line, p + 1))
+            n++;
+        EXPECT_EQ(n, 1u) << line;
+    }
 }
 
 TEST(WindowInstance, OpenWindowSurvivesLosingAllHandles) {
@@ -420,15 +420,6 @@ TEST(WindowInstance, FailedCloneLeavesNoWindow) {
     EXPECT_EQ(f.at(1).closes, 1);
     EXPECT_EQ(f.at(0).closes, 0);
     EXPECT_EQ(f.pump(), "");
-}
-
-TEST(WindowInstance, MethodsResolveTheInstanceAsSelf) {
-    Fixture f;
-    f.run("win = Instance.new('Window') win:Maximize()");
-    EXPECT_THAT(f.at(0).fake.calls, testing::Contains("maximize"));
-    EXPECT_THAT(
-        f.error("win.Maximize(Instance.new('Frame'))"), HasSubstr("expected")
-    );
 }
 
 TEST(WindowInstance, UntrustedCannotCreateOrDestroy) {

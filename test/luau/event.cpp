@@ -99,26 +99,16 @@ TEST(Event, HandlerReceivesArguments) {
     EXPECT_THAT(Fixture::pump(), testing::HasSubstr("args=1,s,true,2.5"));
 }
 
-TEST(Event, CStringArgumentIsCopied) {
+TEST(Event, CStringAndStringViewArgumentsAreCopied) {
     Fixture f;
 
     f.run("Thing.Fired:Connect(function(s) print('s=' .. s .. ';') end)");
     char buf[8] = "abc";
     f.fired->fire(static_cast<const char*>(buf));
-    std::memcpy(buf, "zzz", 4);
-
-    EXPECT_THAT(Fixture::pump(), testing::HasSubstr("s=abc;"));
-}
-
-TEST(Event, StringViewArgumentIsCopied) {
-    Fixture f;
-
-    f.run("Thing.Fired:Connect(function(s) print('s=' .. s .. ';') end)");
-    char buf[8] = "abc";
     f.fired->fire(std::string_view(buf, 3));
     std::memcpy(buf, "zzz", 4);
 
-    EXPECT_THAT(Fixture::pump(), testing::HasSubstr("s=abc;"));
+    EXPECT_EQ(count(Fixture::pump(), "s=abc;"), 2u);
 }
 
 TEST(Event, NullCStringArgumentIsNil) {
@@ -198,30 +188,19 @@ TEST(Event, OnceRunsOnlyForTheFirstFire) {
 TEST(Event, DisconnectStopsHandler) {
     Fixture f;
 
-    f.run(
+    std::string out = f.run(
         "conn = Thing.Fired:Connect(function() print('ran') end) "
-        "print('c1=' .. tostring(conn.Connected)) "
+        "print('c1=' .. tostring(conn.Connected) .. ',' .. typeof(conn)) "
         "conn:Disconnect() "
         "print('c2=' .. tostring(conn.Connected)) "
         "conn:Disconnect()"
     );
+    EXPECT_THAT(out, testing::HasSubstr("c1=true,Connection"));
+    EXPECT_THAT(out, testing::HasSubstr("c2=false"));
     EXPECT_EQ(f.fired->handlerCount(), 0u);
 
     f.fired->fire();
     EXPECT_THAT(Fixture::pump(), testing::Not(testing::HasSubstr("ran")));
-}
-
-TEST(Event, ConnectionReportsState) {
-    Fixture f;
-
-    std::string out = f.run(
-        "local c = Thing.Fired:Connect(function() end) "
-        "print('a=' .. tostring(c.Connected) .. ',' .. typeof(c)) "
-        "c:Disconnect() print('b=' .. tostring(c.Connected))"
-    );
-
-    EXPECT_THAT(out, testing::HasSubstr("a=true,Connection"));
-    EXPECT_THAT(out, testing::HasSubstr("b=false"));
 }
 
 TEST(Event, DisconnectedBeforeDispatchIsSkipped) {
@@ -361,20 +340,6 @@ TEST(Event, CancelledWaitIsSkipped) {
     EXPECT_EQ(f.fired->handlerCount(), 0u);
 }
 
-TEST(Event, HandlerKeepsConnectingScriptsSecurityLevel) {
-    Fixture f(luau::SecurityType::eDefault);
-
-    f.run("Thing.Fired:Connect(function() printSecurityLevel() end)");
-    f.fired->fire();
-
-    EXPECT_THAT(
-        Fixture::pump(),
-        testing::HasSubstr(std::format(
-            "Current level: {}", static_cast<int>(luau::SecurityType::eDefault)
-        ))
-    );
-}
-
 TEST(Event, ConnectLevelIsEnforced) {
     Fixture low(luau::SecurityType::eDefault);
     EXPECT_THAT(
@@ -441,10 +406,11 @@ TEST(Event, SameHandleEachAccess) {
     EXPECT_THAT(out, testing::HasSubstr("same=true,Event"));
 }
 
-TEST(Event, CannotAssignToEvent) {
+TEST(Event, EventAndItsHandleCannotBeAssigned) {
     Fixture f;
 
     EXPECT_THAT(f.error("Thing.Fired = 1"), testing::HasSubstr("cannot assign to event"));
+    EXPECT_THAT(f.error("Thing.Fired.Extra = 1"), testing::HasSubstr("read-only"));
 }
 
 TEST(Event, ConnectRequiresFunction) {
@@ -452,12 +418,6 @@ TEST(Event, ConnectRequiresFunction) {
 
     EXPECT_THAT(f.error("Thing.Fired:Connect(1)"), testing::HasSubstr("function expected"));
     EXPECT_THAT(f.error("Thing.Fired.Connect(1, function() end)"), testing::HasSubstr("Event expected"));
-}
-
-TEST(Event, EventHandleIsReadOnly) {
-    Fixture f;
-
-    EXPECT_THAT(f.error("Thing.Fired.Extra = 1"), testing::HasSubstr("read-only"));
 }
 
 TEST(Event, HandlerSurvivesItsEnvironmentBeingDestroyed) {

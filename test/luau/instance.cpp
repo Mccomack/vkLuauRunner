@@ -88,6 +88,36 @@ namespace {
         void layout() { tree().layout({800.0f, 600.0f}, nullptr); }
     };
 
+    struct LowEnv {
+        luau::Environment env;
+
+        LowEnv(Fixture& f, std::initializer_list<const char*> globals)
+            : env(*f.main, luau::SecurityType::eNone) {
+            luau::sandbox(env);
+            for (const char* name : globals) {
+                lua_getglobal(**f.holder, name);
+                lua_xmove(**f.holder, *env, 1);
+                lua_setglobal(*env, name);
+            }
+        }
+
+        std::string run(const std::string& src) {
+            try {
+                return Fixture::runIn(*env, src);
+            } catch (const std::exception& e) {
+                return e.what();
+            }
+        }
+    };
+
+    std::size_t occurrences(const std::string& s, const std::string& sub) {
+        std::size_t n = 0;
+        for (std::size_t at = s.find(sub); at != std::string::npos;
+             at = s.find(sub, at + 1))
+            n++;
+        return n;
+    }
+
     constexpr const char* kSample = R"(
         gui = Instance.new("ScreenGui")
         gui.Parent = Window
@@ -356,39 +386,16 @@ TEST(Instance, CloneCopiesSubtree) {
     EXPECT_EQ(f.tree().node(f.tree().children(copy)[0]).text, "Go");
 }
 
-TEST(Instance, SameNodeGivesSameUserdata) {
-    Fixture f;
-    f.run(kSample);
-    std::string out = f.run(R"(
-        local seen = {}
-        seen[gui:FindFirstChild("Panel")] = true
-        print(seen[panel], rawequal(panel:FindFirstChild("Button"), button.Parent:GetChildren()[1]))
-    )");
-    EXPECT_THAT(out, HasSubstr("true\ttrue"));
-}
-
 TEST(Instance, LowLevelReadsButCannotWriteOrCreate) {
     Fixture f;
     f.run(kSample);
 
-    luau::Environment low(*f.main, luau::SecurityType::eNone);
-    luau::sandbox(low);
-    lua_getglobal(**f.holder, "panel");
-    lua_xmove(**f.holder, *low, 1);
-    lua_setglobal(*low, "panel");
-
-    auto run = [&](const std::string& src) -> std::string {
-        try {
-            return Fixture::runIn(*low, src);
-        } catch (const std::exception& e) {
-            return e.what();
-        }
-    };
-    EXPECT_THAT(run("Instance.new('Frame')"), HasSubstr("Cannot access"));
-    EXPECT_THAT(run("panel.Name = 'x'"), HasSubstr("Cannot write property 'Name'"));
-    EXPECT_THAT(run("panel:Destroy()"), HasSubstr("Cannot access"));
-    EXPECT_THAT(run("panel.Changed:Connect(function() end)"), testing::Not(HasSubstr("Cannot")));
-    EXPECT_THAT(run("print(panel.Name, #panel:GetChildren(), tostring(panel.Size))"),
+    LowEnv low(f, {"panel"});
+    EXPECT_THAT(low.run("Instance.new('Frame')"), HasSubstr("Cannot access"));
+    EXPECT_THAT(low.run("panel.Name = 'x'"), HasSubstr("Cannot write property 'Name'"));
+    EXPECT_THAT(low.run("panel:Destroy()"), HasSubstr("Cannot access"));
+    EXPECT_THAT(low.run("panel.Changed:Connect(function() end)"), testing::Not(HasSubstr("Cannot")));
+    EXPECT_THAT(low.run("print(panel.Name, #panel:GetChildren(), tostring(panel.Size))"),
                 HasSubstr("Panel\t1\t{0, 240}, {0, 120}"));
 }
 
@@ -667,15 +674,8 @@ TEST(UiModifiers, ChangedFiresOncePerRealChange) {
     std::string out = Fixture::pump();
     EXPECT_THAT(out, testing::Not(HasSubstr("stroke\tColor")));
     EXPECT_THAT(out, HasSubstr("panel\tLayoutOrder"));
-    auto count = [&](const std::string& s) {
-        std::size_t n = 0;
-        for (std::size_t at = out.find(s); at != std::string::npos;
-             at = out.find(s, at + 1))
-            n++;
-        return n;
-    };
-    EXPECT_EQ(count("stroke\tThickness"), 1u);
-    EXPECT_EQ(count("panel\tClipsDescendants"), 1u);
+    EXPECT_EQ(occurrences(out, "stroke\tThickness"), 1u);
+    EXPECT_EQ(occurrences(out, "panel\tClipsDescendants"), 1u);
 }
 
 TEST(UiModifiers, ValidationErrors) {
@@ -703,24 +703,11 @@ TEST(UiModifiers, LowLevelCannotWriteModifierOrNewProperties) {
     f.run(kSample);
     f.run("stroke = Instance.new('UIStroke', { Parent = panel })");
 
-    luau::Environment low(*f.main, luau::SecurityType::eNone);
-    luau::sandbox(low);
-    for (const char* name : {"panel", "stroke"}) {
-        lua_getglobal(**f.holder, name);
-        lua_xmove(**f.holder, *low, 1);
-        lua_setglobal(*low, name);
-    }
-    auto run = [&](const std::string& src) -> std::string {
-        try {
-            return Fixture::runIn(*low, src);
-        } catch (const std::exception& e) {
-            return e.what();
-        }
-    };
-    EXPECT_THAT(run("stroke.Thickness = 4"), HasSubstr("Cannot write property 'Thickness'"));
-    EXPECT_THAT(run("panel.ClipsDescendants = true"), HasSubstr("Cannot write property"));
-    EXPECT_THAT(run("Instance.new('UIListLayout')"), HasSubstr("Cannot access"));
-    EXPECT_THAT(run("print(stroke.Thickness, panel.LayoutOrder)"), HasSubstr("1\t0"));
+    LowEnv low(f, {"panel", "stroke"});
+    EXPECT_THAT(low.run("stroke.Thickness = 4"), HasSubstr("Cannot write property 'Thickness'"));
+    EXPECT_THAT(low.run("panel.ClipsDescendants = true"), HasSubstr("Cannot write property"));
+    EXPECT_THAT(low.run("Instance.new('UIListLayout')"), HasSubstr("Cannot access"));
+    EXPECT_THAT(low.run("print(stroke.Thickness, panel.LayoutOrder)"), HasSubstr("1\t0"));
 }
 
 TEST(UiModifiers, DestroyedModifierIsLocked) {
@@ -842,15 +829,8 @@ TEST(GuiButtonState, PropertiesDefaultsChangedAndClone) {
     EXPECT_THAT(out, HasSubstr("labels\ttrue\ttrue\n"));
     EXPECT_THAT(out, HasSubstr("false\tfalse"));
     std::string fired = Fixture::pump();
-    auto count = [&](const std::string& s) {
-        std::size_t n = 0;
-        for (std::size_t at = fired.find(s); at != std::string::npos;
-             at = fired.find(s, at + 1))
-            n++;
-        return n;
-    };
-    EXPECT_EQ(count("changed\tAutoButtonColor"), 1u);
-    EXPECT_EQ(count("changed\tInteractable"), 1u);
+    EXPECT_EQ(occurrences(fired, "changed\tAutoButtonColor"), 1u);
+    EXPECT_EQ(occurrences(fired, "changed\tInteractable"), 1u);
 
     ui::NodeId panel = f.tree().children(f.tree().roots()[0])[0];
     EXPECT_FALSE(f.tree().node(panel).interactable);
@@ -869,21 +849,10 @@ TEST(GuiButtonState, MembersAndSecurity) {
     EXPECT_THAT(f.error("button.Interactable = 1"), HasSubstr("boolean"));
     EXPECT_THAT(f.error("button.AutoButtonColor = 'yes'"), HasSubstr("boolean"));
 
-    luau::Environment low(*f.main, luau::SecurityType::eNone);
-    luau::sandbox(low);
-    lua_getglobal(**f.holder, "button");
-    lua_xmove(**f.holder, *low, 1);
-    lua_setglobal(*low, "button");
-    auto run = [&](const std::string& src) -> std::string {
-        try {
-            return Fixture::runIn(*low, src);
-        } catch (const std::exception& e) {
-            return e.what();
-        }
-    };
-    EXPECT_THAT(run("button.Interactable = false"), HasSubstr("Cannot write property 'Interactable'"));
-    EXPECT_THAT(run("button.AutoButtonColor = false"), HasSubstr("Cannot write property 'AutoButtonColor'"));
-    EXPECT_THAT(run("print(button.Interactable, button.AutoButtonColor)"), HasSubstr("true\ttrue"));
+    LowEnv low(f, {"button"});
+    EXPECT_THAT(low.run("button.Interactable = false"), HasSubstr("Cannot write property 'Interactable'"));
+    EXPECT_THAT(low.run("button.AutoButtonColor = false"), HasSubstr("Cannot write property 'AutoButtonColor'"));
+    EXPECT_THAT(low.run("print(button.Interactable, button.AutoButtonColor)"), HasSubstr("true\ttrue"));
 }
 
 namespace {

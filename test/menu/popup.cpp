@@ -78,16 +78,10 @@ namespace {
     }
 }
 
-TEST(MenuFitInside, InsideIsUnchanged) {
+TEST(MenuFitInside, PushesOverflowBackInside) {
     EXPECT_EQ(menu::fitInside(10, 20, 100, 50, 800, 600), (std::pair{10.f, 20.f}));
-}
-
-TEST(MenuFitInside, OverflowIsPushedBackInside) {
     EXPECT_EQ(menu::fitInside(750, 580, 100, 50, 800, 600), (std::pair{700.f, 550.f}));
     EXPECT_EQ(menu::fitInside(-30, -5, 100, 50, 800, 600), (std::pair{0.f, 0.f}));
-}
-
-TEST(MenuFitInside, PanelLargerThanBoundsSticksToTheOrigin) {
     EXPECT_EQ(menu::fitInside(50, 50, 900, 700, 800, 600), (std::pair{0.f, 0.f}));
 }
 

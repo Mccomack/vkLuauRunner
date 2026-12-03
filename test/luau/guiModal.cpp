@@ -229,43 +229,21 @@ TEST(GuiModal, ActiveCoverBlocksUiBehind) {
     EXPECT_THAT(out, HasSubstr("ok\tclick"));
 }
 
-TEST(GuiModal, ClosingModalRestoresInput) {
-    Fixture f;
-    f.run(kModal);
-    f.run("modal.Parent = Window");
-    f.run("modal.Enabled = false");
-    f.layout();
+TEST(GuiModal, UiBehindGetsInputWhenModalIsClosedOrUnder) {
+    for (const char* setup :
+         {"modal.Parent = Window modal.Enabled = false",
+          "modal.Parent = Window base.DisplayOrder = 20",
+          "modal.DisplayOrder = 0 modal.Parent = Window "
+          "base.Parent = nil base.Parent = Window"}) {
+        Fixture f;
+        f.run(kModal);
+        f.run(setup);
+        f.layout();
 
-    luau::object::guiPointerButton(f.window, 50, 50, true);
-    luau::object::guiPointerButton(f.window, 50, 50, false);
-    EXPECT_THAT(Fixture::pump(), HasSubstr("behind\tclick"));
-}
-
-TEST(GuiModal, LowerDisplayOrderPutsModalBehind) {
-    Fixture f;
-    f.run(kModal);
-    f.run("modal.Parent = Window base.DisplayOrder = 20");
-    f.layout();
-
-    luau::object::guiPointerButton(f.window, 50, 50, true);
-    luau::object::guiPointerButton(f.window, 50, 50, false);
-    EXPECT_THAT(Fixture::pump(), HasSubstr("behind\tclick"));
-}
-
-TEST(GuiModal, EqualDisplayOrderFollowsParentOrder) {
-    Fixture f;
-    f.run(kModal);
-    f.run(R"(
-        modal.DisplayOrder = 0
-        modal.Parent = Window
-        base.Parent = nil
-        base.Parent = Window
-    )");
-    f.layout();
-
-    luau::object::guiPointerButton(f.window, 50, 50, true);
-    luau::object::guiPointerButton(f.window, 50, 50, false);
-    EXPECT_THAT(Fixture::pump(), HasSubstr("behind\tclick"));
+        luau::object::guiPointerButton(f.window, 50, 50, true);
+        luau::object::guiPointerButton(f.window, 50, 50, false);
+        EXPECT_THAT(Fixture::pump(), HasSubstr("behind\tclick")) << setup;
+    }
 }
 
 TEST(GuiModal, InsetShiftsGuiThatDoesNotIgnoreIt) {

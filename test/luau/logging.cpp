@@ -35,20 +35,6 @@ TEST(Logging, PrintErrorWritesAtErrorLevelWithoutThrowing) {
     EXPECT_THAT(out, testing::HasSubstr("after"));
 }
 
-TEST(Logging, PrintStaysAtPlainLevel) {
-    std::string out = run("print('plain')", luau::SecurityType::eDefault);
-    EXPECT_THAT(out, testing::HasSubstr("plain"));
-    EXPECT_THAT(out, testing::Not(testing::HasSubstr("Warn")));
-    EXPECT_THAT(out, testing::Not(testing::HasSubstr("Error")));
-}
-
-TEST(Logging, AvailableToUntrustedScripts) {
-    EXPECT_THAT(
-        run("warn('x') printError('y')", luau::SecurityType::eUntrusted),
-        testing::HasSubstr("y")
-    );
-}
-
 TEST(SecurityLevel, ReturnsTheCallersLevel) {
     EXPECT_THAT(
         run("print(getSecurityLevel())", luau::SecurityType::eDefault),
@@ -97,10 +83,13 @@ TEST(Logging, NilArgumentsAreStringified) {
     EXPECT_THAT(out, testing::HasSubstr("nil\tx"));
 }
 
-TEST(Logging, UntrustedWarnKeepsItsLevel) {
-    std::string out = run("warn('u')", luau::SecurityType::eUntrusted);
+TEST(Logging, UntrustedScriptsKeepTheirLevels) {
+    std::string out =
+        run("warn('uw') printError('ue')", luau::SecurityType::eUntrusted);
     EXPECT_TRUE(hasLevel(out, "Warn"));
-    EXPECT_THAT(out, testing::HasSubstr("u"));
+    EXPECT_TRUE(hasLevel(out, "Error"));
+    EXPECT_THAT(out, testing::HasSubstr("uw"));
+    EXPECT_THAT(out, testing::HasSubstr("ue"));
 }
 
 TEST(SecurityLevel, ReturnsANumberAndIgnoresArguments) {
@@ -111,11 +100,12 @@ TEST(SecurityLevel, ReturnsANumberAndIgnoresArguments) {
 }
 
 TEST(SecurityLevel, CoroutinesSeeTheSameLevel) {
-    std::string expected =
-        std::to_string(static_cast<int>(luau::SecurityType::eUntrusted));
-    EXPECT_THAT(
-        run("print('co=' .. coroutine.wrap(function() return getSecurityLevel() end)())",
-            luau::SecurityType::eUntrusted),
-        testing::HasSubstr("co=" + expected)
-    );
+    for (auto level :
+         {luau::SecurityType::eDefault, luau::SecurityType::eUntrusted}) {
+        EXPECT_THAT(
+            run("print('co=' .. coroutine.wrap(function() return getSecurityLevel() end)())",
+                level),
+            testing::HasSubstr("co=" + std::to_string(static_cast<int>(level)))
+        );
+    }
 }

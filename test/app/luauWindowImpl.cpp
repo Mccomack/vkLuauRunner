@@ -116,13 +116,6 @@ TEST_F(LuauWindowImplTest, FpsLimitForwardedToFrameDriver) {
     EXPECT_EQ(impl->fpsLimit(), -1);
 }
 
-TEST_F(LuauWindowImplTest, DetachedWindowThrowsOnEveryAccess) {
-    impl->detach();
-    EXPECT_THROW(impl->title(), std::runtime_error);
-    EXPECT_THROW(impl->setSize(10, 10), std::runtime_error);
-    EXPECT_THROW(impl->focus(), std::runtime_error);
-}
-
 TEST_F(LuauWindowImplTest, SetMenuReachesBackendAndClearOnlyWhenSet) {
     impl->clearMenu();
     EXPECT_TRUE(menus.calls.empty());
@@ -151,6 +144,8 @@ TEST_F(LuauWindowImplTest, UpdateMenuItemValidatesAndForwardsTag) {
 }
 
 TEST_F(LuauWindowImplTest, ClickTogglesCheckItemsOnly) {
+    EXPECT_FALSE(impl->onMenuClick(1).has_value());
+
     impl->setMenu(sampleMenu());
     menus.calls.clear();
 
@@ -172,10 +167,6 @@ TEST_F(LuauWindowImplTest, ClickTogglesCheckItemsOnly) {
 
     EXPECT_FALSE(impl->onMenuClick(99).has_value());
     EXPECT_FALSE(impl->onMenuClick(0).has_value());
-}
-
-TEST_F(LuauWindowImplTest, ClickWithoutMenuIsIgnored) {
-    EXPECT_FALSE(impl->onMenuClick(1).has_value());
 }
 
 TEST_F(LuauWindowImplTest, DetachNotifiesBackendAndForgetsMenu) {
@@ -202,11 +193,6 @@ TEST_F(LuauWindowImplTest, MenuBarHeightIsTheBackendsInset) {
     EXPECT_EQ(impl->menuBarHeight(), 0.0f);
     menus.inset = 26;
     EXPECT_EQ(impl->menuBarHeight(), 26.0f);
-}
-
-TEST_F(LuauWindowImplTest, MenuBarPropsThrowOnADetachedWindow) {
-    impl->detach();
-    EXPECT_THROW(impl->menuBarHeight(), std::runtime_error);
 }
 
 TEST_F(LuauWindowImplTest, ClosedOnlyAfterDetach) {
@@ -255,7 +241,11 @@ TEST_F(LuauWindowImplTest, EveryWindowAccessThrowsAfterDetach) {
     impl->setMenu(sampleMenu());
     impl->detach();
 
+    EXPECT_THROW(impl->title(), std::runtime_error);
     EXPECT_THROW(impl->setTitle("x"), std::runtime_error);
+    EXPECT_THROW(impl->setSize(10, 10), std::runtime_error);
+    EXPECT_THROW(impl->focus(), std::runtime_error);
+    EXPECT_THROW(impl->menuBarHeight(), std::runtime_error);
     EXPECT_THROW(impl->size(), std::runtime_error);
     EXPECT_THROW(impl->pixelSize(), std::runtime_error);
     EXPECT_THROW(impl->position(), std::runtime_error);

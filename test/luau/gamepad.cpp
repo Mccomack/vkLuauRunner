@@ -87,6 +87,8 @@ namespace {
 
 TEST(Gamepad, GetConnectedBuildsTables) {
     Fixture f;
+    EXPECT_THAT(f.run("print('n=' .. #Gamepad:GetConnected())"), testing::HasSubstr("n=0"));
+
     f.fake.pads = {
         {3, "Xbox Controller", gamepadType::XboxOne}, {8, "DualSense", gamepadType::PS5}
     };
@@ -98,11 +100,6 @@ TEST(Gamepad, GetConnectedBuildsTables) {
         )"),
         testing::HasSubstr("2\t3\tXbox Controller\tEnum.GamepadType.XboxOne\t8\ttrue")
     );
-}
-
-TEST(Gamepad, GetConnectedIsEmptyWithoutPads) {
-    Fixture f;
-    EXPECT_THAT(f.run("print(#Gamepad:GetConnected())"), testing::HasSubstr("0"));
 }
 
 TEST(Gamepad, IsButtonDownReadsBackend) {
@@ -118,7 +115,7 @@ TEST(Gamepad, IsButtonDownReadsBackend) {
     );
 }
 
-TEST(Gamepad, WrongEnumArgumentsAreScriptErrors) {
+TEST(Gamepad, WrongArgumentsAreScriptErrors) {
     Fixture f;
     EXPECT_THAT(
         f.error("Gamepad:IsButtonDown(1, 'South')"),
@@ -140,10 +137,6 @@ TEST(Gamepad, WrongEnumArgumentsAreScriptErrors) {
         f.run("print(pcall(function() return Gamepad:IsButtonDown(1, 'A') end))"),
         testing::HasSubstr("false")
     );
-}
-
-TEST(Gamepad, ArgumentTypesAreChecked) {
-    Fixture f;
     EXPECT_NE(f.error("Gamepad:IsButtonDown('x', Enum.GamepadButton.South)"), "");
     EXPECT_NE(f.error("Gamepad:GetAxis(1)"), "");
     EXPECT_NE(f.error("Gamepad:Rumble(1, 0.5)"), "");

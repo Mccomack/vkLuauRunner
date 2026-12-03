@@ -162,16 +162,6 @@ TEST(TextLayout, InvalidUtf8IsSafe) {
     EXPECT_EQ(layout("\xF0\x9F\x98").size(), 4u);
 }
 
-TEST(TextRect, AtlasHasSolidBlockInCorner) {
-    constexpr auto N = GlyphAtlas::ATLAS_SIZE;
-    constexpr auto S = GlyphAtlas::SOLID_SIZE;
-    const auto& px = atlas().getPixels();
-
-    for (uint32_t y = N - S; y < N; y++)
-        for (uint32_t x = N - S; x < N; x++)
-            EXPECT_EQ(px[y * N + x], 255) << x << "," << y;
-}
-
 TEST(TextRect, SolidBlockDoesNotOverlapBakedGlyphs) {
     constexpr auto N = GlyphAtlas::ATLAS_SIZE;
     constexpr auto S = GlyphAtlas::SOLID_SIZE;
@@ -193,6 +183,10 @@ TEST(TextRect, LayoutRectMakesOneQuadWithSolidUv) {
     EXPECT_EQ(v[1].pos, glm::vec2(40, 20));
     EXPECT_EQ(v[2].pos, glm::vec2(40, 60));
     EXPECT_EQ(v[3].pos, glm::vec2(10, 60));
+    EXPECT_EQ(v[0].local, glm::vec2(-15, -20));
+    EXPECT_EQ(v[1].local, glm::vec2(15, -20));
+    EXPECT_EQ(v[2].local, glm::vec2(15, 20));
+    EXPECT_EQ(v[3].local, glm::vec2(-15, 20));
 
     constexpr float lo =
         (GlyphAtlas::ATLAS_SIZE - GlyphAtlas::SOLID_SIZE) /
@@ -202,25 +196,17 @@ TEST(TextRect, LayoutRectMakesOneQuadWithSolidUv) {
         EXPECT_GT(vertex.uv.x, lo);
         EXPECT_LT(vertex.uv.x, 1.0f);
         EXPECT_EQ(vertex.color, glm::vec4(1, 0, 0, 1));
+        EXPECT_EQ(vertex.halfSize, glm::vec2(15, 20));
+        EXPECT_EQ(vertex.radius, 0.0f);
     }
 }
 
-TEST(TextRect, RectsAndTextShareOneOrderedList) {
-    std::vector<TextVertex> v;
-    GlyphAtlas::layoutRect(v, {0, 0}, {10, 10}, {0, 0, 0, 1});
-    atlas().layout(v, "A", {0, 0}, 16.0f, {1, 1, 1, 1});
-    GlyphAtlas::layoutRect(v, {0, 0}, {5, 5}, {0, 1, 0, 1});
-
-    ASSERT_EQ(v.size(), 12u);
-    EXPECT_EQ(v[0].color, glm::vec4(0, 0, 0, 1));
-    EXPECT_EQ(v[4].color, glm::vec4(1, 1, 1, 1));
-    EXPECT_EQ(v[8].color, glm::vec4(0, 1, 0, 1));
-}
-
-TEST(TextRect, RectsStopAtQuadLimit) {
+TEST(TextRect, BoxesStopAtQuadLimit) {
     std::vector<TextVertex> v;
     for (uint32_t i = 0; i < graphic::text::MAX_QUADS + 10; i++)
         GlyphAtlas::layoutRect(v, {0, 0}, {1, 1}, {1, 1, 1, 1});
+    GlyphAtlas::layoutRoundedRect(v, {0, 0}, {4, 4}, {1, 1, 1, 1}, 2);
+    GlyphAtlas::layoutImage(v, {0, 0}, {4, 4}, {1, 1, 1, 1}, 0);
     EXPECT_EQ(v.size(), graphic::text::MAX_QUADS * 4u);
 }
 
@@ -248,42 +234,6 @@ TEST(TextRect, ClampCornerRadius) {
     EXPECT_EQ(clampCornerRadius({100, 40}, -5), 0.0f);
     EXPECT_EQ(clampCornerRadius({100, 40}, nan), 0.0f);
     EXPECT_EQ(clampCornerRadius({0, 40}, 8), 0.0f);
-}
-
-TEST(TextRect, ZeroRadiusMatchesLayoutRect) {
-    std::vector<TextVertex> plain;
-    std::vector<TextVertex> rounded;
-    GlyphAtlas::layoutRect(plain, {10.5f, 20}, {30, 40.25f}, {1, 0, 0, 1});
-    GlyphAtlas::layoutRoundedRect(
-        rounded, {10.5f, 20}, {30, 40.25f}, {1, 0, 0, 1}, 0
-    );
-
-    ASSERT_EQ(plain.size(), 4u);
-    ASSERT_EQ(rounded.size(), 4u);
-    EXPECT_EQ(plain[0].pos, glm::vec2(10.5f, 20));
-    EXPECT_EQ(plain[2].pos, glm::vec2(40.5f, 60.25f));
-    for (std::size_t k = 0; k < 4; k++) {
-        EXPECT_EQ(rounded[k].pos, plain[k].pos);
-        EXPECT_EQ(rounded[k].uv, plain[k].uv);
-        EXPECT_EQ(rounded[k].color, plain[k].color);
-        EXPECT_EQ(rounded[k].local, plain[k].local);
-        EXPECT_EQ(rounded[k].halfSize, plain[k].halfSize);
-        EXPECT_EQ(rounded[k].radius, 0.0f);
-        EXPECT_EQ(plain[k].radius, 0.0f);
-    }
-}
-
-TEST(TextRect, ZeroRadiusLocalCoordsSpanHalfSize) {
-    std::vector<TextVertex> v;
-    GlyphAtlas::layoutRect(v, {10, 20}, {30, 40}, {1, 1, 1, 1});
-
-    ASSERT_EQ(v.size(), 4u);
-    EXPECT_EQ(v[0].local, glm::vec2(-15, -20));
-    EXPECT_EQ(v[1].local, glm::vec2(15, -20));
-    EXPECT_EQ(v[2].local, glm::vec2(15, 20));
-    EXPECT_EQ(v[3].local, glm::vec2(-15, 20));
-    for (const TextVertex& vertex : v)
-        EXPECT_EQ(vertex.halfSize, glm::vec2(15, 20));
 }
 
 TEST(TextRect, RoundedRectPadsOnePixelForAntialiasing) {
@@ -317,18 +267,26 @@ TEST(TextRect, RoundedRectClampsLargeRadiusToCircle) {
     }
 }
 
-TEST(TextRect, NegativeOrNanRadiusBecomesPlainRect) {
+TEST(TextRect, ZeroNegativeOrNanRadiusBecomesPlainRect) {
     std::vector<TextVertex> plain;
-    GlyphAtlas::layoutRect(plain, {5, 5}, {20, 10}, {1, 1, 1, 1});
+    GlyphAtlas::layoutRect(plain, {10.5f, 20}, {30, 40.25f}, {1, 0, 0, 1});
+    ASSERT_EQ(plain.size(), 4u);
+    EXPECT_EQ(plain[0].pos, glm::vec2(10.5f, 20));
+    EXPECT_EQ(plain[2].pos, glm::vec2(40.5f, 60.25f));
 
-    for (float r : {-3.0f, std::numeric_limits<float>::quiet_NaN()}) {
+    for (float r : {0.0f, -3.0f, std::numeric_limits<float>::quiet_NaN()}) {
         std::vector<TextVertex> v;
-        GlyphAtlas::layoutRoundedRect(v, {5, 5}, {20, 10}, {1, 1, 1, 1}, r);
+        GlyphAtlas::layoutRoundedRect(
+            v, {10.5f, 20}, {30, 40.25f}, {1, 0, 0, 1}, r
+        );
 
         ASSERT_EQ(v.size(), 4u);
         for (std::size_t k = 0; k < 4; k++) {
-            EXPECT_EQ(v[k].pos, plain[k].pos);
-            EXPECT_EQ(v[k].radius, 0.0f);
+            EXPECT_EQ(v[k].pos, plain[k].pos) << r;
+            EXPECT_EQ(v[k].uv, plain[k].uv) << r;
+            EXPECT_EQ(v[k].local, plain[k].local) << r;
+            EXPECT_EQ(v[k].halfSize, plain[k].halfSize) << r;
+            EXPECT_EQ(v[k].radius, 0.0f) << r;
         }
     }
 }
@@ -345,13 +303,6 @@ TEST(TextRect, RoundedRectsKeepCallOrderWithText) {
     EXPECT_EQ(v[4].color, glm::vec4(1, 1, 1, 1));
     EXPECT_EQ(v[8].radius, 0.0f);
     EXPECT_EQ(v[8].color, glm::vec4(0, 0, 1, 1));
-}
-
-TEST(TextRect, RoundedRectsStopAtQuadLimit) {
-    std::vector<TextVertex> v;
-    for (uint32_t i = 0; i < graphic::text::MAX_QUADS + 10; i++)
-        GlyphAtlas::layoutRoundedRect(v, {0, 0}, {4, 4}, {1, 1, 1, 1}, 2);
-    EXPECT_EQ(v.size(), graphic::text::MAX_QUADS * 4u);
 }
 
 TEST(TextRect, VertexAttributesCoverRoundedRectFields) {

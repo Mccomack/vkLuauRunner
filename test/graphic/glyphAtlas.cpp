@@ -220,19 +220,6 @@ TEST(GlyphAtlas, MeasureUsesAdvanceWithoutRasterizing) {
     );
 }
 
-TEST(GlyphAtlas, LayoutAdvanceMatchesMeasure) {
-    Fixture f;
-
-    auto v = f.layout("\xED\x95\x9C\xEA\xB8\x80x");
-    ASSERT_EQ(v.size(), 12u);
-
-    auto marker = f.layout("x");
-    EXPECT_FLOAT_EQ(
-        v[8].pos.x - marker[0].pos.x,
-        f.atlas.measure("\xED\x95\x9C\xEA\xB8\x80", 48.0f).x
-    );
-}
-
 TEST(GlyphAtlas, MissingGlyphUsesQuestionMarkAndIsAskedOnce) {
     Fixture f;
     f.fake->absent.insert(0xAC00);

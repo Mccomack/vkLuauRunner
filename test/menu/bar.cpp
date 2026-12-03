@@ -246,6 +246,10 @@ TEST(MenuBar, HighlightedRowIsDrawnInTheHighlightColor) {
 
     move(bar, FILE_X + 10, OFF_Y);
     EXPECT_FALSE(hasColor(draw(bar), menu::Theme{}.rowHighlight));
+
+    move(bar, FILE_X + 10, NEW_Y);
+    move(bar, FILE_X + 10, 26 + 24 + 4);  // 구분선
+    EXPECT_FALSE(hasColor(draw(bar), menu::Theme{}.rowHighlight));
 }
 
 TEST(MenuBar, CheckedItemDrawsAMarkAndShortcutShowsLabel) {
@@ -414,16 +418,6 @@ TEST(MenuBar, PanelIsShiftedLeftToStayInsideTheWindow) {
         EXPECT_LE(c.rect.x + c.rect.w, narrow + 1);
     }
     EXPECT_TRUE(sawPanel);
-}
-
-TEST(MenuBar, MovingOntoADisabledRowClearsTheHighlight) {
-    Bar bar(sample());
-    click(bar, FILE_X, TITLE_Y);
-    move(bar, FILE_X + 10, NEW_Y);
-    ASSERT_TRUE(hasColor(draw(bar), menu::Theme{}.rowHighlight));
-
-    move(bar, FILE_X + 10, 26 + 24 + 4);  // 구분선
-    EXPECT_FALSE(hasColor(draw(bar), menu::Theme{}.rowHighlight));
 }
 
 TEST(MenuBar, EscapeStepsBackOneLevelAtATime) {

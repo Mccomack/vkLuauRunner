@@ -112,13 +112,10 @@ TEST(Clipboard, ClearCallsBackend) {
     EXPECT_THAT(f.run("print(Clipboard:HasText())"), testing::HasSubstr("false"));
 }
 
-TEST(Clipboard, GetImageIsNilWithoutImage) {
+TEST(Clipboard, GetImageBuildsTableOrNil) {
     Fixture f;
     EXPECT_THAT(f.run("print(Clipboard:GetImage())"), testing::HasSubstr("nil"));
-}
 
-TEST(Clipboard, GetImageBuildsTable) {
-    Fixture f;
     f.fake.img = ClipboardImage{2, 1, std::string("\x01\x02\x03\x04\xff\x00\x00\x80", 8)};
 
     std::string out = f.run(R"(

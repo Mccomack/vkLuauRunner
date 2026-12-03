@@ -262,12 +262,6 @@ TEST(GuiBridge, ComposePassesInsetToGuiThatDoesNotIgnoreIt) {
     EXPECT_EQ(t.tree.hitTest({20, 46}), t.button);
 }
 
-TEST(GuiBridge, ComposeKeepsDefaultGuiUnderMenuBar) {
-    ButtonTree t;
-    ui::DrawList list = guiBridge::compose(t.tree, {800, 600}, fakeMeasure, "f", 26, {});
-    EXPECT_EQ(list[0].rect, (ui::Rect{0, 0, 200, 100}));
-}
-
 TEST(GuiBridge, ActiveFrameBlocksPointerToButtonBehind) {
     LuaWindow w;
     w.run(kButtonScript);

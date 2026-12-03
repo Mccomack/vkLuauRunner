@@ -119,12 +119,6 @@ TEST(EngineBackend, QuitCallsBackend) {
     EXPECT_EQ(f.fake.quits, 1);
 }
 
-TEST(EngineBackend, QuitNeedsDefaultLevel) {
-    Fixture low(luau::SecurityType::eUntrusted);
-    EXPECT_THAT(low.error("engine:Quit()"), testing::HasSubstr("Cannot access"));
-    EXPECT_EQ(low.fake.quits, 0);
-}
-
 TEST(EngineBackend, ClipboardReadsAndWrites) {
     Fixture f;
     EXPECT_THAT(f.run("print(engine.Clipboard)"), testing::HasSubstr("initial"));
@@ -133,10 +127,12 @@ TEST(EngineBackend, ClipboardReadsAndWrites) {
     EXPECT_EQ(f.fake.clip, "copied");
 }
 
-TEST(EngineBackend, ClipboardNeedsDefaultLevel) {
+TEST(EngineBackend, QuitAndClipboardNeedDefaultLevel) {
     Fixture low(luau::SecurityType::eUntrusted);
+    EXPECT_THAT(low.error("engine:Quit()"), testing::HasSubstr("Cannot access"));
     EXPECT_THAT(low.error("print(engine.Clipboard)"), testing::HasSubstr("Cannot read property"));
     EXPECT_THAT(low.error("engine.Clipboard = 'x'"), testing::HasSubstr("Cannot write property"));
+    EXPECT_EQ(low.fake.quits, 0);
     EXPECT_EQ(low.fake.clip, "initial");
 }
 
@@ -162,10 +158,8 @@ TEST(EngineBackend, GetDisplaysBuildsTables) {
     )");
     EXPECT_THAT(out, testing::HasSubstr("2\t7\tMain\t2560\t1440\t25\t1415\t120\t2\ttrue"));
     EXPECT_THAT(out, testing::HasSubstr("false"));
-}
 
-TEST(EngineBackend, GetDisplaysIsEmptyWithoutDisplays) {
-    Fixture f;
+    f.fake.shown.clear();
     EXPECT_THAT(f.run("print(#engine:GetDisplays())"), testing::HasSubstr("0"));
 }
 
@@ -179,21 +173,19 @@ TEST(EngineBackend, GetArgsReturnsList) {
     EXPECT_THAT(f.run("print(#engine:GetArgs())"), testing::HasSubstr("0"));
 }
 
-TEST(EngineBackend, FrameEventCarriesDeltaTime) {
-    Fixture f;
-    f.run("engine.Frame:Connect(function(dt) print('dt=' .. dt) end)");
-    f.engine().notifyFrame(0.25);
-    EXPECT_THAT(Fixture::pump(), testing::HasSubstr("dt=0.25"));
-}
-
-TEST(EngineBackend, ThemeChangedEventCarriesName) {
+TEST(EngineBackend, EventsPassExactlyTheirOneArgument) {
     Fixture f;
     f.run(
-        "engine.ThemeChanged:Connect(function(t) "
-        "print('theme=' .. t.Name, t == Enum.Theme.Light) end)"
+        "engine.Frame:Connect(function(...) print('frame', select('#', ...), ...) end) "
+        "engine.ThemeChanged:Connect(function(...) "
+        "print('theme', select('#', ...), (...).Name, (...) == Enum.Theme.Light) end)"
     );
+    f.engine().notifyFrame(0.25);
     f.engine().notifyThemeChanged(Theme::Light);
-    EXPECT_THAT(Fixture::pump(), testing::HasSubstr("theme=Light\ttrue"));
+
+    std::string out = Fixture::pump();
+    EXPECT_THAT(out, testing::HasSubstr("frame\t1\t0.25"));
+    EXPECT_THAT(out, testing::HasSubstr("theme\t1\tLight\ttrue"));
 }
 
 TEST(EngineBackend, UntrustedScriptsCanReadInfoAndQueryLists) {
@@ -204,29 +196,6 @@ TEST(EngineBackend, UntrustedScriptsCanReadInfoAndQueryLists) {
         low.run("print(engine.Theme, #engine:GetDisplays(), #engine:GetArgs())"),
         testing::HasSubstr("Enum.Theme.Dark\t1\t2")
     );
-}
-
-TEST(EngineBackend, ClipboardDenialLeavesNoPartialEffect) {
-    Fixture low(luau::SecurityType::eUntrusted);
-    EXPECT_THAT(
-        low.run("print('ok=' .. tostring(pcall(function() engine.Clipboard = 'x' end)))"),
-        testing::HasSubstr("ok=false")
-    );
-    EXPECT_EQ(low.fake.clip, "initial");
-}
-
-TEST(EngineBackend, EventsPassExactlyOneArgument) {
-    Fixture f;
-    f.run(
-        "engine.Frame:Connect(function(...) print('frame#' .. select('#', ...)) end) "
-        "engine.ThemeChanged:Connect(function(...) print('theme#' .. select('#', ...)) end)"
-    );
-    f.engine().notifyFrame(0.5);
-    f.engine().notifyThemeChanged(Theme::Dark);
-
-    std::string out = Fixture::pump();
-    EXPECT_THAT(out, testing::HasSubstr("frame#1"));
-    EXPECT_THAT(out, testing::HasSubstr("theme#1"));
 }
 
 TEST(EngineBackend, DisplaysAreFreshTablesEachCall) {

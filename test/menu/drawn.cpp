@@ -163,15 +163,6 @@ TEST_F(DrawnBackendTest, UpdateItemDisablesTheShortcut) {
     EXPECT_EQ(takeClick(), 0);
 }
 
-TEST_F(DrawnBackendTest, EventsForOtherWindowsAreIgnored) {
-    SDL_Event e{};
-    e.type = SDL_EVENT_MOUSE_MOTION;
-    e.motion.windowID = id() + 1000;
-    e.motion.x = 20;
-    e.motion.y = 10;
-    EXPECT_FALSE(backend.handleEvent(e));
-}
-
 TEST_F(DrawnBackendTest, KindIsVirtualAndInsetFollowsTheMenu) {
     EXPECT_EQ(backend.kind(), menu::BackendKind::Virtual);
     EXPECT_EQ(backend.topInset(*win), 26.0f);

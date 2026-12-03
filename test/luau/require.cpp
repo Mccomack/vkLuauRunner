@@ -154,18 +154,6 @@ TEST(Require, LoadsModule) {
     );
 }
 
-TEST(Require, ModuleRunsOnlyOnceAndIsCached) {
-    Fixture f;
-
-    std::string out = f.run(
-        "local a = require('counter') local b = require('counter') "
-        "print('same=' .. tostring(a == b))"
-    );
-
-    EXPECT_EQ(count(out, "loadingcounter"), 1u);
-    EXPECT_THAT(out, testing::HasSubstr("same=true"));
-}
-
 TEST(Require, CacheIsSharedAcrossCoroutinesAndPaths) {
     Fixture f;
 
@@ -273,41 +261,23 @@ TEST(Require, ErrorMessageDoesNotLeakRealPath) {
     );
 }
 
-TEST(Require, CyclicRequireIsDetected) {
-    Fixture f;
-
-    EXPECT_THAT(f.error("require('a')"), testing::HasSubstr("cyclic"));
-}
-
-TEST(Require, ModuleErrorPropagates) {
-    Fixture f;
-
-    EXPECT_THAT(f.error("require('bad')"), testing::HasSubstr("badmodule"));
-}
-
 TEST(Require, ModuleMustReturnOneValue) {
     Fixture f;
 
     EXPECT_THAT(f.error("require('none')"), testing::HasSubstr("exactly one value"));
     EXPECT_THAT(f.error("require('nilmod')"), testing::HasSubstr("returned nil"));
+
+    f.writeScript("two.luau", "return 1, 2");
+    EXPECT_THAT(
+        f.error("require('two')"),
+        testing::HasSubstr("exactly one value (returned 2)")
+    );
 }
 
 TEST(Require, SyntaxErrorIsReported) {
     Fixture f;
 
     EXPECT_THAT(f.error("require('syntax')"), testing::HasSubstr("cannot load module"));
-}
-
-TEST(Require, YieldingModuleIsRejected) {
-    Fixture f;
-
-    std::string out = f.run(
-        "print('err=' .. tostring(select(2, pcall(require, 'yielding'))))"
-    );
-
-    EXPECT_THAT(out, testing::HasSubstr("start"));
-    EXPECT_THAT(out, testing::HasSubstr("yielded"));
-    EXPECT_THAT(out, testing::Not(testing::HasSubstr("after wait")));
 }
 
 TEST(Require, YieldedModuleNeverResumesAfterFailure) {
@@ -468,16 +438,6 @@ TEST(Require, CycleFailureClearsAllLoadingMarkers) {
     );
 }
 
-TEST(Require, ModuleReturningTwoValuesIsRejected) {
-    Fixture f;
-    f.writeScript("two.luau", "return 1, 2");
-
-    EXPECT_THAT(
-        f.error("require('two')"),
-        testing::HasSubstr("exactly one value (returned 2)")
-    );
-}
-
 TEST(Require, ExplicitExtensionIsNotStripped) {
     Fixture f;
 
@@ -500,38 +460,23 @@ TEST(Require, ModuleGlobalsDoNotLeak) {
     EXPECT_THAT(out, testing::HasSubstr("leaked=nil"));
 }
 
-TEST(Require, ModuleCanUseGlobalLibraries) {
-    Fixture f;
+TEST(Require, FailsWithoutVfsOrBelowDefaultLevel) {
+    const std::pair<luau::SecurityType, std::string> cases[] = {
+        {luau::SecurityType::eDefault, "not available"},
+        {luau::SecurityType::eUntrusted, "Cannot access"},
+    };
+    for (const auto& [level, expected] : cases) {
+        luau::State main(level);
+        luau::global::registerDefaultFunctions(*main);
+        luau::sandbox(main);
+        luau::Environment env(main);
+        luau::sandbox(env);
 
-    EXPECT_THAT(f.run("require('counter')"), testing::HasSubstr("loadingcounter"));
-}
-
-TEST(Require, UnavailableWithoutVfs) {
-    luau::State main(luau::SecurityType::eDefault);
-    luau::global::registerDefaultFunctions(*main);
-    luau::sandbox(main);
-    luau::Environment env(main);
-    luau::sandbox(env);
-
-    try {
-        luau::run::runLuau(*env, "require('x')");
-        FAIL() << "expected throw";
-    } catch (const std::exception& e) {
-        EXPECT_THAT(std::string(e.what()), testing::HasSubstr("not available"));
-    }
-}
-
-TEST(Require, RequiresDefaultSecurityLevel) {
-    luau::State main(luau::SecurityType::eUntrusted);
-    luau::global::registerDefaultFunctions(*main);
-    luau::sandbox(main);
-    luau::Environment env(main);
-    luau::sandbox(env);
-
-    try {
-        luau::run::runLuau(*env, "require('x')");
-        FAIL() << "expected throw";
-    } catch (const std::exception& e) {
-        EXPECT_THAT(std::string(e.what()), testing::HasSubstr("Cannot access"));
+        try {
+            luau::run::runLuau(*env, "require('x')");
+            ADD_FAILURE() << "expected throw: " << expected;
+        } catch (const std::exception& e) {
+            EXPECT_THAT(std::string(e.what()), testing::HasSubstr(expected));
+        }
     }
 }

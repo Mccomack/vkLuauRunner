@@ -119,6 +119,7 @@ TEST(FrameDriver, UnlimitedFpsAlwaysDue) {
     FrameDriver driver([] {});
 
     driver.setFpsLimit(-1);
+    EXPECT_EQ(driver.untilNextFrame(), 0ns);
     for (int k = 0; k < 3; k++)
         EXPECT_TRUE(driver.isFrameDue());
 
@@ -134,6 +135,7 @@ TEST(FrameDriver, ZeroFpsNeverDrawsOrBecomesDue) {
     driver.setFpsLimit(0);
 
     EXPECT_EQ(driver.getFpsLimit(), 0);
+    EXPECT_GE(driver.untilNextFrame(), 5ms);
     for (int k = 0; k < 3; k++) {
         driver.draw();
         driver.drawNow();
@@ -144,18 +146,6 @@ TEST(FrameDriver, ZeroFpsNeverDrawsOrBecomesDue) {
     driver.setFpsLimit(-1);
     driver.draw();
     EXPECT_EQ(calls, 1);
-}
-
-TEST(FrameDriver, ZeroFpsUntilNextFrameIsPausedSleep) {
-    FrameDriver driver([] {});
-    driver.setFpsLimit(0);
-    EXPECT_GE(driver.untilNextFrame(), 5ms);
-}
-
-TEST(FrameDriver, UnlimitedFpsUntilNextFrameIsZero) {
-    FrameDriver driver([] {});
-    driver.setFpsLimit(-1);
-    EXPECT_EQ(driver.untilNextFrame(), 0ns);
 }
 
 TEST(FrameDriver, FrameNotDueWithinInterval) {

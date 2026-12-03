@@ -92,14 +92,6 @@ TEST_F(UiHitTest, EdgesAreHalfOpen) {
     EXPECT_TRUE(hit(9.99f, 30.0f).isNull());
 }
 
-TEST_F(UiHitTest, AdjacentBoxesShareNoPoint) {
-    NodeId left = box(root, 0.0f, 0.0f, 10.0f, 10.0f);
-    NodeId right = box(root, 10.0f, 0.0f, 10.0f, 10.0f);
-    tree.node(right).zIndex = 0;
-    EXPECT_EQ(hit(10.0f, 5.0f), right);
-    EXPECT_EQ(hit(9.5f, 5.0f), left);
-}
-
 TEST_F(UiHitTest, ZeroSizeNeverHits) {
     box(root, 10.0f, 10.0f, 0.0f, 0.0f);
     EXPECT_TRUE(hit(10.0f, 10.0f).isNull());

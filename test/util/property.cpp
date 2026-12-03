@@ -23,73 +23,48 @@ TEST(Property, Comparison) {
 }
 
 TEST(Property, BindSet) {
-    Property<bool> val = false;
-    int calls = 0;
-
-    bool didBinded = false;
-
-    val.bindSet([&](const bool& old, const bool& req) {
-        calls++;
-        didBinded = true;
-
-        return false;
-    });
-
-    val = true;
-
-    EXPECT_FALSE(val);
-    EXPECT_TRUE(didBinded);
-    EXPECT_EQ(calls, 1);
-}
-
-TEST(Property, BindGet) {
-    Property<bool> val = false;
-    int calls = 0;
-
-    bool didBinded = false;
-
-    val.bindGet([&](const bool& now) {
-        calls++;
-        didBinded = true;
-
-        return true;
-    });
-
-    EXPECT_TRUE(val);
-    EXPECT_TRUE(didBinded);
-    EXPECT_EQ(calls, 1);
-}
-
-TEST(Property, BindSetArgs) {
     Property<int> val = 1;
-
-    int b_old, b_req;
+    int calls = 0;
+    int b_old = 0, b_req = 0;
 
     val.bindSet([&](const int& old, const int& req) {
+        calls++;
         b_old = old;
         b_req = req;
 
-        return req;
+        return 5;
     });
 
     val = 2;
 
+    EXPECT_EQ(int(val), 5);
+    EXPECT_EQ(calls, 1);
     EXPECT_EQ(b_old, 1);
     EXPECT_EQ(b_req, 2);
 }
 
-TEST(Property, BindGetArgs) {
-    Property<int> val = 1;
+TEST(Property, BindSetCanRejectValue) {
+    Property<bool> val = false;
+    val.bindSet([](const bool& old, const bool&) { return old; });
 
-    int b_now;
+    val = true;
+
+    EXPECT_FALSE(val);
+}
+
+TEST(Property, BindGet) {
+    Property<int> val = 1;
+    int calls = 0;
+    int b_now = 0;
 
     val.bindGet([&](const int& now) {
+        calls++;
         b_now = now;
 
-        return now;
+        return 7;
     });
 
-    int _ = val;
-
+    EXPECT_EQ(int(val), 7);
+    EXPECT_EQ(calls, 1);
     EXPECT_EQ(b_now, 1);
 }

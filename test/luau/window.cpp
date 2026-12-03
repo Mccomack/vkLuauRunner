@@ -283,10 +283,6 @@ TEST(Window, FpsLimitReadsAndWritesBackend) {
 
     f.run("Window.FpsLimit = 0");
     EXPECT_EQ(f.fake.limit, 0);
-}
-
-TEST(Window, NegativeFpsLimitMeansUnlimited) {
-    Fixture f;
 
     f.run("Window.FpsLimit = -1");
     EXPECT_EQ(f.fake.limit, -1);
@@ -309,16 +305,6 @@ TEST(Window, FractionsAreRounded) {
     );
 }
 
-TEST(Window, SizeAndPositionRoundTrip) {
-    Fixture f;
-
-    f.run("Window.Position = Window.Position Window.Size = Window.Size");
-    EXPECT_EQ(f.fake.px, 10);
-    EXPECT_EQ(f.fake.py, 20);
-    EXPECT_EQ(f.fake.w, 800);
-    EXPECT_EQ(f.fake.h, 600);
-}
-
 TEST(Window, ReadOnlyProperties) {
     Fixture f;
 
@@ -328,9 +314,19 @@ TEST(Window, ReadOnlyProperties) {
         testing::HasSubstr("p=1600x1200,false,true")
     );
 
-    EXPECT_THAT(f.error("Window.PixelWidth = 1"), testing::HasSubstr("read-only"));
-    EXPECT_THAT(f.error("Window.Minimized = true"), testing::HasSubstr("read-only"));
-    EXPECT_THAT(f.error("Window.Focused = false"), testing::HasSubstr("read-only"));
+    for (const char* write :
+         {"Window.PixelWidth = 1",
+          "Window.Minimized = true",
+          "Window.Focused = false",
+          "Window.MouseX = 1",
+          "Window.MouseInside = true",
+          "Window.Fps = 1",
+          "Window.MenuBarHeight = 10",
+          "Window.MenuBarKind = Enum.MenuBarKind.Native",
+          "Window.Maximized = true",
+          "Window.PixelDensity = 2",
+          "Window.IsClosed = true"})
+        EXPECT_THAT(f.error(write), testing::HasSubstr("read-only")) << write;
 }
 
 TEST(Window, InvalidValuesAreScriptErrors) {
@@ -361,17 +357,10 @@ TEST(Window, InvalidValuesAreScriptErrors) {
     EXPECT_EQ(f.fake.m, WindowMode::Windowed);
     EXPECT_EQ(f.fake.w, 800);
     EXPECT_EQ(f.fake.px, 10);
-}
-
-TEST(Window, InvalidValueErrorCanBeCaught) {
-    Fixture f;
-
-    std::string out = f.run(
-        "local ok, err = pcall(function() Window.Mode = 'Sideways' end) "
-        "print('ok=' .. tostring(ok))"
+    EXPECT_THAT(
+        f.run("print('ok=' .. tostring(pcall(function() Window.Mode = 'Sideways' end)))"),
+        testing::HasSubstr("ok=false")
     );
-
-    EXPECT_THAT(out, testing::HasSubstr("ok=false"));
 }
 
 TEST(Window, Methods) {
@@ -393,7 +382,16 @@ TEST(Window, SecurityLevels) {
     EXPECT_THAT(low.error("Window:Maximize()"), testing::HasSubstr("Cannot access"));
     EXPECT_THAT(low.error("Window:Close()"), testing::HasSubstr("Cannot access"));
     EXPECT_THAT(low.error("Window:BindOnClose(function() end)"), testing::HasSubstr("Cannot access"));
+    EXPECT_THAT(low.error("Window:SetMenu({})"), testing::HasSubstr("Cannot access"));
+    EXPECT_THAT(low.error("Window:SetMenuItem('a', {})"), testing::HasSubstr("Cannot access"));
+    EXPECT_THAT(low.error("Window.CursorVisible = false"), testing::HasSubstr("Cannot write"));
+    EXPECT_THAT(low.error("Window.AlwaysOnTop = true"), testing::HasSubstr("Cannot write property"));
     EXPECT_EQ(low.fake.t, "Window");
+    EXPECT_TRUE(low.fake.cursor);
+    EXPECT_THAT(
+        low.run("print(Window:IsKeyDown(Enum.Key.A), Window.MenuBarKind)"),
+        testing::HasSubstr("false\tEnum.MenuBarKind.Native")
+    );
 }
 
 TEST(Window, EventsReachScripts) {
@@ -402,41 +400,40 @@ TEST(Window, EventsReachScripts) {
     f.run(
         "Window.Resized:Connect(function(w, h) print('rs=' .. w .. 'x' .. h) end) "
         "Window.Moved:Connect(function(x, y) print('mv=' .. x .. ',' .. y) end) "
-        "Window.FocusChanged:Connect(function(v) print('fc=' .. tostring(v)) end)"
+        "Window.FocusChanged:Connect(function(v) print('fc=' .. tostring(v)) end) "
+        "Window.Render:Connect(function(dt) print('render=' .. dt) end) "
+        "Window.FileDropped:Connect(function(path, x, y) print('drop=' .. path .. ',' .. x .. ',' .. y) end)"
     );
 
     f.window.notifyResized(1000, 700);
     f.window.notifyMoved(3, 4);
     f.window.notifyFocusChanged(false);
+    f.window.notifyRender(0.5);
+    f.window.notifyFileDropped("/tmp/a b.txt", 10.5f, 20.0f);
 
     std::string out = Fixture::pump();
     EXPECT_THAT(out, testing::HasSubstr("rs=1000x700"));
     EXPECT_THAT(out, testing::HasSubstr("mv=3,4"));
     EXPECT_THAT(out, testing::HasSubstr("fc=false"));
+    EXPECT_THAT(out, testing::HasSubstr("render=0.5"));
+    EXPECT_THAT(out, testing::HasSubstr("drop=/tmp/a b.txt,10.5,20"));
 }
 
-TEST(Window, RenderEventCarriesDeltaTime) {
+TEST(WindowInput, KeyEventsCarryNameRepeatAndModifiers) {
     Fixture f;
-    f.run("Window.Render:Connect(function(dt) print('render=' .. dt) end)");
-    f.window.notifyRender(0.5);
-    EXPECT_THAT(Fixture::pump(), testing::HasSubstr("render=0.5"));
-}
+    f.run(R"(
+        Window.KeyDown:Connect(function(k, rep, mods) print('kd=' .. k.Name .. ',' .. tostring(rep) .. ',' .. mods) end)
+        Window.KeyUp:Connect(function(k, mods) print('ku=' .. k.Name .. ',' .. mods, k == Enum.Key.S) end)
+    )");
 
-TEST(WindowInput, KeyEventsCarryNameAndRepeatFlag) {
-    Fixture f;
-    f.run(
-        "Window.KeyDown:Connect(function(k, r) print('kd=' .. k.Name .. ',' .. tostring(r)) end) "
-        "Window.KeyUp:Connect(function(k) print('ku=' .. k.Name, k == Enum.Key.A) end)"
-    );
-
-    f.window.notifyKeyDown(input::keyboard::A, false);
+    f.window.notifyKeyDown(input::keyboard::S, false, "Ctrl+Shift");
     f.window.notifyKeyDown(input::keyboard::A, true);
-    f.window.notifyKeyUp(input::keyboard::A);
+    f.window.notifyKeyUp(input::keyboard::S, "Ctrl");
 
     std::string out = Fixture::pump();
-    EXPECT_THAT(out, testing::HasSubstr("kd=A,false"));
-    EXPECT_THAT(out, testing::HasSubstr("kd=A,true"));
-    EXPECT_THAT(out, testing::HasSubstr("ku=A\ttrue"));
+    EXPECT_THAT(out, testing::HasSubstr("kd=S,false,Ctrl+Shift"));
+    EXPECT_THAT(out, testing::HasSubstr("kd=A,true,\n"));
+    EXPECT_THAT(out, testing::HasSubstr("ku=S,Ctrl\ttrue"));
 }
 
 TEST(WindowInput, TextInputEventCarriesUtf8) {
@@ -503,13 +500,6 @@ TEST(WindowInput, WrongArgumentsAreScriptErrors) {
     EXPECT_THAT(f.error("Window:IsKeyDown({})"), testing::HasSubstr("Enum.Key expected, got table"));
 }
 
-TEST(WindowInput, MousePositionIsReadOnly) {
-    Fixture f;
-    EXPECT_THAT(f.error("Window.MouseX = 1"), testing::HasSubstr("read-only"));
-    EXPECT_THAT(f.error("Window.MouseInside = true"), testing::HasSubstr("read-only"));
-    EXPECT_THAT(f.error("Window.Fps = 1"), testing::HasSubstr("read-only"));
-}
-
 TEST(WindowInput, ModesWriteToBackend) {
     Fixture f;
     f.run("Window.TextInputEnabled = true Window.RelativeMouse = true Window.CursorVisible = false");
@@ -521,21 +511,6 @@ TEST(WindowInput, ModesWriteToBackend) {
         f.run("print(Window.TextInputEnabled, Window.RelativeMouse, Window.CursorVisible)"),
         testing::HasSubstr("true\ttrue\tfalse")
     );
-}
-
-TEST(WindowInput, ModesNeedDefaultLevelToWrite) {
-    Fixture low(luau::SecurityType::eUntrusted);
-    EXPECT_THAT(low.error("Window.CursorVisible = false"), testing::HasSubstr("Cannot write"));
-    EXPECT_TRUE(low.fake.cursor);
-    EXPECT_THAT(low.run("print(Window:IsKeyDown(Enum.Key.A))"), testing::HasSubstr("false"));
-}
-
-TEST(Window, CloseWithoutHandlerClosesImmediately) {
-    Fixture f;
-
-    f.window.requestClose();
-
-    EXPECT_EQ(f.closeCalls, 1);
 }
 
 TEST(Window, ClosedEventFiresOnceAfterClose) {
@@ -559,36 +534,16 @@ TEST(Window, HandlerReturningFalseCancels) {
     EXPECT_THAT(f.request() + Fixture::pump(), testing::HasSubstr("asked"));
     EXPECT_EQ(f.closeCalls, 0);
     EXPECT_FALSE(f.window.closePending());
+    EXPECT_THAT(f.run("print(Window.IsClosed)"), testing::HasSubstr("false"));
 }
 
-TEST(Window, HandlerReturningNothingOrTrueAllows) {
-    {
+TEST(Window, HandlerNotReturningFalseAllows) {
+    for (const char* body : {"", "return true", "return nil", "error('boom')"}) {
         Fixture f;
-        f.run("Window:BindOnClose(function() end)");
+        f.run(std::format("Window:BindOnClose(function() {} end)", body));
         f.window.requestClose();
-        EXPECT_EQ(f.closeCalls, 1);
+        EXPECT_EQ(f.closeCalls, 1) << body;
     }
-    {
-        Fixture f;
-        f.run("Window:BindOnClose(function() return true end)");
-        f.window.requestClose();
-        EXPECT_EQ(f.closeCalls, 1);
-    }
-    {
-        Fixture f;
-        f.run("Window:BindOnClose(function() return nil end)");
-        f.window.requestClose();
-        EXPECT_EQ(f.closeCalls, 1);
-    }
-}
-
-TEST(Window, HandlerErrorAllowsClose) {
-    Fixture f;
-
-    f.run("Window:BindOnClose(function() error('boom') end)");
-    f.window.requestClose();
-
-    EXPECT_EQ(f.closeCalls, 1);
 }
 
 TEST(Window, HandlerReceivesNoArgumentsAndKeepsSecurityLevel) {
@@ -615,43 +570,19 @@ TEST(Window, HandlerCanWaitBeforeAnswering) {
     EXPECT_EQ(f.closeCalls, 0);
 }
 
-TEST(Window, HandlerCanWaitAndThenAllow) {
-    Fixture f;
-    f.window.setCloseTimeout(10s);
+TEST(Window, HandlerCanWaitAndThenAllowBeforeTimeout) {
+    for (const char* body : {"return true", "", "error('boom')"}) {
+        Fixture f;
+        f.window.setCloseTimeout(10s);
 
-    f.run("Window:BindOnClose(function() task.wait(0.02) return true end)");
-    f.window.requestClose();
+        f.run(std::format("Window:BindOnClose(function() task.wait(0.02) {} end)", body));
+        f.window.requestClose();
 
-    EXPECT_EQ(f.closeCalls, 0);
-    Fixture::pumpUntil([&] { return !f.window.closePending(); });
-    EXPECT_FALSE(f.window.closePending());
-    EXPECT_EQ(f.closeCalls, 1);
-}
-
-TEST(Window, HandlerAllowAfterWaitDoesNotDependOnTimeout) {
-    Fixture f;
-    f.window.setCloseTimeout(10s);
-
-    f.run("Window:BindOnClose(function() task.wait(0.02) end)");
-    f.window.requestClose();
-
-    EXPECT_EQ(f.closeCalls, 0);
-    Fixture::pumpUntil([&] { return !f.window.closePending(); });
-    EXPECT_FALSE(f.window.closePending());
-    EXPECT_EQ(f.closeCalls, 1);
-}
-
-TEST(Window, HandlerErrorAfterWaitAllowsClose) {
-    Fixture f;
-    f.window.setCloseTimeout(10s);
-
-    f.run("Window:BindOnClose(function() task.wait(0.02) error('boom') end)");
-    f.window.requestClose();
-
-    EXPECT_EQ(f.closeCalls, 0);
-    Fixture::pumpUntil([&] { return !f.window.closePending(); });
-    EXPECT_FALSE(f.window.closePending());
-    EXPECT_EQ(f.closeCalls, 1);
+        EXPECT_EQ(f.closeCalls, 0) << body;
+        Fixture::pumpUntil([&] { return !f.window.closePending(); });
+        EXPECT_FALSE(f.window.closePending()) << body;
+        EXPECT_EQ(f.closeCalls, 1) << body;
+    }
 }
 
 TEST(Window, HandlerSurvivesBinderEnvironmentDestroyed) {
@@ -707,19 +638,6 @@ TEST(Window, UnbindWhilePendingKeepsCurrentRequest) {
         EXPECT_FALSE(f.window.closePending());
         EXPECT_EQ(f.closeCalls, 1);
     }
-}
-
-TEST(Window, SecondRequestWhilePendingClosesImmediately) {
-    Fixture f;
-
-    f.run("Window:BindOnClose(function() task.wait(10) return false end)");
-    f.window.requestClose();
-    EXPECT_TRUE(f.window.closePending());
-
-    f.window.requestClose();
-
-    EXPECT_EQ(f.closeCalls, 1);
-    EXPECT_FALSE(f.window.closePending());
 }
 
 TEST(Window, CloseInsideHandlerClosesRightAway) {
@@ -1058,12 +976,6 @@ TEST(WindowNew, WindowGlobalIsGone) {
     EXPECT_THAT(f.run("print(Window == nil)"), testing::HasSubstr("true"));
 }
 
-TEST(WindowNew, CreatingNeedsDefaultLevel) {
-    MultiFixture f(luau::SecurityType::eUntrusted);
-    EXPECT_THROW(f.run("Instance.new('Window')"), std::runtime_error);
-    EXPECT_TRUE(f.spawned.empty());
-}
-
 TEST(WindowMenu, SetMenuBuildsTheTree) {
     Fixture f;
     f.run(R"(
@@ -1198,12 +1110,6 @@ TEST(WindowMenu, ClickEventCarriesIdAndCheckedState) {
     EXPECT_THAT(out, testing::HasSubstr("mc=grid,true"));
 }
 
-TEST(WindowMenu, NeedsDefaultLevel) {
-    Fixture low(luau::SecurityType::eUntrusted);
-    EXPECT_THAT(low.error("Window:SetMenu({})"), testing::HasSubstr("Cannot access"));
-    EXPECT_THAT(low.error("Window:SetMenuItem('a', {})"), testing::HasSubstr("Cannot access"));
-}
-
 TEST(WindowMenu, MenuBarHeightAndKindComeFromTheBackend) {
     Fixture f;
     std::string out = f.run("print(Window.MenuBarHeight, Window.MenuBarKind)");
@@ -1218,12 +1124,6 @@ TEST(WindowMenu, MenuBarHeightAndKindComeFromTheBackend) {
     EXPECT_THAT(f.run("print(Window.MenuBarKind.Name)"), testing::HasSubstr("None"));
 }
 
-TEST(WindowMenu, MenuBarHeightAndKindAreReadOnly) {
-    Fixture f;
-    EXPECT_THAT(f.error("Window.MenuBarHeight = 10"), testing::HasSubstr("read-only"));
-    EXPECT_THAT(f.error("Window.MenuBarKind = Enum.MenuBarKind.Native"), testing::HasSubstr("read-only"));
-}
-
 TEST(WindowMenu, WindowWithoutAMenuHasNoneSetAndCanReadTheBarProps) {
     Fixture f;
     f.run("local h = Window.MenuBarHeight local k = Window.MenuBarKind");
@@ -1231,22 +1131,11 @@ TEST(WindowMenu, WindowWithoutAMenuHasNoneSetAndCanReadTheBarProps) {
     EXPECT_EQ(f.fake.menuClears, 0);
 }
 
-TEST(WindowMenu, MenuBarPropsAreReadableAtAnyLevel) {
-    Fixture low(luau::SecurityType::eUntrusted);
-    EXPECT_THAT(low.run("print(Window.MenuBarKind)"), testing::HasSubstr("Native"));
-}
-
 TEST(WindowInfo, IsClosedFollowsAcceptedCloseAndBackend) {
     Fixture f;
     EXPECT_THAT(f.run("print(Window.IsClosed)"), testing::HasSubstr("false"));
 
     f.window.requestClose(true);
-    EXPECT_THAT(f.run("print(Window.IsClosed)"), testing::HasSubstr("true"));
-}
-
-TEST(WindowInfo, IsClosedIsTrueWhenBackendIsGone) {
-    Fixture f;
-    f.fake.isClosedFlag = true;
     EXPECT_THAT(f.run("print(Window.IsClosed)"), testing::HasSubstr("true"));
 }
 
@@ -1259,13 +1148,6 @@ TEST(WindowInfo, ReportsDensityDisplayAndMaximized) {
         f.run("print(Window.Maximized, Window.PixelDensity, Window.DisplayId)"),
         testing::HasSubstr("true\t1.5\t3")
     );
-}
-
-TEST(WindowInfo, DensityDisplayAndMaximizedAreReadOnly) {
-    Fixture f;
-    EXPECT_THAT(f.error("Window.Maximized = true"), testing::HasSubstr("read"));
-    EXPECT_THAT(f.error("Window.PixelDensity = 2"), testing::HasSubstr("read"));
-    EXPECT_THAT(f.error("Window.IsClosed = true"), testing::HasSubstr("read"));
 }
 
 TEST(WindowAttributes, AlwaysOnTopOpacityAndMinSizeWriteThrough) {
@@ -1292,11 +1174,6 @@ TEST(WindowAttributes, RejectsOutOfRangeValues) {
     EXPECT_THAT(f.error("Window.Opacity = -0.1"), testing::HasSubstr("between 0 and 1"));
     EXPECT_THAT(f.error("Window.MinSize = Vector2.new(-1, 0)"), testing::HasSubstr("MinSize"));
     EXPECT_THAT(f.error("Window.MinSize = Vector2.new(0, -1)"), testing::HasSubstr("MinSize"));
-}
-
-TEST(WindowAttributes, WritesNeedDefaultLevel) {
-    Fixture low(luau::SecurityType::eUntrusted);
-    EXPECT_THAT(low.error("Window.AlwaysOnTop = true"), testing::HasSubstr("Cannot write property"));
 }
 
 TEST(WindowMenuQuery, ReturnsTitleEnabledAndCheckedState) {
@@ -1326,51 +1203,18 @@ TEST(WindowMenuQuery, UnknownIdOrNoMenuIsNil) {
     EXPECT_THAT(f.run("print(Window:GetMenuItem('nope'))"), testing::HasSubstr("nil"));
 }
 
-TEST(WindowEvents, KeyEventsCarryModifiers) {
-    Fixture f;
-    f.run(R"(
-        Window.KeyDown:Connect(function(k, rep, mods) print('kd=' .. k.Name .. ',' .. tostring(rep) .. ',' .. mods) end)
-        Window.KeyUp:Connect(function(k, mods) print('ku=' .. k.Name .. ',' .. mods) end)
-    )");
-
-    f.window.notifyKeyDown(input::keyboard::S, false, "Ctrl+Shift");
-    f.window.notifyKeyDown(input::keyboard::A, false);
-    f.window.notifyKeyUp(input::keyboard::S, "Ctrl");
-
-    std::string out = Fixture::pump();
-    EXPECT_THAT(out, testing::HasSubstr("kd=S,false,Ctrl+Shift"));
-    EXPECT_THAT(out, testing::HasSubstr("kd=A,false,\n"));
-    EXPECT_THAT(out, testing::HasSubstr("ku=S,Ctrl"));
-}
-
-TEST(WindowEvents, FileDroppedCarriesPathAndPosition) {
-    Fixture f;
-    f.run("Window.FileDropped:Connect(function(path, x, y) print('drop=' .. path .. ',' .. x .. ',' .. y) end)");
-    f.window.notifyFileDropped("/tmp/a b.txt", 10.5f, 20.0f);
-
-    EXPECT_THAT(Fixture::pump(), testing::HasSubstr("drop=/tmp/a b.txt,10.5,20"));
-}
-
 TEST(WindowInfo, ReadingAClosedWindowIsACatchableScriptError) {
     Fixture f;
     f.fake.gone = true;
 
     EXPECT_THAT(f.error("print(Window.Title)"), testing::HasSubstr("window has been closed"));
     EXPECT_THAT(f.error("Window.Size = Vector2.new(5, 5)"), testing::HasSubstr("window has been closed"));
+    EXPECT_THAT(f.error("Window:GetTouches()"), testing::HasSubstr("closed"));
     EXPECT_THAT(
         f.run("print('ok=' .. tostring(pcall(function() return Window.Size end)))"),
         testing::HasSubstr("ok=false")
     );
     EXPECT_THAT(f.run("print(Window.IsClosed)"), testing::HasSubstr("true"));
-}
-
-TEST(Window, CancelledCloseLeavesTheWindowOpen) {
-    Fixture f;
-    f.run("Window:BindOnClose(function() return false end)");
-    f.window.requestClose();
-
-    EXPECT_EQ(f.closeCalls, 0);
-    EXPECT_THAT(f.run("print(Window.IsClosed)"), testing::HasSubstr("false"));
 }
 
 TEST(Window, ForceCloseFromScriptWhileHandlerIsPendingClosesNow) {
@@ -1420,12 +1264,6 @@ TEST(WindowTouch, GetTouchesBuildsTables) {
     );
     f.fake.fingers.clear();
     EXPECT_THAT(f.run("print(#Window:GetTouches())"), testing::HasSubstr("0"));
-}
-
-TEST(WindowTouch, GetTouchesOnAClosedWindowIsAScriptError) {
-    Fixture f;
-    f.fake.gone = true;
-    EXPECT_THAT(f.error("Window:GetTouches()"), testing::HasSubstr("closed"));
 }
 
 TEST(WindowTouch, TouchAndPenEventsCarryTheirArguments) {

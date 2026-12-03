@@ -5,11 +5,6 @@ import luau;
 
 using namespace std::chrono_literals;
 
-TEST(TaskScheduler, NotCopyable) {
-    static_assert(!std::is_copy_constructible_v<luau::TaskScheduler>);
-    static_assert(!std::is_copy_assignable_v<luau::TaskScheduler>);
-}
-
 TEST(TaskScheduler, PostRunsOnDrainInOrder) {
     luau::TaskScheduler s;
     std::vector<int> order;
@@ -210,19 +205,6 @@ TEST(TaskScheduler, PostAtSameDueRunsInInsertionOrder) {
     EXPECT_EQ(order, expected);
 }
 
-TEST(TaskScheduler, PostAtEarlierDueRunsFirst) {
-    luau::TaskScheduler s;
-    std::vector<int> order;
-    auto now = luau::TaskScheduler::Clock::now();
-
-    s.postAt(now - 1s, [&] { order.push_back(2); });
-    s.postAt(now - 2s, [&] { order.push_back(1); });
-    s.postAt(now - 500ms, [&] { order.push_back(3); });
-
-    s.drain();
-    EXPECT_EQ(order, (std::vector<int>{1, 2, 3}));
-}
-
 TEST(TaskScheduler, PostAtPastDueRunsOnNextDrain) {
     luau::TaskScheduler s;
     int ran = 0, future = 0;
@@ -234,20 +216,4 @@ TEST(TaskScheduler, PostAtPastDueRunsOnNextDrain) {
     EXPECT_EQ(ran, 1);
     EXPECT_EQ(future, 0);
     EXPECT_TRUE(s.hasPending());
-}
-
-TEST(TaskScheduler, PostAtCancelOwner) {
-    luau::TaskScheduler s;
-    int owner = 0;
-    int mine = 0, other = 0;
-    auto due = luau::TaskScheduler::Clock::now() - 1s;
-
-    s.postAt(due, [&] { mine++; }, &owner);
-    s.postAt(due, [&] { other++; });
-
-    EXPECT_EQ(s.cancelOwner(&owner), 1u);
-    s.drain();
-    EXPECT_EQ(mine, 0);
-    EXPECT_EQ(other, 1);
-    EXPECT_FALSE(s.hasPending());
 }

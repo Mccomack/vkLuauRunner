@@ -86,10 +86,7 @@ TEST(NotifyCenter, RejectsNulAndInvalidUtf8) {
     notify::Notice sub{"t", "b", "\xFF"};
     EXPECT_THROW(f.center->show(sub), std::invalid_argument);
     EXPECT_TRUE(f.fake->shown.empty());
-}
 
-TEST(NotifyCenter, AcceptsMultibyteText) {
-    Fixture f;
     EXPECT_NO_THROW(f.center->show(Fixture::notice("알림 \xEF\xBF\xBD", "본문")));
 }
 
