@@ -32,8 +32,9 @@ export class LuauGamepadImpl : public luau::object::GamepadBackend {
     LuauGamepadImpl(const LuauGamepadImpl&) = delete;
     LuauGamepadImpl& operator=(const LuauGamepadImpl&) = delete;
 
-    // 열지 않은 기기는 SDL이 버튼, 축 이벤트를 보내지 않아서 ADDED에서 엶
-    void process(const SDL_Event& e, luau::object::GamepadObject& sink) {
+    // 열지 않은 기기는 SDL이 버튼, 축 이벤트를 보내지 않아서 ADDED에서 엶.
+    // sink가 null이어도 기기 상태는 추적
+    void process(const SDL_Event& e, luau::object::Gamepad* sink) {
         if (e.type == SDL_EVENT_GAMEPAD_ADDED) {
             SDL_JoystickID id = e.gdevice.which;
             if (opened.contains(id))
@@ -50,26 +51,30 @@ export class LuauGamepadImpl : public luau::object::GamepadBackend {
             const char* name = SDL_GetGamepadName(pad);
             std::string n = name ? name : "";
             state.add(id, n, input::gamepadTypeFromSDL(SDL_GetGamepadType(pad)));
-            sink.notifyConnected(static_cast<int>(id), n);
+            if (sink)
+                sink->notifyConnected(static_cast<int>(id), n);
             return;
         }
 
         auto change = state.process(e);
         if (!change)
             return;
+        if (change->kind == input::gamepads::Change::Kind::Removed)
+            close(change->id);
+        if (!sink)
+            return;
 
         int id = static_cast<int>(change->id);
         using Kind = input::gamepads::Change::Kind;
         switch (change->kind) {
             case Kind::Removed:
-                close(change->id);
-                sink.notifyDisconnected(id);
+                sink->notifyDisconnected(id);
                 break;
             case Kind::Button:
-                sink.notifyButton(id, change->button, change->down);
+                sink->notifyButton(id, change->button, change->down);
                 break;
             case Kind::Axis:
-                sink.notifyAxisMoved(id, change->axis, change->value);
+                sink->notifyAxisMoved(id, change->axis, change->value);
                 break;
         }
     }

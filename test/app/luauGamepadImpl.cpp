@@ -53,7 +53,8 @@ namespace {
             SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
         }
 
-        void attach() {
+        void attach() { attach(object.get()); }
+        void attach(luau::object::Gamepad* sink) {
             SDL_VirtualJoystickDesc desc;
             SDL_INIT_INTERFACE(&desc);
             desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
@@ -64,14 +65,15 @@ namespace {
             desc.Rumble = recordRumble;
             virtualId = SDL_AttachVirtualJoystick(&desc);
             ASSERT_NE(virtualId, 0u) << SDL_GetError();
-            pumpSDL();
+            pumpSDL(sink);
         }
 
-        void pumpSDL() {
+        void pumpSDL() { pumpSDL(object.get()); }
+        void pumpSDL(luau::object::Gamepad* sink) {
             SDL_UpdateJoysticks();
             SDL_Event e;
             while (SDL_PollEvent(&e))
-                impl->process(e, *object);
+                impl->process(e, sink);
         }
 
         SDL_Joystick* joystick() { return SDL_GetJoystickFromID(virtualId); }
@@ -172,4 +174,19 @@ TEST_F(LuauGamepadImplTest, DetachDisconnectsAndClearsState) {
     EXPECT_FALSE(impl->buttonDown(id, gamepadButton::South));
     EXPECT_FALSE(impl->rumble(id, 1, 1, 100));
     EXPECT_THAT(pumpLuau(), testing::HasSubstr(std::format("dis\t{}", id)));
+}
+
+// 앱은 Gamepad 서비스를 처음 GetService할 때 만듦: 그 전 이벤트도 추적해야 함
+TEST_F(LuauGamepadImplTest, PadsAreTrackedBeforeTheServiceExists) {
+    attach(nullptr);
+    int id = static_cast<int>(virtualId);
+    ASSERT_TRUE(SDL_SetJoystickVirtualButton(joystick(), SDL_GAMEPAD_BUTTON_SOUTH, true));
+    pumpSDL(nullptr);
+
+    std::string out = run(std::format(
+        "print(#Gamepad:GetConnected(), "
+        "Gamepad:IsButtonDown({}, Enum.GamepadButton.South))",
+        id
+    ));
+    EXPECT_THAT(out, testing::HasSubstr("1\ttrue"));
 }

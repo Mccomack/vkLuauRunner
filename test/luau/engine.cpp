@@ -292,3 +292,108 @@ TEST(Engine, AddRejectsUnknownServices) {
     luau::objRegInfo bogus{.name = "Camera"};
     EXPECT_THROW(luau::object::addService(*main, bogus), std::invalid_argument);
 }
+
+namespace {
+    // Clipboard(eDefault)를 지연 생성하는 State 하나
+    struct LazyFixture {
+        FakeClipboard clipboard;
+        int made = 0;
+        bool fail = false;
+        luau::service::Lazy<luau::object::ClipboardObject> service{[this] {
+            made++;
+            if (fail)
+                throw std::runtime_error("clipboard backend is down");
+            return std::make_unique<luau::object::ClipboardObject>(clipboard);
+        }};
+        std::unique_ptr<luau::State> main;
+
+        LazyFixture()
+            : main(std::make_unique<luau::State>(SecurityType::eDefault)) {
+            addTo(**main);
+            luau::sandbox(*main);
+        }
+
+        void addTo(lua_State* L) {
+            luau::global::registerDefaultFunctions(L);
+            luau::object::addService(L, "Clipboard", service.factory());
+        }
+
+        std::string run(SecurityType level, const std::string& src) {
+            luau::Environment env(*main, level);
+            luau::sandbox(env);
+            testing::internal::CaptureStdout();
+            try {
+                luau::run::runLuau(*env, src);
+            } catch (const std::exception& e) {
+                testing::internal::GetCapturedStdout();
+                return std::string("error: ") + e.what();
+            }
+            return testing::internal::GetCapturedStdout();
+        }
+    };
+}
+
+TEST(Engine, LazyServiceIsCreatedOnceOnFirstGetService) {
+    LazyFixture f;
+    EXPECT_EQ(f.made, 0);
+    EXPECT_EQ(f.service.find(), nullptr);
+
+    EXPECT_THAT(
+        f.run(
+            SecurityType::eDefault,
+            "local a = engine:GetService('Clipboard') "
+            "print(rawequal(a, engine:GetService('Clipboard')), a:GetText())"
+        ),
+        HasSubstr("true\tclip")
+    );
+    f.run(SecurityType::eDefault, "engine:GetService('Clipboard')");
+    EXPECT_EQ(f.made, 1);
+    EXPECT_NE(f.service.find(), nullptr);
+
+    luau::State other(SecurityType::eDefault);
+    f.addTo(*other);
+    luau::Environment env(other);
+    luau::run::runLuau(*env, "assert(engine:GetService('Clipboard'))");
+    EXPECT_EQ(f.made, 1);
+}
+
+TEST(Engine, RefusedGetServiceCreatesNothing) {
+    LazyFixture f;
+    EXPECT_THAT(
+        f.run(SecurityType::eUntrusted, "engine:GetService('Clipboard')"),
+        HasSubstr("Cannot get service 'Clipboard'")
+    );
+    EXPECT_EQ(f.made, 0);
+    EXPECT_EQ(f.service.find(), nullptr);
+}
+
+TEST(Engine, CachedServiceIsStillRefusedToLowLevel) {
+    LazyFixture f;
+    f.run(SecurityType::eDefault, "engine:GetService('Clipboard')");
+    ASSERT_EQ(f.made, 1);
+
+    EXPECT_THAT(
+        f.run(SecurityType::eUntrusted, "engine:GetService('Clipboard')"),
+        HasSubstr("Cannot get service 'Clipboard'")
+    );
+}
+
+TEST(Engine, FailedFactoryIsScriptErrorAndRetries) {
+    LazyFixture f;
+    f.fail = true;
+    EXPECT_THAT(
+        f.run(SecurityType::eDefault, "engine:GetService('Clipboard')"),
+        HasSubstr("clipboard backend is down")
+    );
+    EXPECT_EQ(f.service.find(), nullptr);
+
+    f.fail = false;
+    EXPECT_THAT(
+        f.run(
+            SecurityType::eDefault,
+            "print(engine:GetService('Clipboard'):HasText())"
+        ),
+        HasSubstr("true")
+    );
+    EXPECT_EQ(f.made, 2);
+}

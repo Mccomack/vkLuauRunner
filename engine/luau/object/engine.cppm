@@ -8,6 +8,7 @@ import :object.event;
 import :object.instance.values;
 import :object.registry;
 import :service;
+import :service.serviceProvider;
 import projinfo;
 import ui;
 import property;
@@ -58,8 +59,7 @@ export namespace luau::object {
        private:
         LuauEngine* backend = nullptr;
 
-        // service::kServices와 같은 순서. 비면 아직 없는 서비스
-        std::array<const objRegInfo*, std::size(service::kServices)> services{};
+        service::ServiceProvider services;
 
         Property<std::string> name;
         Property<std::string> version;
@@ -101,6 +101,10 @@ export namespace luau::object {
 
         // 모르는 이름은 std::invalid_argument. info는 State보다 오래 살아야 함
         void addService(const objRegInfo& info);
+        // 처음 허용된 GetService에서 부름. 모르는 이름은 std::invalid_argument
+        void addService(std::string_view name, service::Factory factory) {
+            services.add(name, std::move(factory));
+        }
         // nullptr이면 해제. backend는 State보다 오래 살아야 함
         void setBackend(LuauEngine* b) { backend = b; }
 
@@ -117,19 +121,17 @@ export namespace luau::object {
 
     // info는 State보다 오래 살아야 함. engine이 없으면 등록
     void addService(lua_State* L, const objRegInfo& info);
+    void addService(
+        lua_State* L,
+        std::string_view name,
+        service::Factory factory
+    );
 }
 
 using luau::object::EngineObject;
 
 namespace {
     constexpr const char* kEngineKey = "__vkluau_engine";
-
-    const luau::service::Requirement* findService(std::string_view name) {
-        for (const luau::service::Requirement& r : luau::service::kServices)
-            if (r.name == name)
-                return &r;
-        return nullptr;
-    }
 
     void setInt(lua_State* L, const char* key, int v) {
         lua_pushinteger(L, v);
@@ -203,64 +205,11 @@ luau::object::LuauEngine& EngineObject::app() const {
 }
 
 void EngineObject::addService(const objRegInfo& info) {
-    const service::Requirement* r = findService(info.name);
-    if (!r)
-        throw std::invalid_argument("unknown service: " + info.name);
-    services[r - std::begin(service::kServices)] = &info;
+    services.add(info.name, [&info]() -> const objRegInfo& { return info; });
 }
 
-// 서비스마다 userdata 하나: 레지스트리[&engine][이름]에 보관
 int EngineObject::lGetService(lua_State* L) {
-    EngineObject& e = self(L);
-    std::size_t len = 0;
-    const char* name = luaL_checklstring(L, 2, &len);
-
-    const service::Requirement* r = findService({name, len});
-    if (!r)
-        luaL_argerror(
-            L, 2, lua_pushfstring(L, "unknown service '%s'", name)
-        );
-
-    if (!canAccess(L, r->level, r->cap)) {
-        auto* env = static_cast<environmentContext*>(lua_getthreaddata(L));
-        std::string_view perm = capabilityName(r->cap);
-        luaL_error(
-            L,
-            "Cannot get service '%s'. required level: %d, current level: "
-            "%d. %s%s%s",
-            name,
-            static_cast<int>(r->level),
-            env ? static_cast<int>(env->secType) : 0,
-            perm.empty() ? "" : "permission: \"",
-            perm.empty() ? "" : perm.data(),
-            perm.empty() ? "" : "\""
-        );
-    }
-
-    const objRegInfo* info = e.services[r - std::begin(service::kServices)];
-    if (!info)
-        luaL_error(L, "service '%s' is not available", name);
-
-    lua_pushlightuserdata(L, &e);
-    lua_rawget(L, LUA_REGISTRYINDEX);
-    if (lua_isnil(L, -1)) {
-        lua_pop(L, 1);
-        lua_newtable(L);
-        lua_pushlightuserdata(L, &e);
-        lua_pushvalue(L, -2);
-        lua_rawset(L, LUA_REGISTRYINDEX);
-    }
-
-    lua_pushvalue(L, 2);
-    lua_rawget(L, -2);
-    if (lua_isnil(L, -1)) {
-        lua_pop(L, 1);
-        pushObject(L, *info);
-        lua_pushvalue(L, 2);
-        lua_pushvalue(L, -2);
-        lua_rawset(L, -4);
-    }
-    return 1;
+    return self(L).services.push(L, 2);
 }
 
 int EngineObject::lQuit(lua_State* L) {
@@ -350,7 +299,15 @@ void luau::object::registerEngine(lua_State* L) {
 }
 
 void luau::object::addService(lua_State* L, const objRegInfo& info) {
-    engine(L).addService(info);
+    addService(L, info.name, [&info]() -> const objRegInfo& { return info; });
+}
+
+void luau::object::addService(
+    lua_State* L,
+    std::string_view name,
+    service::Factory factory
+) {
+    engine(L).addService(name, std::move(factory));
 
     lua_getglobal(L, "engine");
     bool missing = lua_isnil(L, -1);

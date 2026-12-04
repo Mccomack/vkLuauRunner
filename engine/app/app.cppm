@@ -84,7 +84,9 @@ class app::app {
     std::unique_ptr<menu::Backend> menus;
     // luaState보다 오래 살아야 함
     std::unique_ptr<luau::object::DialogBackend> dialogs;
-    luau::service::DialogService dialogService{dialogs.get()};
+    luau::service::Lazy<luau::service::DialogService> dialogService{[this] {
+        return std::make_unique<luau::service::DialogService>(dialogs.get());
+    }};
 
     // 창은 전부 스크립트가 만듦. 닫힌 창의 객체는 State가 끝날 때까지 남김:
     // 스크립트가 핸들을 쥐고 있음. luaState보다 먼저 선언 (종료 훅)
@@ -167,16 +169,29 @@ class app::app {
 
     bool quitRequested = false;
     LuauEngineImpl engineImpl{[this] { quitRequested = true; }};
+    // 서비스는 처음 허용된 GetService에서 만듦. 없으면 알림을 건너뜀
     LuauGamepadImpl gamepadImpl;
-    luau::object::GamepadObject gamepadObject{gamepadImpl};
+    luau::service::Lazy<luau::object::GamepadObject> gamepadService{[this] {
+        return std::make_unique<luau::object::GamepadObject>(gamepadImpl);
+    }};
     // shortcutImpl보다 오래 살아야 함
     std::unique_ptr<globalshortcut::Backend> shortcutBackend;
     LuauGlobalShortcutImpl shortcutImpl{*shortcutBackend, os::os == os::macOS};
-    luau::object::GlobalShortcutObject shortcutObject{shortcutImpl};
+    luau::service::Lazy<luau::object::GlobalShortcutObject> shortcutService{
+        [this] {
+            return std::make_unique<luau::object::GlobalShortcutObject>(
+                shortcutImpl
+            );
+        }
+    };
     LuauClipboardImpl clipboardImpl;
-    luau::object::ClipboardObject clipboardObject{clipboardImpl};
+    luau::service::Lazy<luau::object::ClipboardObject> clipboardService{[this] {
+        return std::make_unique<luau::object::ClipboardObject>(clipboardImpl);
+    }};
     LuauPowerImpl powerImpl;
-    luau::object::PowerObject powerObject{powerImpl};
+    luau::service::Lazy<luau::object::PowerObject> powerService{[this] {
+        return std::make_unique<luau::object::PowerObject>(powerImpl);
+    }};
     std::chrono::steady_clock::time_point lastPowerPoll =
         std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point lastTick =
@@ -221,11 +236,14 @@ class app::app {
         luau::library::registerDefaultLibraries(*luaState);
         luau::object::engine(*luaState).setBackend(&engineImpl);
         luau::object::registerDefaultObjects(*luaState);
-        luau::object::addService(*luaState, gamepadObject.info());
-        luau::object::addService(*luaState, shortcutObject.info());
-        luau::object::addService(*luaState, clipboardObject.info());
-        luau::object::addService(*luaState, powerObject.info());
-        luau::object::addService(*luaState, dialogService.info());
+        auto* L = *luaState;
+        luau::object::addService(L, "Gamepad", gamepadService.factory());
+        luau::object::addService(
+            L, "GlobalShortcut", shortcutService.factory()
+        );
+        luau::object::addService(L, "Clipboard", clipboardService.factory());
+        luau::object::addService(L, "Power", powerService.factory());
+        luau::object::addService(L, "Dialog", dialogService.factory());
         desktop.install(*luaState);
 
         luau::object::registerInstanceLibrary(*luaState);
@@ -718,7 +736,7 @@ void app::app::run() {
                 case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
                 case SDL_EVENT_GAMEPAD_BUTTON_UP:
                 case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-                    gamepadImpl.process(e, gamepadObject);
+                    gamepadImpl.process(e, gamepadService.find());
                     break;
                 // 게임패드와 함께 오는 조이스틱 이벤트, 쓰지 않는 게임패드 이벤트
                 case SDL_EVENT_JOYSTICK_AXIS_MOTION:
@@ -755,7 +773,8 @@ void app::app::run() {
                     });
                     break;
                 case SDL_EVENT_CLIPBOARD_UPDATE:
-                    clipboardObject.notifyChanged();
+                    if (auto* c = clipboardService.find())
+                        c->notifyChanged();
                     break;
                 default:
                     if (e.type == menu::eventType() &&
@@ -768,15 +787,19 @@ void app::app::run() {
                         break;
                     }
                     if (e.type == globalshortcut::eventType()) {
-                        if (auto a = shortcutImpl.acceleratorFor(e.user.code))
-                            shortcutObject.notifyTriggered(*a);
+                        auto* s = shortcutService.find();
+                        auto a = shortcutImpl.acceleratorFor(e.user.code);
+                        if (s && a)
+                            s->notifyTriggered(*a);
                         break;
                     }
                     if (e.type == power::eventType()) {
-                        if (e.user.code == power::kSuspend)
-                            powerObject.notifySuspend();
-                        else
-                            powerObject.notifyResume();
+                        if (auto* p = powerService.find()) {
+                            if (e.user.code == power::kSuspend)
+                                p->notifySuspend();
+                            else
+                                p->notifyResume();
+                        }
                         break;
                     }
                     if (desktop.handleEvent(e))
@@ -794,7 +817,8 @@ void app::app::run() {
         lastTick = tick;
         if (tick - lastPowerPoll >= luau::object::kPowerPollInterval) {
             lastPowerPoll = tick;
-            powerObject.poll();
+            if (auto* p = powerService.find())
+                p->poll();
         }
         luau::object::engine(*luaState).notifyFrame(engineImpl.lastDelta);
 

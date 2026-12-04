@@ -34,11 +34,16 @@ export class DesktopServices {
     };
 
     notify::Center center;
-    luau::object::NotificationObject notification{center};
+    // 처음 허용된 GetService에서 만듦. 알림은 Show로만 열려서 그 전 사건은 없음
+    luau::service::Lazy<luau::object::NotificationObject> notification{[this] {
+        return std::make_unique<luau::object::NotificationObject>(center);
+    }};
     // 파괴된 트레이도 State가 끝날 때까지 남김: 스크립트가 핸들을 쥐고 있음
     std::list<TrayEntry> trays;
-    luau::object::TrayService trayService{[this](const auto& spec) -> auto& {
-        return createTray(spec);
+    luau::service::Lazy<luau::object::TrayService> trayService{[this] {
+        return std::make_unique<luau::object::TrayService>(
+            [this](const auto& spec) -> auto& { return createTray(spec); }
+        );
     }};
 
     luau::object::TrayObject& createTray(
@@ -67,8 +72,8 @@ export class DesktopServices {
     DesktopServices& operator=(const DesktopServices&) = delete;
 
     void install(lua_State* L) {
-        luau::object::addService(L, notification.info());
-        luau::object::addService(L, trayService.info());
+        luau::object::addService(L, "Notification", notification.factory());
+        luau::object::addService(L, "Tray", trayService.factory());
     }
 
     // 알림 이벤트면 처리하고 true
@@ -79,7 +84,8 @@ export class DesktopServices {
         auto kind = static_cast<notify::EventKind>(
             reinterpret_cast<std::intptr_t>(e.user.data1)
         );
-        notification.notifyEvent(e.user.code, kind);
+        if (auto* n = notification.find())
+            n->notifyEvent(e.user.code, kind);
         return true;
     }
 };
