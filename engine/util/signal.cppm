@@ -15,8 +15,9 @@ class Signal {
             Callback fn;  // 비어 있으면 삭제 예약된 슬롯
         };
 
-        // fire 중 push_back 해도 실행 중인 요소의 참조 유지
-        std::deque<Slot> slots;
+        // fire 중 push_back 해도 실행 중인 요소의 참조 유지. deque는 첫
+        // 연결에 블록 하나(4KB)를 잡아 Instance마다 쓰기에 큼
+        std::list<Slot> slots;
         Id nextId = 1;
         int firing = 0;
         bool dirty = false;
@@ -105,10 +106,10 @@ class Signal {
             }
         } guard{*s};
 
-        for (std::size_t i = 0; i < count; ++i) {
-            auto& slot = s->slots[i];
-            if (slot.fn)  // 중간에 disconnect된 슬롯은 건너뜀
-                slot.fn(args...);
+        auto it = s->slots.begin();
+        for (std::size_t i = 0; i < count; ++i, ++it) {
+            if (it->fn)  // 중간에 disconnect된 슬롯은 건너뜀
+                it->fn(args...);
         }
     }
 };
