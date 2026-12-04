@@ -23,14 +23,19 @@ namespace {
         std::vector<FileDone> fileDone;
         std::vector<MessageDialogRequest> messages;
         std::vector<MessageDone> messageDone;
+        bool immediate = false;
 
         void showFile(const FileDialogRequest& r, FileDone done) override {
             files.push_back(r);
             fileDone.push_back(std::move(done));
+            if (immediate)
+                fileDone.back()(std::vector<std::string>{"/now"});
         }
         void showMessage(const MessageDialogRequest& r, MessageDone done) override {
             messages.push_back(r);
             messageDone.push_back(std::move(done));
+            if (immediate)
+                messageDone.back()(0);
         }
     };
 
@@ -329,6 +334,23 @@ TEST(DialogService, ParentClosingCancelsPendingAndDropsLateResult) {
     EXPECT_THAT(out, Not(HasSubstr("/late")));
     EXPECT_THAT(out, Not(HasSubstr("open")));
     EXPECT_THAT(out, HasSubstr("free\t/dir"));
+}
+
+TEST(DialogService, ImmediateDoneIsDeliveredAfterTheCallReturns) {
+    Fixture f;
+    f.dialogs.immediate = true;
+
+    std::string out = f.run("print('folder', D:ShowFolder(nil))");
+    EXPECT_THAT(out, Not(HasSubstr("folder")));
+    EXPECT_THAT(Fixture::pump(), HasSubstr("folder\t/now"));
+
+    out = f.run(R"(
+        D:ShowMessage(nil, function(i, label) print("callback", i, label) end)
+        print("returned")
+    )");
+    EXPECT_THAT(out, HasSubstr("returned"));
+    EXPECT_THAT(out, Not(HasSubstr("callback")));
+    EXPECT_THAT(Fixture::pump(), HasSubstr("callback\t1\tOK"));
 }
 
 TEST(DialogService, DoneFromAnotherThreadIsDeliveredOnDrain) {

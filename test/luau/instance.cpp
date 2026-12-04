@@ -1003,6 +1003,28 @@ TEST(GuiButtonState, DisablingWhilePressedCancelsPress) {
     EXPECT_THAT(out, testing::Not(HasSubstr("Activated")));
 }
 
+TEST(GuiButtonState, DisablingHoveredButtonEntersButtonBehind) {
+    Fixture f;
+    f.run(kSample);
+    f.run(kLogButton);
+    f.run(R"(
+        local behind = Instance.new("TextButton")
+        behind.Size = UDim2.fromScale(1, 1)
+        behind.ZIndex = 0
+        behind.Parent = panel
+        behind.MouseEnter:Connect(function(x, y) print("behind enter", x, y) end)
+    )");
+    f.layout();
+    luau::object::guiPointerMoved(f.window, 300, 260);
+    EXPECT_THAT(Fixture::pump(), testing::Not(HasSubstr("behind enter")));
+
+    f.run("button.Interactable = false");
+    std::string out = Fixture::pump();
+    EXPECT_THAT(out, HasSubstr("button\tMouseLeave"));
+    EXPECT_THAT(out, HasSubstr("behind enter\t300\t260"));
+    EXPECT_LT(out.find("button\tMouseLeave"), out.find("behind enter"));
+}
+
 TEST(GuiButtonState, ReenablingUnderPointerReentersButton) {
     Fixture f;
     f.run(kSample);
