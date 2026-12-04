@@ -362,6 +362,55 @@ TEST(Instance, DestroyRemovesSubtreeAndLocksAccess) {
                 HasSubstr("Panel\tTextButton\t0"));
 }
 
+// 지연 이벤트 실행 순서와 Destroy 뒤 연결 해제 시점 고정
+TEST(Instance, DeferredEventOrderIsStable) {
+    Fixture f;
+    f.run(kSample);
+    f.run(R"(
+        local function log(...) print(table.concat({...}, " ")) end
+        gui.ChildAdded:Connect(function(c) log("gui+", c.Name) end)
+        gui.ChildRemoved:Connect(function(c) log("gui-", c.Name) end)
+        panel.Changed:Connect(function(p) log("panel~", p) end)
+        panel.ChildRemoved:Connect(function(c) log("panel-", c.Name) end)
+        panel.Destroying:Connect(function() log("panel!") end)
+        button.Destroying:Connect(function() log("button!") end)
+        local x = Instance.new("Frame")
+        x.Changed:Connect(function(p) log("x~", p) end)
+        x.Name = "X"
+        x.Parent = gui
+        panel.Visible = false
+        panel:Destroy()
+        log("sync")
+    )");
+    std::string messages;
+    std::istringstream out(Fixture::pump());
+    for (std::string line; std::getline(out, line);)
+        messages += line.substr(line.find("]: ") + 3) + "\n";
+    EXPECT_EQ(
+        messages,
+        "x~ Name\ngui+ X\nx~ Parent\npanel~ Visible\npanel!\ngui- Panel\n"
+        "button!\npanel- Button\n"
+    );
+}
+
+TEST(Instance, DestroyDisconnectsAfterQueuedEvents) {
+    Fixture f;
+    f.run(kSample);
+    std::string now = f.run(R"(
+        c1 = panel.Changed:Connect(function() end)
+        c2 = button.MouseButton1Click:Connect(function() end)
+        c3 = panel.ChildRemoved:Connect(function(c) print("late", c.Name) end)
+        panel:Destroy()
+        print("now", c1.Connected, c2.Connected, c3.Connected)
+    )");
+    EXPECT_THAT(now, HasSubstr("now\ttrue\ttrue\ttrue"));
+    EXPECT_THAT(Fixture::pump(), HasSubstr("late\tButton"));
+    EXPECT_THAT(
+        f.run("print('after', c1.Connected, c2.Connected, c3.Connected)"),
+        HasSubstr("after\tfalse\tfalse\tfalse")
+    );
+}
+
 TEST(Instance, CloneCopiesSubtree) {
     Fixture f;
     f.run(kSample);
