@@ -2,85 +2,62 @@ module;
 #include <lua.h>
 #include <lualib.h>
 
-export module luau:object.power;
+export module luau:service.luauPower;
 import :common;
 import :object.event;
 import :object.registry;
+import :service.power;
 import property;
+import signal_safe;
 
 import std;
 
 export namespace luau::object {
-    struct PowerInfo {
-        PowerState state = PowerState::Unknown;
-        // 모르면 -1
-        int percent = -1;
-        int secondsLeft = -1;
-
-        bool operator==(const PowerInfo&) const = default;
-    };
-
-    constexpr std::chrono::seconds kPowerPollInterval{5};
-
-    // 남은 시간은 계속 변해서 비교하지 않음
-    bool powerChanged(const PowerInfo& before, const PowerInfo& after) {
-        return before.state != after.state || before.percent != after.percent;
-    }
-
-    class LuauPower {
-       public:
-        virtual ~LuauPower() = default;
-
-        virtual PowerInfo info() const = 0;
-    };
-
-    class PowerObject {
+    class PowerObject : public Power {
        private:
-        LuauPower& power;
-        PowerInfo last;
-
         Property<EnumItem> state{toEnumItem(PowerState::Unknown)};
         Property<int> percent;
         Property<int> secondsLeft;
         Property<bool> onBattery;
 
-        Event changed;
-        Event suspend;
-        Event resume;
+        Event changedEvent;
+        Event suspendEvent;
+        Event resumeEvent;
+
+        // Event보다 먼저 끊기도록 뒤에 선언
+        SafeSignal<PowerState, int>::Connection changedLink =
+            relay(changed, changedEvent);
+        SafeSignal<>::Connection suspendLink = relay(suspend, suspendEvent);
+        SafeSignal<>::Connection resumeLink = relay(resume, resumeEvent);
 
         objRegInfo regInfo;
 
         static PowerObject& self(lua_State* L) {
-            return *static_cast<PowerObject*>(checkObjectInstance(L, 1, "Power"));
+            return *static_cast<PowerObject*>(
+                checkObjectInstance(L, 1, "Power")
+            );
         }
 
         static int lGetInfo(lua_State* L);
 
        public:
-        explicit PowerObject(LuauPower& impl);
-
-        PowerObject(const PowerObject&) = delete;
-        PowerObject& operator=(const PowerObject&) = delete;
+        explicit PowerObject(PowerBackend& impl);
 
         const objRegInfo& info() const { return regInfo; }
-
-        // 직전 확인 때와 상태나 잔량이 다르면 Changed
-        void poll();
-        void notifySuspend() { suspend.fire(); }
-        void notifyResume() { resume.fire(); }
     };
 }
 
 using luau::object::PowerObject;
 
-PowerObject::PowerObject(LuauPower& impl)
-    : power(impl),
-      last(impl.info()) {
+PowerObject::PowerObject(PowerBackend& impl)
+    : Power(impl) {
     state.bindGet([this](const EnumItem&) {
         return toEnumItem(power.info().state);
     });
     percent.bindGet([this](const int&) { return power.info().percent; });
-    secondsLeft.bindGet([this](const int&) { return power.info().secondsLeft; });
+    secondsLeft.bindGet([this](const int&) {
+        return power.info().secondsLeft;
+    });
     onBattery.bindGet([this](const bool&) {
         return power.info().state == PowerState::OnBattery;
     });
@@ -103,18 +80,10 @@ PowerObject::PowerObject(LuauPower& impl)
     };
 
     regInfo.events = {
-        eventProp{"Changed", kRead, &changed},
-        eventProp{"Suspend", kRead, &suspend},
-        eventProp{"Resume", kRead, &resume},
+        eventProp{"Changed", kRead, &changedEvent},
+        eventProp{"Suspend", kRead, &suspendEvent},
+        eventProp{"Resume", kRead, &resumeEvent},
     };
-}
-
-void PowerObject::poll() {
-    PowerInfo now = power.info();
-    bool fire = luau::object::powerChanged(last, now);
-    last = now;
-    if (fire)
-        changed.fire(now.state, now.percent);
 }
 
 int PowerObject::lGetInfo(lua_State* L) {

@@ -2,61 +2,39 @@ module;
 #include <lua.h>
 #include <lualib.h>
 
-export module luau:object.gamepad;
+export module luau:service.luauGamepad;
 import :common;
 import :object.event;
 import :object.registry;
+import :service.gamepad;
 import property;
 import input;
+import signal_safe;
 
 import std;
 
 export namespace luau::object {
-    struct GamepadInfo {
-        int id = 0;
-        std::string name;
-        input::gamepadType type = input::gamepadType::Unknown;
-    };
-
-    class LuauGamepad {
-       public:
-        virtual ~LuauGamepad() = default;
-
-        virtual std::vector<GamepadInfo> connected() const = 0;
-
-        // 없는 기기는 false, 0
-        virtual bool buttonDown(int id, input::gamepadButton button) const = 0;
-        // 데드존 전 값. 스틱 -1..1, 트리거 0..1
-        virtual float axis(int id, input::gamepadAxis axis) const = 0;
-
-        // 인자는 검증된 값. 기기가 없거나 진동 미지원이면 false
-        virtual bool rumble(int id, float low, float high, int ms) = 0;
-    };
-
-    class GamepadObject {
-       public:
-        static constexpr int kMaxRumbleMs = 5000;
-        static constexpr float kDefaultDeadzone = 0.1f;
-
-        // |v| < dz는 0, 나머지는 dz..1을 0..1로 다시 늘림
-        static float applyDeadzone(float v, float dz) {
-            float mag = std::abs(v);
-            if (mag < dz || dz >= 1.0f)
-                return 0.0f;
-            return std::copysign((mag - dz) / (1.0f - dz), v) + 0.0f;
-        }
-
+    class GamepadObject : public Gamepad {
        private:
-        LuauGamepad& pads;
-
-        Property<float> deadzone;
-        float deadzoneValue = kDefaultDeadzone;
+        Property<float> deadzoneProp;
 
         Event connectedEvent;
         Event disconnectedEvent;
         Event buttonDownEvent;
         Event buttonUpEvent;
         Event axisMovedEvent;
+
+        // Event보다 먼저 끊기도록 뒤에 선언
+        SafeSignal<int, std::string_view>::Connection connectedLink =
+            relay(connected, connectedEvent);
+        SafeSignal<int>::Connection disconnectedLink =
+            relay(disconnected, disconnectedEvent);
+        SafeSignal<int, input::gamepadButton>::Connection buttonDownLink =
+            relay(buttonDown, buttonDownEvent);
+        SafeSignal<int, input::gamepadButton>::Connection buttonUpLink =
+            relay(buttonUp, buttonUpEvent);
+        SafeSignal<int, input::gamepadAxis, float>::Connection axisMovedLink =
+            relay(axisMoved, axisMovedEvent);
 
         objRegInfo regInfo;
 
@@ -73,40 +51,19 @@ export namespace luau::object {
         static int lRumble(lua_State* L);
 
        public:
-        explicit GamepadObject(LuauGamepad& impl);
-        ~GamepadObject() = default;
-
-        GamepadObject(const GamepadObject&) = delete;
-        GamepadObject& operator=(const GamepadObject&) = delete;
+        explicit GamepadObject(GamepadBackend& impl);
 
         const objRegInfo& info() const { return regInfo; }
-
-        void notifyConnected(int id, std::string_view name) {
-            connectedEvent.fire(id, name);
-        }
-        void notifyDisconnected(int id) { disconnectedEvent.fire(id); }
-        void notifyButton(int id, input::gamepadButton button, bool down) {
-            if (down)
-                buttonDownEvent.fire(id, button);
-            else
-                buttonUpEvent.fire(id, button);
-        }
-        // 데드존 전 값
-        void notifyAxisMoved(int id, input::gamepadAxis axis, float value) {
-            axisMovedEvent.fire(id, axis, value + 0.0f);
-        }
     };
 }
 
 using luau::object::GamepadObject;
 
-GamepadObject::GamepadObject(LuauGamepad& impl)
-    : pads(impl) {
-    deadzone.bindGet([this](const float&) { return deadzoneValue; });
-    deadzone.bindSet([this](const float&, const float& req) {
-        if (!(req >= 0.0f && req < 1.0f))
-            throw std::invalid_argument("Deadzone must be at least 0 and below 1");
-        deadzoneValue = req;
+GamepadObject::GamepadObject(GamepadBackend& impl)
+    : Gamepad(impl) {
+    deadzoneProp.bindGet([this](const float&) { return deadzone(); });
+    deadzoneProp.bindSet([this](const float&, const float& req) {
+        setDeadzone(req);
         return req;
     });
 
@@ -125,7 +82,7 @@ GamepadObject::GamepadObject(LuauGamepad& impl)
     };
 
     regInfo.properties = {
-        prop<float>{"Deadzone", kRead, kWrite, &deadzone},
+        prop<float>{"Deadzone", kRead, kWrite, &deadzoneProp},
     };
 
     regInfo.events = {
@@ -167,8 +124,7 @@ int GamepadObject::lIsButtonDown(lua_State* L) {
 int GamepadObject::lGetAxis(lua_State* L) {
     GamepadObject& g = self(L);
     int id = luaL_checkinteger(L, 2);
-    float raw = g.pads.axis(id, luau::checkEnum<input::gamepadAxis>(L, 3));
-    lua_pushnumber(L, applyDeadzone(raw, g.deadzoneValue));
+    lua_pushnumber(L, g.axis(id, luau::checkEnum<input::gamepadAxis>(L, 3)));
     return 1;
 }
 
@@ -190,12 +146,17 @@ int GamepadObject::lRumble(lua_State* L) {
     if (!(low >= 0 && low <= 1) || !(high >= 0 && high <= 1))
         luaL_error(L, "Rumble strength must be between 0 and 1");
     if (!(ms >= 0 && ms <= kMaxRumbleMs))
-        luaL_error(L, "Rumble duration must be between 0 and %d ms", kMaxRumbleMs);
+        luaL_error(
+            L, "Rumble duration must be between 0 and %d ms", kMaxRumbleMs
+        );
 
     lua_pushboolean(
         L,
         g.pads.rumble(
-            id, static_cast<float>(low), static_cast<float>(high), static_cast<int>(ms)
+            id,
+            static_cast<float>(low),
+            static_cast<float>(high),
+            static_cast<int>(ms)
         )
     );
     return 1;

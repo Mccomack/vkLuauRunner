@@ -1,7 +1,7 @@
 module;
 #include <lua.h>
 
-export module luau:service.log;
+export module luau:service.luauLog;
 import :common;
 import :object.registry;
 import :global.print;

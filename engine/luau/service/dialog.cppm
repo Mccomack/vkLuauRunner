@@ -1,4 +1,4 @@
-export module luau:object.dialog;
+export module luau:service.dialog;
 import :object._enum;
 import :object.window;
 
@@ -34,6 +34,23 @@ export namespace luau::object {
         int defaultButton = 0;
         WindowObject* parent = nullptr;
     };
+
+    // 확장자를 ;로 이은 것 또는 "*"
+    bool validDialogPattern(std::string_view p) {
+        if (p == "*")
+            return true;
+        if (p.empty())
+            return false;
+        for (auto part : std::views::split(p, ';')) {
+            if (std::ranges::empty(part))
+                return false;
+            for (char ch : part)
+                if (!std::isalnum(static_cast<unsigned char>(ch)) &&
+                    ch != '-' && ch != '_' && ch != '.')
+                    return false;
+        }
+        return true;
+    }
 
     // OS 대화상자. show는 메인 스레드, done은 아무 스레드에서 한 번
     class DialogBackend {

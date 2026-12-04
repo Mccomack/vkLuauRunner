@@ -7,10 +7,10 @@ import luau;
 using namespace std::chrono_literals;
 using luau::object::ClipboardImage;
 using luau::object::ClipboardObject;
-using luau::object::LuauClipboard;
+using luau::object::ClipboardBackend;
 
 namespace {
-    struct FakeClipboard : LuauClipboard {
+    struct FakeClipboard : ClipboardBackend {
         std::string clip = "initial";
         bool textPresent = true;
         std::optional<ClipboardImage> img;

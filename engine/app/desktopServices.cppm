@@ -37,6 +37,9 @@ export class DesktopServices {
     luau::object::NotificationObject notification{center};
     // 파괴된 트레이도 State가 끝날 때까지 남김: 스크립트가 핸들을 쥐고 있음
     std::list<TrayEntry> trays;
+    luau::object::TrayService trayService{[this](const auto& spec) -> auto& {
+        return createTray(spec);
+    }};
 
     luau::object::TrayObject& createTray(
         const luau::object::TrayObject::Spec& spec
@@ -60,17 +63,12 @@ export class DesktopServices {
     explicit DesktopServices(std::unique_ptr<notify::Backend> notifier)
         : center(std::move(notifier)) {}
 
-    ~DesktopServices() { luau::object::TrayObject::setFactory({}); }
-
     DesktopServices(const DesktopServices&) = delete;
     DesktopServices& operator=(const DesktopServices&) = delete;
 
     void install(lua_State* L) {
         luau::object::addService(L, notification.info());
-        luau::object::TrayObject::registerLibrary(L);
-        luau::object::TrayObject::setFactory([this](const auto& spec) -> auto& {
-            return createTray(spec);
-        });
+        luau::object::addService(L, trayService.info());
     }
 
     // 알림 이벤트면 처리하고 true

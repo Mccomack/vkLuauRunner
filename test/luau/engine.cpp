@@ -11,13 +11,13 @@ using testing::AllOf;
 using testing::HasSubstr;
 
 namespace {
-    struct FakePower : luau::object::LuauPower {
+    struct FakePower : luau::object::PowerBackend {
         luau::object::PowerInfo info() const override {
             return {luau::object::PowerState::Charging, 42, -1};
         }
     };
 
-    struct FakeShortcuts : luau::object::LuauGlobalShortcut {
+    struct FakeShortcuts : luau::object::GlobalShortcutBackend {
         bool supported() const override { return true; }
         bool add(std::string_view) override { return true; }
         bool remove(std::string_view) override { return false; }
@@ -25,7 +25,7 @@ namespace {
         void clear() override {}
     };
 
-    struct FakeClipboard : luau::object::LuauClipboard {
+    struct FakeClipboard : luau::object::ClipboardBackend {
         bool hasText() const override { return true; }
         std::string text() const override { return "clip"; }
         void setText(const std::string&) override {}

@@ -9,7 +9,7 @@ import logger;
 import std;
 
 // 메인 스레드 전용. SDL_INIT_GAMEPAD 뒤에 만들고 SDL_QuitSubSystem 전에 파괴
-export class LuauGamepadImpl : public luau::object::LuauGamepad {
+export class LuauGamepadImpl : public luau::object::GamepadBackend {
    private:
     input::gamepads state;
     std::map<SDL_JoystickID, SDL_Gamepad*> opened;

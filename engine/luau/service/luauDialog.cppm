@@ -2,14 +2,14 @@ module;
 #include <lua.h>
 #include <lualib.h>
 
-export module luau:service.dialog;
+export module luau:service.luauDialog;
 import :common;
 import :taskScheduler;
 import :library.task;
 import :object._enum;
-import :object.dialog;
 import :object.registry;
 import :object.window;
+import :service.dialog;
 
 import std;
 
@@ -82,23 +82,6 @@ namespace {
         // 1부터
         int defaultButton = 1;
     };
-
-    // 확장자를 ;로 이은 것 또는 "*"
-    bool validPattern(std::string_view p) {
-        if (p == "*")
-            return true;
-        if (p.empty())
-            return false;
-        for (auto part : std::views::split(p, ';')) {
-            if (std::ranges::empty(part))
-                return false;
-            for (char ch : part)
-                if (!std::isalnum(static_cast<unsigned char>(ch)) &&
-                    ch != '-' && ch != '_' && ch != '.')
-                    return false;
-        }
-        return true;
-    }
 
     std::string toString(lua_State* L, int idx) {
         std::size_t len;
@@ -177,7 +160,7 @@ namespace {
                 }
             }
             lua_pop(L, 1);
-            if (!validPattern(f.pattern))
+            if (!luau::object::validDialogPattern(f.pattern))
                 return std::format(
                     "Filters[{}].Pattern must be extensions joined by ';' "
                     "or \"*\"",

@@ -2,24 +2,28 @@ module;
 #include <lua.h>
 #include <lualib.h>
 
-export module luau:object.notification;
+export module luau:service.luauNotification;
 import :common;
 import :object.event;
 import :object.registry;
+import :service.notification;
 import property;
 import notify;
+import signal_safe;
 
 import std;
 
 export namespace luau::object {
-    class NotificationObject {
+    class NotificationObject : public Notification {
        private:
-        notify::Center& center;
-
         Property<bool> supported;
 
-        Event clicked;
-        Event closed;
+        Event clickedEvent;
+        Event closedEvent;
+
+        // Event보다 먼저 끊기도록 뒤에 선언
+        SafeSignal<int>::Connection clickedLink = relay(clicked, clickedEvent);
+        SafeSignal<int>::Connection closedLink = relay(closed, closedEvent);
 
         objRegInfo regInfo;
 
@@ -35,20 +39,14 @@ export namespace luau::object {
        public:
         explicit NotificationObject(notify::Center& c);
 
-        NotificationObject(const NotificationObject&) = delete;
-        NotificationObject& operator=(const NotificationObject&) = delete;
-
         const objRegInfo& info() const { return regInfo; }
-
-        // 백엔드가 알린 사건. 열린 알림마다 한 번만 스크립트에 전달
-        void notifyEvent(int id, notify::EventKind kind);
     };
 }
 
 using luau::object::NotificationObject;
 
 NotificationObject::NotificationObject(notify::Center& c)
-    : center(c) {
+    : Notification(c) {
     supported.bindGet([this](const bool&) { return center.supported(); });
 
     constexpr SecurityType kRead = SecurityType::eNone;
@@ -67,19 +65,9 @@ NotificationObject::NotificationObject(notify::Center& c)
     };
 
     regInfo.events = {
-        eventProp{"Clicked", kRead, &clicked},
-        eventProp{"Closed", kRead, &closed},
+        eventProp{"Clicked", kRead, &clickedEvent},
+        eventProp{"Closed", kRead, &closedEvent},
     };
-}
-
-void NotificationObject::notifyEvent(int id, notify::EventKind kind) {
-    if (!center.resolve(id))
-        return;
-
-    if (kind == notify::EventKind::Clicked)
-        clicked.fire(id);
-    else
-        closed.fire(id);
 }
 
 namespace {
@@ -122,7 +110,9 @@ int NotificationObject::lShow(lua_State* L) {
         bool silent = lua_toboolean(L, -1) != 0;
         lua_pop(L, 1);
         if (type != LUA_TNIL && type != LUA_TBOOLEAN)
-            throw std::invalid_argument("notification Silent must be a boolean");
+            throw std::invalid_argument(
+                "notification Silent must be a boolean"
+            );
         notice.silent = silent;
     }
 
@@ -135,7 +125,6 @@ int NotificationObject::lClose(lua_State* L) {
     NotificationObject& n = self(L);
     int id = luaL_checkinteger(L, 2);
 
-    if (n.center.close(id))
-        n.closed.fire(id);
+    n.close(id);
     return 0;
 }

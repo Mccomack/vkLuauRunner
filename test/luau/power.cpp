@@ -4,13 +4,13 @@ import std;
 import luau;
 
 using namespace std::chrono_literals;
-using luau::object::LuauPower;
+using luau::object::PowerBackend;
 using luau::object::PowerInfo;
 using luau::object::PowerObject;
 using luau::object::PowerState;
 
 namespace {
-    struct FakePower : LuauPower {
+    struct FakePower : PowerBackend {
         PowerInfo now{PowerState::OnBattery, 80, 3600};
         mutable int queries = 0;
 

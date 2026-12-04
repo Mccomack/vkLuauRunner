@@ -4,7 +4,8 @@ import globalshortcut;
 
 import std;
 
-export class LuauGlobalShortcutImpl : public luau::object::LuauGlobalShortcut {
+export class LuauGlobalShortcutImpl
+    : public luau::object::GlobalShortcutBackend {
    private:
     globalshortcut::Backend& backend;
     globalshortcut::Registry registry;

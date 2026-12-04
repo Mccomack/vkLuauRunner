@@ -8,13 +8,13 @@ import input;
 using namespace std::chrono_literals;
 using luau::object::GamepadInfo;
 using luau::object::GamepadObject;
-using luau::object::LuauGamepad;
+using luau::object::GamepadBackend;
 using input::gamepadAxis;
 using input::gamepadButton;
 using input::gamepadType;
 
 namespace {
-    struct FakeGamepad : LuauGamepad {
+    struct FakeGamepad : GamepadBackend {
         std::vector<GamepadInfo> pads;
         std::set<std::pair<int, gamepadButton>> down;
         std::map<std::pair<int, gamepadAxis>, float> axes;

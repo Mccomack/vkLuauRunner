@@ -69,7 +69,7 @@ namespace {
     };
 }
 
-export class LuauClipboardImpl : public luau::object::LuauClipboard {
+export class LuauClipboardImpl : public luau::object::ClipboardBackend {
    public:
     bool hasText() const override { return SDL_HasClipboardText(); }
 

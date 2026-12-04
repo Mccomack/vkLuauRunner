@@ -19,7 +19,7 @@ namespace {
         return std::regex_replace(s, prefix, "");
     }
 
-    struct FakeShortcuts : luau::object::LuauGlobalShortcut {
+    struct FakeShortcuts : luau::object::GlobalShortcutBackend {
         std::set<std::string> registered;
 
         bool supported() const override { return true; }

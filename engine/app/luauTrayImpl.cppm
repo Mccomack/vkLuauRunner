@@ -9,7 +9,7 @@ import pngImage;
 import std;
 
 // SDL은 트레이 콜백을 메인 스레드의 이벤트 처리 중에 부름
-export class LuauTrayImpl : public luau::object::LuauTray {
+export class LuauTrayImpl : public luau::object::TrayBackend {
    public:
     struct Callbacks {
         std::function<void()> clicked;

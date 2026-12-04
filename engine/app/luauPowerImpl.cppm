@@ -49,7 +49,7 @@ export namespace power {
     }
 }
 
-export class LuauPowerImpl : public luau::object::LuauPower {
+export class LuauPowerImpl : public luau::object::PowerBackend {
    public:
     luau::object::PowerInfo info() const override {
         int seconds = -1;

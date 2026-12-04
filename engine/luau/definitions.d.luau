@@ -975,8 +975,8 @@ export type Tray = {
     MenuClicked: Event<string, boolean>,
 }
 
-declare Tray: {
-    new: (iconPath: string?, tooltip: string?) -> Tray,
+export type TrayService = {
+    Create: (self: any, iconPath: string?, tooltip: string?) -> Tray,
 }
 
 -- 서비스 (docs/luau.md#engine과-서비스)
@@ -1037,7 +1037,8 @@ export type Engine = {
         & ((self: any, name: "Gamepad") -> Gamepad)
         & ((self: any, name: "Notification") -> Notification)
         & ((self: any, name: "Log") -> Log)
-        & ((self: any, name: "Dialog") -> Dialog),
+        & ((self: any, name: "Dialog") -> Dialog)
+        & ((self: any, name: "Tray") -> TrayService),
 
     Name: string,
     Version: string,

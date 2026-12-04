@@ -6,6 +6,7 @@ export module luau:object.event;
 import :common;
 import :taskScheduler;
 import logger;
+import signal_safe;
 
 import std;
 
@@ -111,6 +112,17 @@ export namespace luau {
             Capability connectCap = Capability::eNone
         ) const;
     };
+
+    // 연결이 e보다 먼저 끊겨야 함
+    template <typename... Args>
+    typename SafeSignal<Args...>::Connection relay(
+        SafeSignal<Args...>& signal,
+        const Event& e
+    ) {
+        return signal.connect([&e](Args... args) {
+            e.fire(std::move(args)...);
+        });
+    }
 }
 
 struct luau::Event::Impl {

@@ -2,50 +2,21 @@ module;
 #include <lua.h>
 #include <lualib.h>
 
-export module luau:object.clipboard;
+export module luau:service.luauClipboard;
 import :common;
 import :object.event;
 import :object.registry;
+import :service.clipboard;
+import signal_safe;
 
 import std;
 
 export namespace luau::object {
-    struct ClipboardImage {
-        int width = 0;
-        int height = 0;
-        // RGBA8, 위 줄부터
-        std::string pixels;
-    };
-
-    constexpr int kMaxClipboardImageSide = 16384;
-    constexpr std::size_t kMaxClipboardImageBytes = 256u * 1024 * 1024;
-
-    // 규칙에 어긋나면 std::invalid_argument
-    void validateClipboardImage(double width, double height, std::size_t bytes);
-
-    class LuauClipboard {
-       public:
-        virtual ~LuauClipboard() = default;
-
-        virtual bool hasText() const = 0;
-        virtual std::string text() const = 0;
-        virtual void setText(const std::string& text) = 0;
-        virtual void clear() = 0;
-
-        // 읽을 수 있는 이미지가 없으면 nullopt
-        virtual std::optional<ClipboardImage> image() const = 0;
-        // 크기는 validateClipboardImage를 통과한 값
-        virtual void setImage(ClipboardImage image) = 0;
-
-        // MIME 형식 이름
-        virtual std::vector<std::string> formats() const = 0;
-    };
-
-    class ClipboardObject {
+    class ClipboardObject : public Clipboard {
        private:
-        LuauClipboard& clipboard;
-
-        Event changed;
+        Event changedEvent;
+        // Event보다 먼저 끊기도록 뒤에 선언
+        SafeSignal<>::Connection changedLink = relay(changed, changedEvent);
 
         objRegInfo regInfo;
 
@@ -64,51 +35,16 @@ export namespace luau::object {
         static int lGetFormats(lua_State* L);
 
        public:
-        explicit ClipboardObject(LuauClipboard& impl);
-
-        ClipboardObject(const ClipboardObject&) = delete;
-        ClipboardObject& operator=(const ClipboardObject&) = delete;
+        explicit ClipboardObject(ClipboardBackend& impl);
 
         const objRegInfo& info() const { return regInfo; }
-
-        void notifyChanged() { changed.fire(); }
     };
 }
 
 using luau::object::ClipboardObject;
 
-void luau::object::validateClipboardImage(
-    double width,
-    double height,
-    std::size_t bytes
-) {
-    auto side = [](double v, const char* name) {
-        if (v != std::trunc(v) || v < 1 || v > kMaxClipboardImageSide)
-            throw std::invalid_argument(std::format(
-                "{} must be an integer between 1 and {}",
-                name,
-                kMaxClipboardImageSide
-            ));
-    };
-    side(width, "width");
-    side(height, "height");
-
-    auto expected = static_cast<std::size_t>(width) *
-                    static_cast<std::size_t>(height) * 4;
-    if (expected > kMaxClipboardImageBytes)
-        throw std::invalid_argument(std::format(
-            "image is larger than {} bytes", kMaxClipboardImageBytes
-        ));
-    if (bytes != expected)
-        throw std::invalid_argument(std::format(
-            "pixels must be width * height * 4 = {} bytes, got {}",
-            expected,
-            bytes
-        ));
-}
-
-ClipboardObject::ClipboardObject(LuauClipboard& impl)
-    : clipboard(impl) {
+ClipboardObject::ClipboardObject(ClipboardBackend& impl)
+    : Clipboard(impl) {
     constexpr SecurityType kLevel = SecurityType::eDefault;
 
     regInfo.name = "Clipboard";
@@ -125,7 +61,7 @@ ClipboardObject::ClipboardObject(LuauClipboard& impl)
     };
 
     regInfo.events = {
-        eventProp{"Changed", kLevel, &changed},
+        eventProp{"Changed", kLevel, &changedEvent},
     };
 }
 
@@ -177,14 +113,7 @@ int ClipboardObject::lSetImage(lua_State* L) {
     std::size_t len = 0;
     const char* pixels = luaL_checklstring(L, 4, &len);
 
-    // 큰 버퍼를 복사하기 전에 검증
-    validateClipboardImage(width, height, len);
-
-    obj.clipboard.setImage(ClipboardImage{
-        static_cast<int>(width),
-        static_cast<int>(height),
-        std::string(pixels, len),
-    });
+    obj.setImage(width, height, {pixels, len});
     return 0;
 }
 

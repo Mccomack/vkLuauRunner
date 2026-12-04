@@ -2,36 +2,25 @@ module;
 #include <lua.h>
 #include <lualib.h>
 
-export module luau:object.globalShortcut;
+export module luau:service.luauGlobalShortcut;
 import :common;
 import :object.event;
 import :object.registry;
+import :service.globalShortcut;
 import property;
+import signal_safe;
 
 import std;
 
 export namespace luau::object {
-    class LuauGlobalShortcut {
-       public:
-        virtual ~LuauGlobalShortcut() = default;
-
-        virtual bool supported() const = 0;
-
-        // 형식 오류, 개수 초과는 예외. 이미 등록됐거나 OS가 거부하면 false
-        virtual bool add(std::string_view accelerator) = 0;
-        // 형식 오류는 예외
-        virtual bool remove(std::string_view accelerator) = 0;
-        virtual bool contains(std::string_view accelerator) const = 0;
-        virtual void clear() = 0;
-    };
-
-    class GlobalShortcutObject {
+    class GlobalShortcutObject : public GlobalShortcut {
        private:
-        LuauGlobalShortcut& shortcuts;
-
         Property<bool> supported;
 
-        Event triggered;
+        Event triggeredEvent;
+        // Event보다 먼저 끊기도록 뒤에 선언
+        SafeSignal<std::string_view>::Connection triggeredLink =
+            relay(triggered, triggeredEvent);
 
         objRegInfo regInfo;
 
@@ -47,23 +36,16 @@ export namespace luau::object {
         static int lIsRegistered(lua_State* L);
 
        public:
-        explicit GlobalShortcutObject(LuauGlobalShortcut& impl);
-
-        GlobalShortcutObject(const GlobalShortcutObject&) = delete;
-        GlobalShortcutObject& operator=(const GlobalShortcutObject&) = delete;
+        explicit GlobalShortcutObject(GlobalShortcutBackend& impl);
 
         const objRegInfo& info() const { return regInfo; }
-
-        void notifyTriggered(std::string_view accelerator) {
-            triggered.fire(accelerator);
-        }
     };
 }
 
 using luau::object::GlobalShortcutObject;
 
-GlobalShortcutObject::GlobalShortcutObject(LuauGlobalShortcut& impl)
-    : shortcuts(impl) {
+GlobalShortcutObject::GlobalShortcutObject(GlobalShortcutBackend& impl)
+    : GlobalShortcut(impl) {
     supported.bindGet([this](const bool&) { return shortcuts.supported(); });
 
     constexpr SecurityType kRead = SecurityType::eNone;
@@ -85,7 +67,7 @@ GlobalShortcutObject::GlobalShortcutObject(LuauGlobalShortcut& impl)
     };
 
     regInfo.events = {
-        eventProp{"Triggered", kUse, &triggered, kCap},
+        eventProp{"Triggered", kUse, &triggeredEvent, kCap},
     };
 }
 

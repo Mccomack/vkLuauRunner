@@ -8,11 +8,12 @@ import vfs;
 import pngFixture;
 
 using namespace std::chrono_literals;
-using luau::object::LuauTray;
+using luau::object::TrayBackend;
 using luau::object::TrayObject;
+using luau::object::TrayService;
 
 namespace {
-    struct FakeTray : LuauTray {
+    struct FakeTray : TrayBackend {
         std::string tooltip;
         std::optional<menu::Menu> menuSet;
         int clears = 0;
@@ -43,9 +44,12 @@ namespace {
               spec(s) {}
     };
 
+    const std::string kPrelude = "local Tray = engine:GetService('Tray') ";
+
     struct Fixture {
         std::filesystem::path root;
         std::list<Created> trays;
+        TrayService service;
         std::optional<luau::State> main;
         std::optional<luau::Environment> holder;
 
@@ -61,14 +65,14 @@ namespace {
             write(root / "content" / "broken.png", "not a png");
             write(root / "outside.png", pngFixture::kTwoPixels);
 
-            TrayObject::setFactory([this](const TrayObject::Spec& s) -> TrayObject& {
+            service.setFactory([this](const TrayObject::Spec& s) -> TrayObject& {
                 return trays.emplace_back(s).object;
             });
 
             main.emplace(level);
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
-            TrayObject::registerLibrary(**main);
+            luau::object::addService(**main, service.info());
             luau::sandbox(*main);
             holder.emplace(*main);
             luau::sandbox(*holder);
@@ -78,7 +82,6 @@ namespace {
         ~Fixture() {
             holder.reset();
             main.reset();
-            TrayObject::setFactory({});
             std::error_code ec;
             std::filesystem::remove_all(root, ec);
         }
@@ -90,7 +93,7 @@ namespace {
         std::string run(const std::string& src) {
             testing::internal::CaptureStdout();
             try {
-                luau::run::runLuau(**holder, src);
+                luau::run::runLuau(**holder, kPrelude + src);
             } catch (...) {
                 testing::internal::GetCapturedStdout();
                 throw;
@@ -104,7 +107,7 @@ namespace {
             std::string message;
             testing::internal::CaptureStdout();
             try {
-                luau::run::runLuau(th, src);
+                luau::run::runLuau(th, kPrelude + src);
             } catch (const std::exception& e) {
                 message = e.what();
             }
@@ -131,7 +134,7 @@ namespace {
     };
 
     constexpr const char* kMenu =
-        "tray = Tray.new() tray:SetMenu({ "
+        "tray = Tray:Create() tray:SetMenu({ "
         "{ Title = 'Open', Id = 'open' }, "
         "{ Separator = true }, "
         "{ Title = 'Mute', Id = 'mute', Check = true, Checked = true }, "
@@ -141,7 +144,7 @@ namespace {
 
 TEST(Tray, NewWithoutArgumentsHasNoIcon) {
     Fixture f;
-    f.run("local t = Tray.new() print('tip=[' .. t.Tooltip .. ']')");
+    f.run("local t = Tray:Create() print('tip=[' .. t.Tooltip .. ']')");
 
     EXPECT_FALSE(f.only().spec.icon);
     EXPECT_EQ(f.only().spec.tooltip, "");
@@ -150,7 +153,7 @@ TEST(Tray, NewWithoutArgumentsHasNoIcon) {
 TEST(Tray, IconIsDecodedFromContentFolder) {
     Fixture f;
     std::string out = f.run(
-        "local t = Tray.new('icons/tray.png', 'My app') print('tip=' .. t.Tooltip)"
+        "local t = Tray:Create('icons/tray.png', 'My app') print('tip=' .. t.Tooltip)"
     );
 
     EXPECT_THAT(out, testing::HasSubstr("tip=My app"));
@@ -163,11 +166,11 @@ TEST(Tray, IconIsDecodedFromContentFolder) {
 TEST(Tray, IconPathCannotLeaveContentFolder) {
     Fixture f;
 
-    EXPECT_THAT(f.error("Tray.new('../outside.png')"), testing::HasSubstr("not a file"));
+    EXPECT_THAT(f.error("Tray:Create('../outside.png')"), testing::HasSubstr("not a file"));
     EXPECT_THAT(
-        f.error("Tray.new('icons/../../outside.png')"), testing::HasSubstr("not a file")
+        f.error("Tray:Create('icons/../../outside.png')"), testing::HasSubstr("not a file")
     );
-    EXPECT_THAT(f.error("Tray.new('missing.png')"), testing::HasSubstr("not a file"));
+    EXPECT_THAT(f.error("Tray:Create('missing.png')"), testing::HasSubstr("not a file"));
     EXPECT_TRUE(f.trays.empty());
 }
 
@@ -179,25 +182,25 @@ TEST(Tray, IconPathRejectsSymlinkOutOfContent) {
     );
     ASSERT_FALSE(ec);
 
-    EXPECT_THAT(f.error("Tray.new('link.png')"), testing::HasSubstr("not a file"));
+    EXPECT_THAT(f.error("Tray:Create('link.png')"), testing::HasSubstr("not a file"));
     EXPECT_TRUE(f.trays.empty());
 }
 
 TEST(Tray, BrokenIconIsScriptError) {
     Fixture f;
-    EXPECT_THAT(f.error("Tray.new('broken.png')"), testing::HasSubstr("not a PNG"));
-    EXPECT_THAT(f.error("Tray.new(5)"), testing::HasSubstr("must be a string"));
+    EXPECT_THAT(f.error("Tray:Create('broken.png')"), testing::HasSubstr("not a PNG"));
+    EXPECT_THAT(f.error("Tray:Create(5)"), testing::HasSubstr("must be a string"));
     EXPECT_TRUE(f.trays.empty());
 }
 
 TEST(Tray, TooltipIsValidated) {
     Fixture f;
-    EXPECT_THAT(f.error("Tray.new(nil, 'a\\0b')"), testing::HasSubstr("NUL"));
+    EXPECT_THAT(f.error("Tray:Create(nil, 'a\\0b')"), testing::HasSubstr("NUL"));
     EXPECT_THAT(
-        f.error("Tray.new(nil, string.rep('x', 300))"), testing::HasSubstr("longer than")
+        f.error("Tray:Create(nil, string.rep('x', 300))"), testing::HasSubstr("longer than")
     );
 
-    f.run("tray = Tray.new(nil, 'one') tray.Tooltip = 'two'");
+    f.run("tray = Tray:Create(nil, 'one') tray.Tooltip = 'two'");
     EXPECT_EQ(f.only().fake.tooltip, "two");
     EXPECT_THAT(f.error("tray.Tooltip = '\\255'"), testing::HasSubstr("UTF-8"));
     EXPECT_EQ(f.only().fake.tooltip, "two");
@@ -224,7 +227,7 @@ TEST(Tray, SetMenuPassesWrappedMenu) {
 
 TEST(Tray, InvalidMenusAreScriptErrors) {
     Fixture f;
-    f.run("tray = Tray.new()");
+    f.run("tray = Tray:Create()");
 
     EXPECT_THAT(f.error("tray:SetMenu({ { Title = 'x' } })"), testing::HasSubstr("needs an Id"));
     EXPECT_THAT(
@@ -245,7 +248,7 @@ TEST(Tray, InvalidMenusAreScriptErrors) {
 
 TEST(Tray, MenuDepthAndSizeAreLimited) {
     Fixture f;
-    f.run("tray = Tray.new()");
+    f.run("tray = Tray:Create()");
 
     EXPECT_NO_THROW(f.run(
         "tray:SetMenu({ { Title = 'a', Items = { { Title = 'b', Items = { "
@@ -326,7 +329,7 @@ TEST(Tray, MenuClickTogglesCheckAndFiresEvent) {
 
 TEST(Tray, ClickedEventReachesScript) {
     Fixture f;
-    f.run("tray = Tray.new() tray.Clicked:Connect(function() print('clicked!') end)");
+    f.run("tray = Tray:Create() tray.Clicked:Connect(function() print('clicked!') end)");
     Fixture::pump();
 
     f.only().object.notifyClicked();
@@ -355,7 +358,7 @@ TEST(Tray, DestroyStopsEverything) {
 
 TEST(Tray, ClosingStateDestroysTrays) {
     Fixture f;
-    f.run("Tray.new() Tray.new()");
+    f.run("Tray:Create() Tray:Create()");
     ASSERT_EQ(f.trays.size(), 2u);
 
     f.holder.reset();
@@ -369,12 +372,20 @@ TEST(Tray, ClosingStateDestroysTrays) {
 
 TEST(Tray, NewNeedsDefaultLevel) {
     Fixture low(luau::SecurityType::eUntrusted);
-    EXPECT_THAT(low.error("Tray.new()"), testing::HasSubstr("required level"));
+    EXPECT_THAT(low.error("Tray:Create()"), testing::HasSubstr("required level"));
     EXPECT_TRUE(low.trays.empty());
 }
 
 TEST(Tray, NewFailsWithoutFactory) {
     Fixture f;
-    TrayObject::setFactory({});
-    EXPECT_THAT(f.error("Tray.new()"), testing::HasSubstr("not available"));
+    f.service.setFactory({});
+    EXPECT_THAT(f.error("Tray:Create()"), testing::HasSubstr("not available"));
+}
+
+TEST(Tray, ServiceAndTrayHandlesAreNotInterchangeable) {
+    Fixture f;
+    f.run("tray = Tray:Create()");
+
+    EXPECT_THAT(f.error("Tray.Create(tray)"), testing::HasSubstr("Tray service"));
+    EXPECT_THAT(f.error("tray.SetMenu(Tray, {})"), testing::HasSubstr("Tray expected"));
 }

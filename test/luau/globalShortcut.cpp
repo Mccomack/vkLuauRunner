@@ -6,10 +6,10 @@ import luau;
 
 using namespace std::chrono_literals;
 using luau::object::GlobalShortcutObject;
-using luau::object::LuauGlobalShortcut;
+using luau::object::GlobalShortcutBackend;
 
 namespace {
-    struct FakeShortcuts : LuauGlobalShortcut {
+    struct FakeShortcuts : GlobalShortcutBackend {
         bool isSupported = true;
         std::set<std::string> registered;
         std::set<std::string> taken;
