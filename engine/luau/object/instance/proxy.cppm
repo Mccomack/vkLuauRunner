@@ -4,7 +4,10 @@ module;
 
 export module luau:object.instance.proxy;
 import :common;
-import :object.instance.core;
+import :object.instance.classes;
+import :object.instance.instance;
+import :object.instance.store;
+import :object.instance.luauStore;
 
 import std;
 
@@ -23,15 +26,15 @@ namespace luau::instance {
         constexpr const char* kProxiesKey = "__vkluau_instances";
 
         struct Proxy {
-            std::shared_ptr<Context> ctx;
+            std::shared_ptr<Binding> binding;
             Inst* inst;
         };
 
         // GC 중: Lua API 금지
         void destroyProxy(lua_State*, void* p) {
             auto* px = static_cast<Proxy*>(p);
-            px->inst->proxies--;
-            requestSweep(*px->ctx);
+            px->inst->refs--;
+            requestSweep(px->binding->store);
             std::destroy_at(px);
         }
     }
@@ -93,9 +96,9 @@ namespace luau::instance {
             static_cast<Proxy*>(
                 lua_newuserdatatagged(L, sizeof(Proxy), kInstanceTag)
             ),
-            Proxy{i.ctx->shared_from_this(), &i}
+            Proxy{bindingFor(L).shared_from_this(), &i}
         );
-        i.proxies++;
+        i.refs++;
         pushClassMeta(L, i.cls);
         lua_setmetatable(L, -2);
 

@@ -3,8 +3,10 @@ module;
 #include <lualib.h>
 
 export module luau:object.instance.image;
-import :object.instance.core;
-import :object.instance.values;
+import :object.instance.classes;
+import :object.instance.instance;
+import :object.instance.luauProps;
+import :object.instance.luauValues;
 import ui;
 
 import std;

@@ -6,8 +6,8 @@ export import :object._enum;
 export import :object.base;
 export import :object.registry;
 export import :object.window;
-export import :object.instance;
-export import :object.instance.values;
+export import :object.instance.luauInstance;
+export import :object.instance.luauValues;
 export import :object.engine;
 import :common;
 

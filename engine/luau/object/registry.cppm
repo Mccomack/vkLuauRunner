@@ -5,7 +5,7 @@ module;
 export module luau:object.registry;
 import :common;
 import :object.event;
-import :object.instance.values;
+import :object.instance.luauValues;
 import property;
 import ui;
 

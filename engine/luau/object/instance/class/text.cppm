@@ -4,8 +4,10 @@ module;
 
 export module luau:object.instance.text;
 import :common;
-import :object.instance.core;
-import :object.instance.values;
+import :object.instance.classes;
+import :object.instance.instance;
+import :object.instance.luauProps;
+import :object.instance.luauValues;
 import ui;
 
 import std;
@@ -64,9 +66,4 @@ namespace luau::instance {
              return assign(n.textWrapped, checkBool(L, i));
          }},
     };
-
-    inline void initText(ui::Node& n, const char* text) {
-        n.size = {{0.0f, 200.0f}, {0.0f, 50.0f}};
-        n.text = text;
-    }
 }

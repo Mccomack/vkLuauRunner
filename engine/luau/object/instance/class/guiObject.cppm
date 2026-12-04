@@ -3,8 +3,10 @@ module;
 #include <lualib.h>
 
 export module luau:object.instance.guiObject;
-import :object.instance.core;
-import :object.instance.values;
+import :object.instance.classes;
+import :object.instance.instance;
+import :object.instance.luauProps;
+import :object.instance.luauValues;
 import ui;
 
 import std;
@@ -94,8 +96,4 @@ namespace luau::instance {
          },
          nullptr},
     };
-
-    inline void initBox(ui::Node& n) {
-        n.size = {{0.0f, 100.0f}, {0.0f, 100.0f}};
-    }
 }

@@ -3,7 +3,9 @@ module;
 #include <lualib.h>
 
 export module luau:object.instance.screenGui;
-import :object.instance.core;
+import :object.instance.classes;
+import :object.instance.instance;
+import :object.instance.luauProps;
 import ui;
 
 import std;
@@ -33,17 +35,5 @@ namespace luau::instance {
 
     inline constexpr std::span<const NodeProp> kScreenGuiGroups[] = {
         kScreenGuiProps
-    };
-
-    inline constexpr const char* kScreenGuiBases[] = {
-        "LayerCollector",
-        "GuiBase2d"
-    };
-
-    inline constexpr ClassInfo kScreenGuiClass{
-        .name = "ScreenGui",
-        .kind = ui::Kind::Root,
-        .nodeProps = kScreenGuiGroups,
-        .bases = kScreenGuiBases,
     };
 }

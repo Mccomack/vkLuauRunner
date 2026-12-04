@@ -1,79 +1,29 @@
-module;
-#include <lua.h>
-#include <lualib.h>
-
 export module luau:object.base;
-import :object.event;
-import :taskScheduler;
-import :common;
-
-import property;
 
 import std;
 
 namespace luau::object {
+    // 클래스 이름과 IsA. 이름과 상속 이름 배열은 프로그램 끝까지 살아야 함
     export class Base {
        private:
-        //
-
-       protected:
-        std::unordered_set<std::string> classNames;
-
-        static void raiseChangedEvent(const Base* self);
+        const char* name;
+        std::span<const char* const> bases;
 
        public:
-        Base();
+        Base(const char* className, std::span<const char* const> bases)
+            : name(className),
+              bases(bases) {}
 
         Base(const Base&) = delete;
         Base& operator=(const Base&) = delete;
 
-        Property<std::string> className;
+        std::string_view className() const { return name; }
 
-        Property<int> coolvalue = 0;
-
-        bool isA(const std::string& className);
-
-        void bindOnChangedEvent(std::function<void(void)> func);
-    };
-}
-
-using Base = luau::object::Base;
-
-template <typename T>
-void warpChanged(
-    const Base* self,
-    Property<T>* prop,
-    std::function<void(const Base*)> raiseChangedEvent,
-    std::string propertyName
-) {
-    prop->bindSet(
-        [self, prop, raiseChangedEvent](const T& old, const T& req) -> T {
-            prop->rawSet(req);
-
-            raiseChangedEvent(self);
-
-            return req;
+        bool isA(std::string_view other) const {
+            return other == name ||
+                   std::ranges::contains(bases, other, [](const char* b) {
+                       return std::string_view(b);
+                   });
         }
-    );
-}
-
-Base::Base() {
-    className = "Base";
-    classNames.insert("Base");
-
-    // clang-format off
-    warpChanged<int>(this, &coolvalue, raiseChangedEvent, "coolvalue");
-    // clang-format on
-}
-
-void Base::raiseChangedEvent(const Base* self) {
-    std::cout << "raiseChangedEvent: " << self->coolvalue << std::endl;
-}
-
-bool Base::isA(const std::string& className) {
-    return classNames.contains(className);
-}
-
-void Base::bindOnChangedEvent(std::function<void(void)> func) {
-    //
+    };
 }

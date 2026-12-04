@@ -5,7 +5,7 @@ module;
 export module luau:object.engine;
 import :common;
 import :object.event;
-import :object.instance.values;
+import :object.instance.luauValues;
 import :object.registry;
 import :service;
 import :service.serviceProvider;

@@ -3,8 +3,9 @@ module;
 #include <lualib.h>
 
 export module luau:object.instance.button;
-import :object.event;
-import :object.instance.core;
+import :object.instance.classes;
+import :object.instance.instance;
+import :object.instance.luauProps;
 import ui;
 
 import std;
@@ -20,30 +21,4 @@ namespace luau::instance {
              return assign(n.autoButtonColor, checkBool(L, i));
          }},
     };
-
-    enum class ButtonEvent : std::size_t {
-        Click,
-        Down,
-        Up,
-        Enter,
-        Leave,
-        Activated
-    };
-
-    // ButtonEvent 순서
-    inline constexpr const char* kButtonEvents[] = {
-        "MouseButton1Click",
-        "MouseButton1Down",
-        "MouseButton1Up",
-        "MouseEnter",
-        "MouseLeave",
-        "Activated",
-    };
-
-    inline luau::Event& buttonEvent(Inst& i, ButtonEvent e) {
-        return *i.events[std::to_underlying(e)];
-    }
-
-    inline constexpr const char* kButtonBases[] =
-        {"GuiButton", "GuiObject", "GuiBase2d"};
 }

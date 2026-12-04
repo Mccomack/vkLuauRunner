@@ -2,7 +2,7 @@ module;
 #include <lua.h>
 #include <lualib.h>
 
-export module luau:object.instance.values;
+export module luau:object.instance.luauValues;
 import :common;
 import ui;
 

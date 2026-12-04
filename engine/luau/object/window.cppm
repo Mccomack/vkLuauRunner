@@ -7,7 +7,8 @@ import :common;
 import :taskScheduler;
 import :object.event;
 import :object.registry;
-import :object.instance.values;
+import :object.instance.luauValues;
+export import :object.instance.guiWindow;
 import logger;
 import property;
 import menumodel;
@@ -125,22 +126,7 @@ export namespace luau::object {
         virtual void showContextMenu(const menu::Menu& menu, float x, float y) = 0;
     };
 
-    // 그리기 스레드도 읽음: tree는 mutex를 잡고 접근
-    struct GuiTree {
-        ui::Tree tree;
-        std::mutex mutex;
-    };
-
-    // 메인 스레드에서만 접근
-    struct GuiPointer {
-        ui::NodeId hovered;
-        ui::NodeId pressed;
-        // 마지막 포인터 위치(논리)
-        float x = 0.0f;
-        float y = 0.0f;
-    };
-
-    class WindowObject {
+    class WindowObject : public GuiWindow {
        public:
         using Clock = TaskScheduler::Clock;
 
@@ -284,18 +270,17 @@ export namespace luau::object {
         // 체크, 사용 여부 등 지금 상태 포함. 컨텍스트 메뉴는 제외
         void copyMenuTo(WindowObject& dst) const;
 
-        void requestClose(bool force = false);
+        void requestClose(bool force = false) override;
 
         bool closeHandlerBound() const { return handler.main != nullptr; }
 
-        GuiTree& gui() { return gui_; }
-        GuiPointer& guiPointer() { return pointer_; }
-        bool pointerInside() const { return win.mouseInside(); }
-        // 닫힌 창에는 GUI를 붙일 수 없음
-        bool guiClosed() const { return accepted; }
-        // 창이 닫히거나 파괴될 때 한 번씩. key가 같으면 교체
-        void setGuiCloseHook(const void* key, std::function<void()> fn);
-        void removeGuiCloseHook(const void* key);
+        GuiTree& gui() override { return gui_; }
+        GuiPointer& guiPointer() override { return pointer_; }
+        bool pointerInside() const override { return win.mouseInside(); }
+        bool guiClosed() const override { return accepted; }
+        void setGuiCloseHook(const void* key, std::function<void()> fn)
+            override;
+        void removeGuiCloseHook(const void* key) override;
         bool closePending() const { return pending != nullptr; }
 
         void notifyRender(double dt) { render.fire(dt); }

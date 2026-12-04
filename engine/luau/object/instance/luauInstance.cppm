@@ -2,23 +2,41 @@ module;
 #include <lua.h>
 #include <lualib.h>
 
-export module luau:object.instance.binding;
+export module luau:object.instance.luauInstance;
 import :common;
 import :object.event;
-import :object.instance.core;
+import :object.registry;
+import :object.window;
+import :object.instance.luauValues;
+import :object.instance.classes;
+import :object.instance.instance;
+import :object.instance.store;
+import :object.instance.luauStore;
+import :object.instance.luauProps;
+import :object.instance.luauClasses;
 import :object.instance.proxy;
-import :object.instance.clone;
-import :object.instance.pointer;
-import :object.instance.window;
+import :object.instance.luauWindowInstance;
+export import :object.instance.pointer;
 import ui;
 
 import std;
+
+export namespace luau::object {
+    // Instance와 값 타입 전역
+    void registerInstanceLibrary(lua_State* L);
+
+    // window의 Window Instance를 쌓음. 처음이면 만듦
+    void pushWindowInstance(lua_State* L, WindowObject& window);
+
+    // 수거 전 Instance 수(파괴된 것 포함). 없으면 0
+    std::size_t instanceCountForTest(lua_State* L);
+}
 
 namespace {
     using namespace luau::instance;
 
     const NodeProp* findNodeProp(Class cls, std::string_view key) {
-        for (std::span<const NodeProp> group : classOf(cls).nodeProps)
+        for (std::span<const NodeProp> group : luauClassOf(cls).nodeProps)
             for (const NodeProp& p : group)
                 if (key == p.name)
                     return &p;
@@ -26,25 +44,38 @@ namespace {
     }
 
     const ModProp* findModProp(Class cls, std::string_view key) {
-        for (const ModProp& p : classOf(cls).modProps)
+        for (const ModProp& p : luauClassOf(cls).modProps)
             if (key == p.name)
                 return &p;
         return nullptr;
     }
 
-    luau::Event* findEvent(Inst& i, std::string_view key) {
-        if (key == "ChildAdded")
-            return &i.childAdded;
-        if (key == "ChildRemoved")
-            return &i.childRemoved;
-        if (key == "Destroying")
-            return &i.destroying;
-        if (key == "Changed")
-            return &i.changed;
+    bool isEvent(Class cls, std::string_view key) {
+        return key == "ChildAdded" || key == "ChildRemoved" ||
+               key == "Destroying" || key == "Changed" ||
+               std::ranges::contains(classOf(cls).events, key, [](auto n) {
+                   return std::string_view(n);
+               });
+    }
+
+    // 이벤트 이름이 아니면 null. 처음이면 이벤트를 만듦
+    luau::Event* findEvent(lua_State* L, Inst& i, std::string_view key) {
+        if (!isEvent(i.cls, key))
+            return nullptr;
+        Binding& b = bindingFor(L);
+        constexpr std::pair<const char*, EventSlot> kCommon[] = {
+            {"ChildAdded", EventSlot::ChildAdded},
+            {"ChildRemoved", EventSlot::ChildRemoved},
+            {"Destroying", EventSlot::Destroying},
+            {"Changed", EventSlot::Changed},
+        };
+        for (auto [name, slot] : kCommon)
+            if (key == name)
+                return &eventOf(b, i, std::to_underlying(slot));
         std::span<const char* const> names = classOf(i.cls).events;
         for (std::size_t k = 0; k < names.size(); k++)
             if (key == names[k])
-                return i.events[k].get();
+                return &eventOf(b, i, std::to_underlying(EventSlot::Class) + k);
         return nullptr;
     }
 
@@ -71,41 +102,18 @@ namespace {
             lua_pushnil(L);
     }
 
-    void checkWindowParent(lua_State* L, Inst& i, Inst& w) {
-        if (i.cls != Class::ScreenGui)
-            luaL_error(L, "only a ScreenGui can be parented to a Window");
-        if (w.destroyed || !w.window || w.window->guiClosed())
-            luaL_error(L, "the Window is closed");
-        if (w.ctx != i.ctx)
-            luaL_error(L, "cannot parent to an Instance of another State");
-    }
-
-    void checkParent(lua_State* L, Inst& i, Inst* np) {
-        if (!np)
-            return;
-        if (np->cls == Class::Window) {
-            checkWindowParent(L, i, *np);
-            return;
+    // 실패하면 luaL_error처럼 위치를 붙인 메시지를 쌓고 false
+    template <typename F>
+    bool tryRule(lua_State* L, F&& f) {
+        try {
+            f();
+            return true;
+        } catch (const std::invalid_argument& e) {
+            luaL_where(L, 1);
+            lua_pushstring(L, e.what());
+            lua_concat(L, 2);
+            return false;
         }
-        if (np->destroyed)
-            luaL_error(L, "cannot parent to a destroyed Instance");
-        if (np->ctx != i.ctx)
-            luaL_error(L, "cannot parent to an Instance of another State");
-        for (Inst* p = np; p; p = p->parent)
-            if (p == &i)
-                luaL_error(
-                    L,
-                    "Attempt to set parent of %s to %s would result in "
-                    "circular reference",
-                    i.name.c_str(),
-                    np->name.c_str()
-                );
-        if (i.cls == Class::ScreenGui)
-            luaL_error(
-                L, "%s can only be parented to a Window or nil", nameOf(i.cls)
-            );
-        if (isModifier(np->cls))
-            luaL_error(L, "%s cannot have children", nameOf(np->cls));
     }
 
     void setParentFromLua(lua_State* L, Inst& i, int idx) {
@@ -115,9 +123,8 @@ namespace {
             if (!np)
                 luaL_error(L, "Parent must be an Instance or nil");
         }
-        if (i.cls == Class::Window && np)
-            luaL_error(L, "Window can only be parented to nil");
-        checkParent(L, i, np);
+        if (!tryRule(L, [&] { checkParent(i, np); }))
+            lua_error(L);
         if (i.cls != Class::Window)
             setParent(i, np);
     }
@@ -133,7 +140,7 @@ namespace {
             return 1;
         }
         if (key == "ClassName") {
-            lua_pushstring(L, nameOf(i.cls));
+            pushString(L, i.className());
             return 1;
         }
         bool window = i.cls == Class::Window;
@@ -145,7 +152,7 @@ namespace {
             pushParent(L, i);
             return 1;
         }
-        if (luau::Event* e = findEvent(i, key)) {
+        if (luau::Event* e = findEvent(L, i, key)) {
             checkLive(L, 1);
             e->pushLuau(L, key, luau::SecurityType::eNone);
             return 1;
@@ -194,7 +201,7 @@ namespace {
             std::size_t len;
             const char* s = luaL_checklstring(L, 3, &len);
             if (assign(i.name, std::string(s, len)))
-                i.changed.fire("Name");
+                propertyChanged(i, "Name");
             return 0;
         }
         if (key == "Parent") {
@@ -207,25 +214,20 @@ namespace {
                 luaL_error(L, "property '%s' is read-only", p->name);
             bool changed =
                 withNode(i, [&](ui::Node& n) { return p->set(L, n, 3); });
-            if (changed && key == "Interactable")
-                interactableChanged(i);
             if (changed)
-                i.changed.fire(p->name);
+                propertyChanged(i, p->name);
             return 0;
         }
         if (const ModProp* p = findModProp(i.cls, key)) {
             if (!p->set)
                 luaL_error(L, "property '%s' is read-only", p->name);
-            if (p->set(L, i, 3)) {
-                if (i.parent)
-                    applyModifiers(*i.parent);
-                i.changed.fire(p->name);
-            }
+            if (p->set(L, i, 3))
+                propertyChanged(i, p->name);
             return 0;
         }
         if (key == "ClassName")
             luaL_error(L, "property 'ClassName' is read-only");
-        if (findEvent(i, key))
+        if (isEvent(i.cls, key))
             luaL_error(
                 L, "cannot assign to event '%s'", std::string(key).c_str()
             );
@@ -277,18 +279,6 @@ namespace {
         return 1;
     }
 
-    Inst* findChild(Inst& i, std::string_view name, bool recursive) {
-        for (Inst* k : i.children)
-            if (k->name == name)
-                return k;
-        if (!recursive)
-            return nullptr;
-        for (Inst* k : i.children)
-            if (Inst* found = findChild(*k, name, true))
-                return found;
-        return nullptr;
-    }
-
     int lFindFirstChild(lua_State* L) {
         Inst& i = checkLive(L, 1);
         std::size_t len;
@@ -301,26 +291,14 @@ namespace {
         return 1;
     }
 
-    bool isA(Class cls, std::string_view name) {
-        const ClassInfo& info = classOf(cls);
-        return name == info.name || name == "Instance" ||
-               std::ranges::contains(info.bases, name, [](const char* b) {
-                   return std::string_view(b);
-               });
-    }
-
     int lIsA(lua_State* L) {
         Inst& i = checkLive(L, 1);
-        lua_pushboolean(L, isA(i.cls, luaL_checkstring(L, 2)));
+        lua_pushboolean(L, i.isA(luaL_checkstring(L, 2)));
         return 1;
     }
 
     int lGetFullName(lua_State* L) {
-        Inst& i = checkLive(L, 1);
-        std::string full = i.name;
-        for (Inst* p = i.parent; p; p = p->parent)
-            full = p->name + "." + full;
-        pushString(L, full);
+        pushString(L, fullName(checkLive(L, 1)));
         return 1;
     }
 
@@ -329,10 +307,7 @@ namespace {
         Inst* other = toInst(L, 2);
         if (!other)
             luaL_typeerror(L, 2, "Instance");
-        bool found = false;
-        for (Inst* p = i.parent; p && !found; p = p->parent)
-            found = p == other;
-        lua_pushboolean(L, found);
+        lua_pushboolean(L, isDescendantOf(i, *other));
         return 1;
     }
 
@@ -374,4 +349,91 @@ void luau::instance::pushClassMeta(lua_State* L, Class cls) {
     lua_pushstring(L, "The metatable is locked");
     lua_setfield(L, -2, "__metatable");
     lua_setreadonly(L, -1, true);
+}
+
+namespace {
+    // 인자: Instance, properties
+    int applyProperties(lua_State* L) {
+        bool window = toInst(L, 1)->cls == Class::Window;
+        lua_pushnil(L);
+        while (lua_next(L, 2)) {
+            if (lua_type(L, -2) == LUA_TSTRING) {
+                std::string_view key = lua_tostring(L, -2);
+                if (key == "Parent" ||
+                    (window && std::ranges::contains(kCreationProps, key))) {
+                    lua_pop(L, 1);
+                    continue;
+                }
+            }
+            lua_pushvalue(L, -2);
+            lua_insert(L, -2);
+            lua_settable(L, 1);
+        }
+
+        // 다른 속성이 모두 적용된 뒤에 트리에 붙임
+        lua_pushstring(L, "Parent");
+        lua_pushvalue(L, -1);
+        lua_rawget(L, 2);
+        if (!lua_isnil(L, -1))
+            lua_settable(L, 1);
+        return 0;
+    }
+
+    int lNew(lua_State* L) {
+        std::string_view name = luaL_checkstring(L, 1);
+        std::optional<Class> cls = findClass(name);
+        if (!cls)
+            luaL_error(
+                L,
+                "Unable to create an Instance of type \"%s\"",
+                std::string(name).c_str()
+            );
+
+        lua_settop(L, 2);
+        bool hasProperties = !lua_isnil(L, 2);
+        if (hasProperties && !lua_istable(L, 2))
+            luaL_typeerror(L, 2, "table");
+
+        Inst* i = nullptr;
+        if (*cls == Class::Window) {
+            i = &createWindow(L, hasProperties ? 2 : 0);
+        } else {
+            i = &newInst(bindingFor(L).store, *cls);
+            pushInst(L, *i);
+        }
+        if (!hasProperties)
+            return 1;
+
+        int created = lua_gettop(L);
+        lua_pushcfunction(L, applyProperties, "Instance.new");
+        lua_pushvalue(L, created);
+        lua_pushvalue(L, 2);
+        if (lua_pcall(L, 2, 0, 0) != LUA_OK) {
+            if (i->cls == Class::Window)
+                destroyWindow(*i);
+            else
+                destroyInst(*i);
+            lua_error(L);
+        }
+        return 1;
+    }
+}
+
+void luau::object::registerInstanceLibrary(lua_State* L) {
+    registerValueTypes(L);
+    luau::setObjectResolver(resolveWindow);
+
+    static constexpr funcRegInfo kLib[] = {
+        {"new", SecurityType::eDefault, lNew},
+    };
+    luau::registerLibrary(L, libRegInfo{"Instance", kLib});
+}
+
+void luau::object::pushWindowInstance(lua_State* L, WindowObject& window) {
+    pushInst(L, adoptWindow(bindingFor(L).store, window));
+}
+
+std::size_t luau::object::instanceCountForTest(lua_State* L) {
+    auto it = contexts().find(lua_mainthread(L));
+    return it == contexts().end() ? 0 : it->second->store.insts.size();
 }

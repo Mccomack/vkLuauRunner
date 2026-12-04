@@ -2,27 +2,28 @@ module;
 #include <lua.h>
 #include <lualib.h>
 
-export module luau:object.instance.window;
+export module luau:object.instance.luauWindowInstance;
 import :common;
 import :object.registry;
 import :object.window;
-import :object.instance.values;
-import :object.instance.core;
+import :object.instance.luauValues;
+import :object.instance.classes;
+import :object.instance.instance;
+import :object.instance.store;
+import :object.instance.luauStore;
+import :object.instance.luauProps;
 import :object.instance.proxy;
-import :object.instance.clone;
 import ui;
 
 import std;
 
 namespace luau::instance {
-    inline constexpr ClassInfo kWindowClass{.name = "Window"};
+    using luau::object::WindowObject;
 
     // Instance.new가 창 생성 때 쓰는 속성. 나머지는 만든 뒤 적용
     inline constexpr std::string_view kCreationProps[] =
         {"Title", "Size", "Visible"};
 
-    // w의 Window Instance. 없으면 만듦
-    Inst& adoptWindow(Context& c, WindowObject& w);
     // props는 속성 테이블 인덱스, 없으면 0. Instance를 쌓음
     Inst& createWindow(lua_State* L, int props);
     // BindOnClose를 거치지 않고 닫음. 이미 닫혔으면 아무것도 안 함
@@ -52,18 +53,23 @@ namespace {
         "Mode",
     };
 
+    // Window Instance의 창은 언제나 WindowObject
+    luau::object::WindowObject& objectOf(luau::object::GuiWindow& w) {
+        return static_cast<luau::object::WindowObject&>(w);
+    }
+
     luau::object::WindowObject& liveWindow(lua_State* L, Inst& i) {
         if (!i.window)
             luaL_error(L, "window has been closed");
-        return *i.window;
+        return objectOf(*i.window);
     }
 
     // 인자: 원본, 사본 Window Instance
     int copyWindow(lua_State* L) {
         Inst& src = *luau::instance::toInst(L, 1);
         Inst& dst = *luau::instance::toInst(L, 2);
-        luau::pushObject(L, src.window->info());
-        luau::pushObject(L, dst.window->info());
+        luau::pushObject(L, objectOf(*src.window).info());
+        luau::pushObject(L, objectOf(*dst.window).info());
         for (const char* key : kCopiedProps) {
             lua_getfield(L, 3, key);
             lua_setfield(L, 4, key);
@@ -76,26 +82,12 @@ namespace {
                 luau::instance::cloneInto(*k, nullptr), &dst
             );
 
-        src.window->copyMenuTo(*dst.window);
+        objectOf(*src.window).copyMenuTo(objectOf(*dst.window));
         return 0;
     }
 }
 
 namespace luau::instance {
-    Inst& adoptWindow(Context& c, WindowObject& w) {
-        for (auto& [id, owned] : c.insts)
-            if (owned->window == &w && (!owned->destroyed || w.guiClosed()))
-                return *owned;
-        Inst& i = newInst(c, Class::Window);
-        i.window = &w;
-        // 닫힌 창의 닫기 훅은 다시 불리지 않음
-        if (w.guiClosed())
-            destroyInst(i);
-        else
-            watchWindow(c, &w);
-        return i;
-    }
-
     Inst& createWindow(lua_State* L, int props) {
         const char* title = "Window";
         ui::Vec2 size{800, 600};
@@ -119,7 +111,7 @@ namespace luau::instance {
         WindowObject& w = WindowObject::create(
             WindowObject::Spec{title, width, height, visible}
         );
-        Inst& i = adoptWindow(contextFor(L), w);
+        Inst& i = adoptWindow(bindingFor(L).store, w);
         pushInst(L, i);
         return i;
     }
@@ -154,7 +146,7 @@ namespace luau::instance {
                 lua_tostring(L, 3), width, height, lua_toboolean(L, 5) != 0
             }
         );
-        Inst& dst = adoptWindow(*src.ctx, w);
+        Inst& dst = adoptWindow(*src.store, w);
         pushInst(L, dst);
 
         lua_pushcfunction(L, copyWindow, "Clone");
@@ -187,12 +179,12 @@ namespace luau::instance {
         lua_pushvalue(L, 2);
         lua_gettable(L, 4);
         if (!lua_equal(L, 5, 6))
-            i.changed.fire(key);
+            propertyChanged(i, key);
         return 0;
     }
 
     const luau::objRegInfo* resolveWindow(lua_State* L, int idx) {
         Inst* i = toInst(L, idx);
-        return i && i->window ? &i->window->info() : nullptr;
+        return i && i->window ? &objectOf(*i->window).info() : nullptr;
     }
 }
