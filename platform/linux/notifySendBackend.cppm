@@ -2,6 +2,7 @@ module;
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include "notify/commandArgs.h"
 
 extern "C" char** environ;
 
@@ -43,13 +44,8 @@ export class NotifySendBackend : public notify::Backend {
     bool supported() const override { return available; }
 
     int show(const notify::Notice& n) override {
-        std::string body = n.subtitle.empty() ? n.body
-                                               : n.subtitle + "\n" + n.body;
-
-        // "--" 뒤라서 '-'로 시작하는 제목도 옵션으로 읽히지 않음
-        std::vector<std::string> args = {
-            "notify-send", "--app-name=vkLuauRunner", "--", n.title, body
-        };
+        std::vector<std::string> args =
+            notify::notifySendArgs(n.title, n.subtitle, n.body);
         std::vector<char*> argv;
         for (std::string& a : args)
             argv.push_back(a.data());

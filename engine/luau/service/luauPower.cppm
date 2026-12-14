@@ -24,7 +24,6 @@ export namespace luau::object {
         Event suspendEvent;
         Event resumeEvent;
 
-        // Event보다 먼저 끊기도록 뒤에 선언
         SafeSignal<PowerState, int>::Connection changedLink =
             relay(changed, changedEvent);
         SafeSignal<>::Connection suspendLink = relay(suspend, suspendEvent);

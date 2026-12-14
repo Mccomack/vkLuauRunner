@@ -24,7 +24,6 @@ export namespace luau::object {
         Event buttonUpEvent;
         Event axisMovedEvent;
 
-        // Event보다 먼저 끊기도록 뒤에 선언
         SafeSignal<int, std::string_view>::Connection connectedLink =
             relay(connected, connectedEvent);
         SafeSignal<int>::Connection disconnectedLink =

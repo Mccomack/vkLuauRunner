@@ -15,7 +15,6 @@ export namespace luau::object {
     class ClipboardObject : public Clipboard {
        private:
         Event changedEvent;
-        // Event보다 먼저 끊기도록 뒤에 선언
         SafeSignal<>::Connection changedLink = relay(changed, changedEvent);
 
         objRegInfo regInfo;

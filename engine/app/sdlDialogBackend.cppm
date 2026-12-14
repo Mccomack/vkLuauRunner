@@ -4,6 +4,7 @@ module;
 export module sdlDialogBackend;
 import luau;
 import logger;
+import dialogTracker;
 
 import std;
 
@@ -13,14 +14,55 @@ using luau::object::MessageDialogKind;
 using luau::object::MessageDialogRequest;
 using luau::object::WindowObject;
 
+// 부모 창이 닫힐 때 그 창의 파일 대화상자를 끝냄. OS별 구현은 platform/
+export class DialogDismisser {
+   public:
+    virtual ~DialogDismisser() = default;
+
+    // 메인 스레드. 돌아올 때까지 반복 호출됨. 안에서 SDL 콜백이 불릴 수 있음
+    virtual void dismiss(SDL_Window* parent) = 0;
+
+    // 지나면 대화상자가 안 돌아와도 창을 파괴. nullopt면 돌아올 때까지
+    virtual std::optional<std::chrono::milliseconds> patience() const {
+        return std::chrono::seconds(3);
+    }
+};
+
+// 끝낼 수 없는 대화상자(portal, zenity): 창만 숨기고 돌아올 때까지 기다림
+export class HideDialogDismisser : public DialogDismisser {
+   public:
+    void dismiss(SDL_Window* parent) override { SDL_HideWindow(parent); }
+    std::optional<std::chrono::milliseconds> patience() const override {
+        return std::nullopt;
+    }
+};
+
 // 띄우기는 다음 drain으로 미룸: 모달 루프가 Show 호출 안에서 돌지 않게
 export class SdlDialogBackend : public luau::object::DialogBackend {
    public:
     // 메인 스레드. 닫혔거나 모르는 창이면 null
     using WindowLookup = std::function<SDL_Window*(WindowObject*)>;
 
-    explicit SdlDialogBackend(WindowLookup lookup)
-        : windowOf(std::move(lookup)) {}
+    explicit SdlDialogBackend(
+        WindowLookup lookup,
+        std::unique_ptr<DialogDismisser> dismisser = nullptr
+    )
+        : windowOf(std::move(lookup)),
+          dismisser(
+              dismisser ? std::move(dismisser)
+                        : std::make_unique<HideDialogDismisser>()
+          ),
+          tracker(std::make_shared<DialogTracker>(
+              [this](void* parent) {
+                  this->dismisser->dismiss(static_cast<SDL_Window*>(parent));
+              },
+              this->dismisser->patience()
+          )) {}
+
+    // 메인 스레드. false면 대화상자를 닫는 중: 다음 루프에서 다시 호출
+    bool release(SDL_Window* parent) {
+        return tracker->release(parent, std::chrono::steady_clock::now());
+    }
 
     ~SdlDialogBackend() override {
         luau::TaskScheduler::getInstance().cancelOwner(this);
@@ -49,6 +91,9 @@ export class SdlDialogBackend : public luau::object::DialogBackend {
 
    private:
     WindowLookup windowOf;
+    std::unique_ptr<DialogDismisser> dismisser;
+    // 늦은 콜백이 이 객체보다 오래 쥘 수 있음
+    std::shared_ptr<DialogTracker> tracker;
 
     // SDL이 콜백까지 filters 포인터를 씀
     struct FileCall {
@@ -56,6 +101,17 @@ export class SdlDialogBackend : public luau::object::DialogBackend {
         std::vector<std::string> patterns;
         std::vector<SDL_DialogFileFilter> filters;
         FileDone done;
+        std::shared_ptr<DialogTracker> tracker;
+        DialogTracker::Ticket ticket = 0;
+
+        FileCall() = default;
+        FileCall(const FileCall&) = delete;
+        FileCall& operator=(const FileCall&) = delete;
+        // done 뒤에 알림: 그 전에는 창이 살아 있어야 함
+        ~FileCall() {
+            if (tracker)
+                tracker->returned(ticket);
+        }
     };
 
     // 다른 스레드일 수 있음. list가 null이면 오류, 비었으면 취소
@@ -134,6 +190,11 @@ export class SdlDialogBackend : public luau::object::DialogBackend {
             SDL_PROP_FILE_DIALOG_MANY_BOOLEAN,
             r.allowMultiple && r.mode != FileDialogMode::Save
         );
+
+        if (parent) {
+            call->tracker = tracker;
+            call->ticket = tracker->opened(parent);
+        }
 
         SDL_FileDialogType type = r.mode == FileDialogMode::Save
                                       ? SDL_FILEDIALOG_SAVEFILE

@@ -69,6 +69,41 @@ namespace {
     };
 }
 
+// SetImage와 같은 크기 제한. 넘거나 읽을 수 없으면 nullopt
+export std::optional<luau::object::ClipboardImage> decodeClipboardImage(
+    std::string_view bytes
+) {
+    if (bytes.size() > static_cast<std::size_t>(INT_MAX))
+        return std::nullopt;
+    const auto* data = reinterpret_cast<const stbi_uc*>(bytes.data());
+    const int size = static_cast<int>(bytes.size());
+
+    int w = 0;
+    int h = 0;
+    int channels = 0;
+    if (!stbi_info_from_memory(data, size, &w, &h, &channels))
+        return std::nullopt;
+    if (w < 1 || h < 1 || w > luau::object::kMaxClipboardImageSide ||
+        h > luau::object::kMaxClipboardImageSide ||
+        static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4 >
+            luau::object::kMaxClipboardImageBytes)
+        return std::nullopt;
+
+    stbi_uc* pixels = stbi_load_from_memory(data, size, &w, &h, &channels, 4);
+    if (!pixels)
+        return std::nullopt;
+
+    luau::object::ClipboardImage out;
+    out.width = w;
+    out.height = h;
+    out.pixels.assign(
+        reinterpret_cast<const char*>(pixels),
+        static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4
+    );
+    stbi_image_free(pixels);
+    return out;
+}
+
 export class LuauClipboardImpl : public luau::object::ClipboardBackend {
    public:
     bool hasText() const override { return SDL_HasClipboardText(); }
@@ -102,27 +137,12 @@ export class LuauClipboardImpl : public luau::object::ClipboardBackend {
             if (!data)
                 continue;
 
-            int w = 0;
-            int h = 0;
-            int channels = 0;
-            stbi_uc* pixels = stbi_load_from_memory(
-                static_cast<const stbi_uc*>(data),
-                static_cast<int>(std::min<std::size_t>(size, INT_MAX)),
-                &w, &h, &channels, 4
+            auto out = decodeClipboardImage(
+                std::string_view(static_cast<const char*>(data), size)
             );
             SDL_free(data);
-            if (!pixels)
-                continue;
-
-            luau::object::ClipboardImage out;
-            out.width = w;
-            out.height = h;
-            out.pixels.assign(
-                reinterpret_cast<const char*>(pixels),
-                static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4
-            );
-            stbi_image_free(pixels);
-            return out;
+            if (out)
+                return out;
         }
         return std::nullopt;
     }

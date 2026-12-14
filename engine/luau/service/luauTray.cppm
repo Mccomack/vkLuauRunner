@@ -24,7 +24,6 @@ export namespace luau::object {
         Event clickedEvent;
         Event menuClickedEvent;
 
-        // Event보다 먼저 끊기도록 뒤에 선언
         SafeSignal<>::Connection clickedLink = relay(clicked, clickedEvent);
         SafeSignal<std::string, bool>::Connection menuClickedLink =
             relay(menuClicked, menuClickedEvent);

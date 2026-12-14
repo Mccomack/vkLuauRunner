@@ -6,45 +6,23 @@ module;
 
 export module win32ShortcutBackend;
 import globalshortcut;
+import win32Keys;
 
 import std;
 
 namespace {
     // 모르는 키는 0
     UINT virtualKey(const std::string& key) {
-        if (key.size() == 1) {
-            char c = key[0];
-            if (c >= 'a' && c <= 'z')
-                return static_cast<UINT>(c - 'a' + 'A');
-            if (c >= '0' && c <= '9')
-                return static_cast<UINT>(c);
+        if (UINT vk = win32keys::virtualKey(key))
+            return vk;
+        if (key.size() != 1)
+            return 0;
 
-            // Shift가 필요한 문자는 조합이 달라져서 거부
-            SHORT scan = VkKeyScanA(c);
-            if (scan == -1 || (scan & 0xFF00) != 0)
-                return 0;
-            return static_cast<UINT>(scan & 0xFF);
-        }
-
-        static const std::pair<std::string_view, UINT> kNamed[] = {
-            {"Enter", VK_RETURN},    {"Tab", VK_TAB},
-            {"Space", VK_SPACE},     {"Escape", VK_ESCAPE},
-            {"Backspace", VK_BACK},  {"Delete", VK_DELETE},
-            {"Home", VK_HOME},       {"End", VK_END},
-            {"PageUp", VK_PRIOR},    {"PageDown", VK_NEXT},
-            {"ArrowUp", VK_UP},      {"ArrowDown", VK_DOWN},
-            {"ArrowLeft", VK_LEFT},  {"ArrowRight", VK_RIGHT},
-        };
-        for (const auto& [name, vk] : kNamed)
-            if (key == name)
-                return vk;
-
-        if (key.size() >= 2 && key[0] == 'F') {
-            int n = std::atoi(key.c_str() + 1);
-            if (n >= 1 && n <= 12)
-                return static_cast<UINT>(VK_F1 + n - 1);
-        }
-        return 0;
+        // Shift가 필요한 문자는 조합이 달라져서 거부
+        SHORT scan = VkKeyScanA(key[0]);
+        if (scan == -1 || (scan & 0xFF00) != 0)
+            return 0;
+        return static_cast<UINT>(scan & 0xFF);
     }
 
     constexpr const wchar_t* kClassName = L"vkLuauRunnerGlobalShortcut";
@@ -98,15 +76,7 @@ export class Win32ShortcutBackend : public globalshortcut::Backend {
         if (!hwnd || vk == 0)
             return false;
 
-        UINT mods = MOD_NOREPEAT;
-        if (acc.ctrl)
-            mods |= MOD_CONTROL;
-        if (acc.shift)
-            mods |= MOD_SHIFT;
-        if (acc.alt)
-            mods |= MOD_ALT;
-        if (acc.meta)
-            mods |= MOD_WIN;
+        const UINT mods = win32keys::modifiers(acc);
 
         if (!RegisterHotKey(hwnd, id, mods, vk))
             return false;

@@ -15,6 +15,7 @@ import luau;
 import win32MenuBackend;
 import win32ShortcutBackend;
 import win32NotifyBackend;
+import win32DialogDismisser;
 
 namespace {
     Config& config = Config::getInstance();
@@ -50,7 +51,8 @@ int main(int argc, char** argv) {
             manifest,
             {.menu = std::make_unique<Win32MenuBackend>(),
              .notify = std::make_unique<Win32NotifyBackend>(),
-             .shortcuts = std::make_unique<Win32ShortcutBackend>()}
+             .shortcuts = std::make_unique<Win32ShortcutBackend>(),
+             .dialogDismisser = std::make_unique<Win32DialogDismisser>()}
         );
         app.run();
     } catch (const std::exception& e) {

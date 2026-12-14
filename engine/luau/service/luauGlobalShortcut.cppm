@@ -18,7 +18,6 @@ export namespace luau::object {
         Property<bool> supported;
 
         Event triggeredEvent;
-        // Event보다 먼저 끊기도록 뒤에 선언
         SafeSignal<std::string_view>::Connection triggeredLink =
             relay(triggered, triggeredEvent);
 

@@ -4,6 +4,7 @@
 #include <atomic>
 
 #include "cocoaNotify.h"
+#include "notify/commandArgs.h"
 
 static VkCocoaNotifyFn gOnEvent = nullptr;
 static std::atomic<int> gMode{0};
@@ -107,16 +108,10 @@ static NSString* str(const char* s) {
 }
 
 static int showWithScript(NSString* title, NSString* subtitle, NSString* body) {
-    // 문자열은 argv로만 넘김: AppleScript 소스에 넣지 않음
-    NSString* display =
-        @"display notification (item 2 of argv) with title (item 1 of argv) "
-        @"subtitle (item 3 of argv)";
-    NSArray<NSString*>* args = @[
-        @"-e", @"on run argv",
-        @"-e", display,
-        @"-e", @"end run",
-        title, body, subtitle
-    ];
+    NSMutableArray<NSString*>* args = [NSMutableArray array];
+    for (const std::string& arg : notify::osascriptArgs(
+             title.UTF8String, subtitle.UTF8String, body.UTF8String))
+        [args addObject:str(arg.c_str())];
 
     NSError* error = nil;
     NSTask* task = [NSTask

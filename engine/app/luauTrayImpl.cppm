@@ -169,8 +169,14 @@ export class LuauTrayImpl : public luau::object::TrayBackend {
                 throw std::runtime_error(SDL_GetError());
         }
         removeAll();
-        if (!menu.items.empty())
-            build(root, menu.items.front().children, menu);
+        // 반쯤 만든 메뉴 금지: 실패 시 Tray가 모델을 비움
+        try {
+            if (!menu.items.empty())
+                build(root, menu.items.front().children, menu);
+        } catch (...) {
+            removeAll();
+            throw;
+        }
     }
 
     // SDL은 트레이 메뉴를 떼어낼 수 없어서 항목만 비움

@@ -5,6 +5,7 @@ module;
 #define NOMINMAX
 #include <windows.h>
 #include <shellapi.h>
+#include "notify/commandArgs.h"
 
 export module win32NotifyBackend;
 import notify;
@@ -13,7 +14,6 @@ import std;
 
 namespace {
     constexpr UINT kCallbackMessage = WM_APP + 0x4E;
-    constexpr UINT kIconId = 1;
     constexpr const wchar_t* kClassName = L"vkLuauRunnerNotify";
 
     std::wstring toWide(const std::string& utf8) {
@@ -45,9 +45,9 @@ namespace {
 }
 
 // 풍선은 한 번에 하나: 새 알림이 이전 것을 대체하고 이전 것은 Closed
+// 알림마다 아이콘 uID를 새로: 늦게 온 이전 아이콘 메시지와 구분
 export class Win32NotifyBackend : public notify::Backend {
     HWND window = nullptr;
-    bool iconAdded = false;
     int current = 0;
     int nextId = 1;
 
@@ -58,30 +58,30 @@ export class Win32NotifyBackend : public notify::Backend {
                 GetWindowLongPtrW(hwnd, GWLP_USERDATA)
             );
             if (self)
-                self->onIconMessage(LOWORD(lp));
+                self->onIconMessage(LOWORD(lp), HIWORD(lp));
             return 0;
         }
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
 
-    NOTIFYICONDATAW baseData() const {
+    NOTIFYICONDATAW baseData(int id) const {
         NOTIFYICONDATAW data{};
         data.cbSize = sizeof(data);
         data.hWnd = window;
-        data.uID = kIconId;
+        data.uID = static_cast<UINT>(id);
         return data;
     }
 
     void removeIcon() {
-        if (!iconAdded)
+        if (!current)
             return;
-        NOTIFYICONDATAW data = baseData();
+        NOTIFYICONDATAW data = baseData(current);
         Shell_NotifyIconW(NIM_DELETE, &data);
-        iconAdded = false;
+        current = 0;
     }
 
-    void onIconMessage(UINT event) {
-        if (!current)
+    void onIconMessage(UINT event, UINT iconId) {
+        if (!current || iconId != static_cast<UINT>(current))
             return;
 
         switch (event) {
@@ -95,15 +95,11 @@ export class Win32NotifyBackend : public notify::Backend {
             default:
                 return;
         }
-        current = 0;
         removeIcon();
     }
 
-    bool ensureIcon() {
-        if (iconAdded)
-            return true;
-
-        NOTIFYICONDATAW data = baseData();
+    bool addIcon(int id) {
+        NOTIFYICONDATAW data = baseData(id);
         data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         data.uCallbackMessage = kCallbackMessage;
         data.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
@@ -116,7 +112,6 @@ export class Win32NotifyBackend : public notify::Backend {
 
         data.uVersion = NOTIFYICON_VERSION_4;
         Shell_NotifyIconW(NIM_SETVERSION, &data);
-        iconAdded = true;
         return true;
     }
 
@@ -153,32 +148,36 @@ export class Win32NotifyBackend : public notify::Backend {
     bool supported() const override { return window != nullptr; }
 
     int show(const notify::Notice& n) override {
-        if (!ensureIcon())
+        if (current) {
+            notify::postEvent(current, notify::EventKind::Closed);
+            removeIcon();
+        }
+
+        const int id = nextId++;
+        if (!addIcon(id))
             throw std::runtime_error("cannot add the notification icon");
 
-        std::string body = n.subtitle.empty() ? n.body
-                                               : n.subtitle + "\n" + n.body;
+        std::string body = notify::joinedBody(n.subtitle, n.body);
 
-        NOTIFYICONDATAW data = baseData();
+        NOTIFYICONDATAW data = baseData(id);
         data.uFlags = NIF_INFO;
         data.dwInfoFlags = NIIF_INFO | (n.silent ? NIIF_NOSOUND : 0);
         copyInto(data.szInfoTitle, toWide(n.title));
         // 본문이 비면 풍선이 뜨지 않음
         copyInto(data.szInfo, toWide(body.empty() ? std::string(" ") : body));
 
-        if (!Shell_NotifyIconW(NIM_MODIFY, &data))
+        if (!Shell_NotifyIconW(NIM_MODIFY, &data)) {
+            Shell_NotifyIconW(NIM_DELETE, &data);
             throw std::runtime_error("cannot show the notification");
+        }
 
-        if (current)
-            notify::postEvent(current, notify::EventKind::Closed);
-        current = nextId++;
+        current = id;
         return current;
     }
 
     void close(int id) override {
         if (id != current)
             return;
-        current = 0;
         removeIcon();
     }
 };

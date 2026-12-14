@@ -156,7 +156,13 @@ void Tray::setMenu(std::vector<menu::Item> items) {
     wrapped.items.push_back(std::move(root));
     menu::validate(wrapped);
 
-    tray.setMenu(wrapped);
+    // 실패 뒤 백엔드 메뉴는 비었거나 알 수 없음: 옛 모델로 클릭을 풀지 않음
+    try {
+        tray.setMenu(wrapped);
+    } catch (...) {
+        menu_.reset();
+        throw;
+    }
     menu_ = std::move(wrapped);
 }
 

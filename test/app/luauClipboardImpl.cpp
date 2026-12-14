@@ -3,8 +3,28 @@
 import std;
 import luau;
 import luauClipboardImpl;
+import pngFixture;
 
 namespace {
+    void appendBigEndian(std::string& out, std::uint32_t v) {
+        for (int shift = 24; shift >= 0; shift -= 8)
+            out.push_back(static_cast<char>((v >> shift) & 0xFF));
+    }
+
+    // 헤더만 있는 RGBA PNG. 크기 확인은 픽셀 데이터 전에 끝남
+    std::string pngHeader(std::uint32_t width, std::uint32_t height) {
+        std::string out("\x89PNG\r\n\x1a\n", 8);
+        appendBigEndian(out, 13);
+        out += "IHDR";
+        appendBigEndian(out, width);
+        appendBigEndian(out, height);
+        out += std::string("\x08\x06\x00\x00\x00", 5);
+        appendBigEndian(out, 0);
+        appendBigEndian(out, 0);
+        out += "IDAT";
+        return out;
+    }
+
     // 실패한 단계 이름. 성공하면 빈 문자열
     std::string roundTrip(LuauClipboardImpl& impl) {
         impl.setText("한글 clipboard 2");
@@ -37,9 +57,28 @@ namespace {
     }
 }
 
-// 실제 시스템 클립보드를 씀. 원래 텍스트나 이미지 하나만 되돌림.
-// 다른 프로세스(병렬 시험)가 끼어들 수 있어서 몇 번 다시 시도
+TEST(LuauClipboardImpl, DecodesAnImage) {
+    auto img = decodeClipboardImage(pngFixture::kTwoPixels);
+    ASSERT_TRUE(img);
+    EXPECT_EQ(img->width, 2);
+    EXPECT_EQ(img->height, 1);
+    ASSERT_EQ(img->pixels.size(), 8u);
+    EXPECT_EQ(img->pixels.substr(0, 4), std::string("\xff\x00\x00\xff", 4));
+}
+
+TEST(LuauClipboardImpl, RejectsImagesOverTheSetImageLimits) {
+    EXPECT_FALSE(decodeClipboardImage(pngHeader(16385, 1)));
+    EXPECT_FALSE(decodeClipboardImage(pngHeader(1, 16385)));
+    EXPECT_FALSE(decodeClipboardImage(pngHeader(10000, 10000)));
+    EXPECT_FALSE(decodeClipboardImage("not an image"));
+    EXPECT_FALSE(decodeClipboardImage(""));
+}
+
+// 실제 클립보드를 덮어써서 VKLR_TEST_CLIPBOARD=1일 때만. 끼어들기 대비 재시도
 TEST(LuauClipboardImpl, RoundTripsTextAndImageWhenVideoIsAvailable) {
+    const char* optIn = std::getenv("VKLR_TEST_CLIPBOARD");
+    if (!optIn || std::string_view(optIn) != "1")
+        GTEST_SKIP() << "VKLR_TEST_CLIPBOARD=1이면 실제 클립보드로 시험";
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
         GTEST_SKIP() << "비디오를 쓸 수 없음";
 
@@ -57,8 +96,7 @@ TEST(LuauClipboardImpl, RoundTripsTextAndImageWhenVideoIsAvailable) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
     } catch (const std::exception& e) {
-        SDL_QuitSubSystem(SDL_INIT_VIDEO);
-        GTEST_SKIP() << e.what();
+        failed = e.what();
     }
     EXPECT_EQ(failed, "");
 
