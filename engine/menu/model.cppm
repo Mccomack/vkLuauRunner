@@ -1,4 +1,5 @@
 export module menumodel;
+import utf8;
 
 import std;
 
@@ -40,6 +41,10 @@ export namespace menu {
 
     // 형식 오류, 키 없음, 중복 수정자는 nullopt
     std::optional<Shortcut> parseShortcut(std::string_view text);
+
+    bool validTitle(std::string_view title);
+    // 아니면 std::invalid_argument
+    void requireValidTitle(std::string_view title);
 
     // 잘못된 구조는 std::invalid_argument
     void validate(const Menu& menu);
@@ -138,6 +143,8 @@ namespace {
             throw std::invalid_argument(
                 "top-level menu entries must be submenus"
             );
+        if (item.kind != Kind::Separator)
+            menu::requireValidTitle(item.title);
 
         switch (item.kind) {
             case Kind::Separator:
@@ -274,6 +281,17 @@ std::optional<menu::Shortcut> menu::parseShortcut(std::string_view text) {
         }
     }
     return std::nullopt;
+}
+
+bool menu::validTitle(std::string_view title) {
+    return title.find('\0') == std::string_view::npos && utf8::valid(title);
+}
+
+void menu::requireValidTitle(std::string_view title) {
+    if (!validTitle(title))
+        throw std::invalid_argument(
+            "menu titles must be UTF-8 without NUL characters"
+        );
 }
 
 void menu::validate(const Menu& menu) {

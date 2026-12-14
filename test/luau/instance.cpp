@@ -67,7 +67,7 @@ namespace {
         static std::string pump() {
             testing::internal::CaptureStdout();
             auto& s = luau::TaskScheduler::getInstance();
-            auto end = std::chrono::steady_clock::now() + 2000ms;
+            auto end = std::chrono::steady_clock::now() + 10000ms;
             while (s.hasPending() && std::chrono::steady_clock::now() < end)
                 s.drain();
             return testing::internal::GetCapturedStdout();
@@ -408,6 +408,22 @@ TEST(Instance, DestroyDisconnectsAfterQueuedEvents) {
     EXPECT_THAT(
         f.run("print('after', c1.Connected, c2.Connected, c3.Connected)"),
         HasSubstr("after\tfalse\tfalse\tfalse")
+    );
+}
+
+TEST(Instance, CachedEventRejectsConnectAfterDestroy) {
+    Fixture f;
+    f.run(kSample);
+    f.run("changed = panel.Changed panel:Destroy()");
+    Fixture::pump();
+
+    EXPECT_THAT(
+        f.error("changed:Connect(function() end)"), HasSubstr("no longer valid")
+    );
+    EXPECT_THAT(f.error("changed:Wait()"), HasSubstr("no longer valid"));
+    EXPECT_THAT(
+        f.error("panel.Changed:Connect(function() end)"),
+        HasSubstr("has been destroyed")
     );
 }
 

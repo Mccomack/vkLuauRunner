@@ -105,6 +105,30 @@ TEST(MenuModel, ItemsNeedIdAndTitle) {
     EXPECT_THROW(menu::validate(Menu{{sub("", {})}}), std::invalid_argument);
 }
 
+TEST(MenuModel, TitlesMustBeUtf8WithoutNul) {
+    const std::string badUtf8 = "\xff\xfe";
+    const std::string withNul("A\0B", 3);
+
+    EXPECT_THROW(
+        menu::validate(Menu{{sub("F", {leaf("x", badUtf8)})}}),
+        std::invalid_argument
+    );
+    EXPECT_THROW(
+        menu::validate(Menu{{sub("F", {leaf("x", withNul)})}}),
+        std::invalid_argument
+    );
+    EXPECT_THROW(menu::validate(Menu{{sub(badUtf8, {})}}), std::invalid_argument);
+    EXPECT_THROW(
+        menu::validate(Menu{{sub("F", {sub(withNul, {})})}}),
+        std::invalid_argument
+    );
+    EXPECT_NO_THROW(menu::validate(Menu{{sub("파일", {leaf("x", "열기 ✓")})}}));
+
+    EXPECT_TRUE(menu::validTitle("Open"));
+    EXPECT_FALSE(menu::validTitle(badUtf8));
+    EXPECT_FALSE(menu::validTitle(withNul));
+}
+
 TEST(MenuModel, DuplicateIdsAcrossSubmenusAreRejected) {
     Menu m{{sub("A", {leaf("x", "X")}), sub("B", {leaf("x", "X2")})}};
     EXPECT_THROW(menu::validate(m), std::invalid_argument);

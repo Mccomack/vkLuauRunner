@@ -129,8 +129,12 @@ namespace {
             setParent(i, np);
     }
 
+    // 닫힌 Window에서 찾을 수 있는 멤버. 나머지는 연결, 핸들러 누수 방지로 거부
+    bool closedWindowMember(std::string_view key) {
+        return key == "IsClosed" || key == "Close" || key == "Destroy";
+    }
+
     // upvalue 1: 메서드 테이블. Name과 ClassName은 파괴 뒤에도 읽힘
-    // Window의 메서드와 창 멤버는 닫힌 뒤에도 찾음(창 쪽 규칙을 따름)
     int instIndex(lua_State* L) {
         Inst& i = checkInst(L, 1);
         std::string_view key = checkKey(L);
@@ -144,7 +148,7 @@ namespace {
             return 1;
         }
         bool window = i.cls == Class::Window;
-        if (!window)
+        if (!window || !closedWindowMember(key))
             checkLive(L, 1);
 
         if (key == "Parent") {
@@ -193,11 +197,9 @@ namespace {
             );
         }
         bool window = i.cls == Class::Window;
-        if (!window)
-            checkLive(L, 1);
+        checkLive(L, 1);
 
         if (key == "Name") {
-            checkLive(L, 1);
             std::size_t len;
             const char* s = luaL_checklstring(L, 3, &len);
             if (assign(i.name, std::string(s, len)))
@@ -205,7 +207,6 @@ namespace {
             return 0;
         }
         if (key == "Parent") {
-            checkLive(L, 1);
             setParentFromLua(L, i, 3);
             return 0;
         }

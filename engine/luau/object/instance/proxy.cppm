@@ -91,12 +91,12 @@ namespace luau::instance {
         }
         lua_pop(L, 1);
 
+        // 할당 전에 준비: 생성 전 throw면 dtor가 빈 메모리를 파괴
+        std::shared_ptr<Binding> binding = bindingFor(L).shared_from_this();
         lua_setuserdatadtor(L, kInstanceTag, destroyProxy);
+        void* mem = lua_newuserdatatagged(L, sizeof(Proxy), kInstanceTag);
         std::construct_at(
-            static_cast<Proxy*>(
-                lua_newuserdatatagged(L, sizeof(Proxy), kInstanceTag)
-            ),
-            Proxy{bindingFor(L).shared_from_this(), &i}
+            static_cast<Proxy*>(mem), Proxy{std::move(binding), &i}
         );
         i.refs++;
         pushClassMeta(L, i.cls);
