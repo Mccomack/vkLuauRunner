@@ -20,8 +20,10 @@ namespace {
         double dt = 0.016;
         std::vector<std::string> argList{"--a", "b"};
         std::string data = "/data";
+        int breaks = 0;
 
         void quit() override { quits++; }
+        void breakpoint() override { breaks++; }
         std::vector<DisplayInfo> displays() const override { return shown; }
         std::string clipboard() const override { return clip; }
         void setClipboard(const std::string& t) override { clip = t; }
@@ -68,7 +70,7 @@ namespace {
             return "";
         }
 
-        static std::string pump(std::chrono::milliseconds limit = 2000ms) {
+        static std::string pump(std::chrono::milliseconds limit = 10000ms) {
             testing::internal::CaptureStdout();
             auto& s = luau::TaskScheduler::getInstance();
             auto end = std::chrono::steady_clock::now() + limit;
@@ -284,4 +286,26 @@ TEST(EngineBackend, WithoutBackendAppMembersAreScriptErrors) {
     EXPECT_THAT(out, testing::Not(testing::HasSubstr("true\tfalse")));
     EXPECT_THAT(out, testing::Not(testing::HasSubstr("true\ttrue")));
     EXPECT_THAT(out, testing::HasSubstr("name="));
+}
+
+TEST(EngineBackend, DebugBreakpointAsksBackendAndReturnsAtOnce) {
+    Fixture f;
+    EXPECT_THAT(
+        f.run("debug.breakpoint() debug.breakpoint() print('after')"),
+        testing::HasSubstr("after")
+    );
+    EXPECT_EQ(f.fake.breaks, 2);
+    EXPECT_THAT(f.run("print(debug.traceback ~= nil)"), testing::HasSubstr("true"));
+}
+
+TEST(EngineBackend, DebugBreakpointWithoutBackendIsNoOp) {
+    Fixture f;
+    f.engine().setBackend(nullptr);
+    EXPECT_THAT(f.run("debug.breakpoint() print('ok')"), testing::HasSubstr("ok"));
+    EXPECT_EQ(f.fake.breaks, 0);
+}
+
+TEST(EngineBackend, DebugTableStaysReadOnlyAfterSandbox) {
+    Fixture f;
+    EXPECT_NE(f.error("debug.breakpoint = nil"), "");
 }

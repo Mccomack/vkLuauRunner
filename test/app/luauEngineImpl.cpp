@@ -65,3 +65,13 @@ TEST(LuauEngineImpl, DisplaysReportPositiveSizesWhenVideoIsAvailable) {
     }
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
 }
+
+TEST(LuauEngineImpl, BreakpointIsNoOpUntilTheGateInstallsAHook) {
+    LuauEngineImpl impl([] {});
+    impl.breakpoint();
+
+    int hits = 0;
+    impl.onBreakpoint = [&] { hits++; };
+    impl.breakpoint();
+    EXPECT_EQ(hits, 1);
+}

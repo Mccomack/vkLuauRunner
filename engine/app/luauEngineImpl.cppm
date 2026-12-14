@@ -31,6 +31,8 @@ export class LuauEngineImpl : public luau::object::LuauEngine {
         };
     // 메뉴 백엔드로 이어 줌. 비면 앱 메뉴 없음
     std::function<bool(const std::optional<std::string>&)> setAboutMenu;
+    // 프로파일러 게이트가 켜졌을 때만 채움. 비면 debug.breakpoint()가 무시됨
+    std::function<void()> onBreakpoint;
 
     explicit LuauEngineImpl(std::function<void()> onQuit)
         : quitRequest(std::move(onQuit)) {}
@@ -103,5 +105,10 @@ export class LuauEngineImpl : public luau::object::LuauEngine {
 
     bool setAboutMenuItem(const std::optional<std::string>& title) override {
         return setAboutMenu && setAboutMenu(title);
+    }
+
+    void breakpoint() override {
+        if (onBreakpoint)
+            onBreakpoint();
     }
 };

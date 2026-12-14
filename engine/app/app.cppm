@@ -25,6 +25,10 @@ import desktopServices;
 import guiBridge;
 import sdlDialogBackend;
 import ui;
+import profiler;
+import profilerPause;
+import profilerWindow;
+import projinfo;
 
 import osinfo;
 import logger;
@@ -40,6 +44,50 @@ export namespace app {
         return !liveWindow && (everHadWindow || !pendingTasks);
     }
 
+    // 정상 루프의 최대 대기
+    constexpr std::chrono::nanoseconds kMaxIdle = std::chrono::milliseconds(10);
+    // 정지 중 최대 대기. 보통 창이나 프로파일러 그리기 시각이 먼저
+    constexpr std::chrono::nanoseconds kPausedMaxIdle = std::chrono::seconds(1);
+
+    // 정지 중 상한까지만 Lua로 보내는 잦은 입력
+    bool isContinuousInput(const SDL_Event& e) {
+        switch (e.type) {
+            case SDL_EVENT_MOUSE_MOTION:
+            case SDL_EVENT_MOUSE_WHEEL:
+            case SDL_EVENT_FINGER_MOTION:
+            case SDL_EVENT_PEN_MOTION:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // 정상 루프가 이번에 깨어났을 시점인지
+    bool trackingStepDue(
+        std::chrono::nanoseconds untilNextDraw,
+        std::chrono::nanoseconds sinceLastTick
+    ) {
+        return untilNextDraw <= std::chrono::nanoseconds::zero() ||
+               sinceLastTick >= kMaxIdle;
+    }
+
+    // 루프가 게시한 Frame, Render 핸들러만 남았으면 쉼: 스스로 깨우지 않게
+    bool hasOutsideWork(std::size_t ready, std::size_t postedByLoop) {
+        return ready > postedByLoop;
+    }
+
+    // OS가 메인 스레드를 자기 루프에 가둔 동안(창 끌기, 크기 조절)에도
+    // 메인 스레드에서 도는 주기 타이머
+    class TrackingTimer {
+       public:
+        virtual ~TrackingTimer() = default;
+        // 메인 스레드. tick은 정상 이벤트 처리 밖의 OS 루프 안에서만 불림
+        virtual void start(
+            std::chrono::nanoseconds interval,
+            std::function<void()> tick
+        ) = 0;
+    };
+
     // OS별 구현(platform/). 비어 있으면 그 기능을 쓸 수 없음
     struct Backends {
         std::unique_ptr<menu::Backend> menu;
@@ -47,6 +95,10 @@ export namespace app {
         std::unique_ptr<globalshortcut::Backend> shortcuts;
         // 비면 SDL 구현
         std::unique_ptr<luau::object::DialogBackend> dialogs;
+        // SDL 구현이 부모 창을 닫을 때 씀. 비면 창을 숨기고 기다림
+        std::unique_ptr<DialogDismisser> dialogDismisser;
+        // 비면 OS가 메인 스레드를 가둔 동안 갱신이 멈춤
+        std::unique_ptr<TrackingTimer> trackingTimer;
     };
 }
 
@@ -78,12 +130,39 @@ class app::app {
 
     int defaultFpsLimit = 60;
 
+    // F3, 메뉴 항목, 기록, debug.breakpoint()를 모두 막음
+    const bool profilerAllowed = profiler::allowed(
+        project::isDebugBuild,
+        std::getenv("VKLR_PROFILER"),
+        Config::getInstance().Get<bool>("profiler", false)
+    );
+    // renderer보다 먼저 해제
+    std::unique_ptr<ProfilerWindow> profilerWindow;
+    void toggleProfiler();
+    void openProfiler();
+    // 앱이 정지해 있으면 재개: 정지를 풀 창이 없어짐
+    void closeProfiler();
+    void drawProfiler();
+
+    profiler::Pause pause;
+    // 중단점을 부른 프레임. 기록 중이 아니었으면 비어 있음
+    std::optional<std::uint64_t> breakFrame;
+    // 프로파일러 보기 고정과 함께 바꿈
+    void setPaused(bool paused);
+    void requestBreakpoint();
+    // 프레임 간격과 예약 작업에서 정지한 시간을 뺌
+    void shiftClocks(std::chrono::steady_clock::duration by);
+    // 루프 바퀴나 pump의 프레임 경계
+    void finishTick();
+
     bool everHadWindow = false;
 
     // entries보다 오래 살아야 함
     std::unique_ptr<menu::Backend> menus;
     // luaState보다 오래 살아야 함
     std::unique_ptr<luau::object::DialogBackend> dialogs;
+    // dialogs가 SDL 구현일 때만
+    SdlDialogBackend* sdlDialogs = nullptr;
     luau::service::Lazy<luau::service::DialogService> dialogService{[this] {
         return std::make_unique<luau::service::DialogService>(dialogs.get());
     }};
@@ -97,7 +176,10 @@ class app::app {
         LuauWindowImpl impl;
         luau::object::WindowObject object;
         SDL_WindowID id;
-        bool closing = false;
+        // 타이머 스레드의 drawOverlay가 읽음
+        std::atomic<bool> closing{false};
+        // 그리기를 멈췄고 대화상자가 돌아오길 기다리는 중
+        bool detached = false;
         std::chrono::steady_clock::time_point lastRender =
             std::chrono::steady_clock::now();
         std::chrono::steady_clock::time_point fpsStart = lastRender;
@@ -112,7 +194,7 @@ class app::app {
         )
             : window(std::move(win)),
               target(targetId),
-              frames([this, &owner] { owner.drawEntry(*this); }),
+              frames([this, &owner] { return owner.drawEntry(*this); }),
               impl(*window, frames, inputs, menuBackend),
               object(impl),
               id(SDL_GetWindowID(*window)) {}
@@ -130,7 +212,7 @@ class app::app {
         std::scoped_lock lock(entriesMutex);
 
         for (Entry& s : entries) {
-            if (s.window && s.id == id) {
+            if (s.window && !s.closing && s.id == id) {
                 f(*s.window, s.object);
                 return true;
             }
@@ -157,11 +239,32 @@ class app::app {
         const luau::object::WindowObject::Spec& spec
     );
     void reapClosed();
-    void onMenuClick(SDL_WindowID window, int tag);
+    bool hasClosingWindow();
+    void onMenuClick(SDL_WindowID window, int tag, std::uintptr_t generation);
     void onMenuSignal(const SDL_Event& event);
-    void drawEntry(Entry& entry);
+    bool drawEntry(Entry& entry);
     void drawOverlay(Entry& entry);
+    std::chrono::nanoseconds untilNextDraw();
     void waitForWork();
+    bool pollEvent(SDL_Event& e);
+    void drainTasks();
+    void stepFrame();
+    void renderFrames();
+    void pumpFrame();
+    template <typename F>
+    void postFromLoop(F&& notify);
+
+    // 마지막 drain 뒤 루프 자신의 이벤트가 게시한 작업 수. 메인 스레드 전용
+    std::size_t postedByLoop = 0;
+
+    // 메인 스레드 전용. 이벤트를 기다리는 동안만 true: Lua 실행 중이나
+    // 그 안의 모달 루프에서 타이머가 발화해도 건너뜀
+    bool pumpAllowed = false;
+    // pumpFrame이 끊고 pollEvent가 돌아온 뒤 다시 엶: OS 루프에 갇힌
+    // 시간은 대기라 CPU 구간에서 뺌
+    std::optional<profiler::Scope> eventsScope;
+    bool eventsCut = false;
+    std::unique_ptr<TrackingTimer> trackingTimer;
     FrameDriver* frameDriverOf(SDL_WindowID id);
     bool hasLiveWindow();
     void requestCloseAll(bool force = false);
@@ -208,25 +311,33 @@ class app::app {
               backends.menu ? std::move(backends.menu)
                             : std::make_unique<menu::NullBackend>()
           ),
-          dialogs(
-              backends.dialogs
-                  ? std::move(backends.dialogs)
-                  : std::make_unique<SdlDialogBackend>([this](auto* object) {
-                        return sdlWindowOf(object);
-                    })
-          ),
+          dialogs(std::move(backends.dialogs)),
           shortcutBackend(
               backends.shortcuts
                   ? std::move(backends.shortcuts)
                   : std::make_unique<globalshortcut::NullBackend>()
           ),
-          desktop(std::move(backends.notify)) {
-        defaultFpsLimit = Config::getInstance().Get<int>("fpsLimit", 60);
+          desktop(std::move(backends.notify)),
+          trackingTimer(std::move(backends.trackingTimer)) {
+        if (!dialogs) {
+            auto sdl = std::make_unique<SdlDialogBackend>(
+                [this](auto* object) { return sdlWindowOf(object); },
+                std::move(backends.dialogDismisser)
+            );
+            sdlDialogs = sdl.get();
+            dialogs = std::move(sdl);
+        }
 
+        if (profilerAllowed) {
+            menus->addProfilerItem();
+            engineImpl.onBreakpoint = [this] { requestBreakpoint(); };
+        }
         menus->setTextMeasure([this](std::string_view text, float size) {
             return renderer.measureText(text, size).x;
         });
         engineImpl.setAboutMenu = [this](const std::optional<std::string>& t) {
+            if (t)
+                menu::requireValidTitle(*t);
             return menus->setAboutItem(t);
         };
 
@@ -284,16 +395,23 @@ class app::app {
         } catch (const std::exception& e) {
             Logger::Log(e.what(), "Error");
         }
+
+        // 120fps 창의 간격보다 촘촘하게
+        constexpr auto kPumpInterval = std::chrono::milliseconds(4);
+        if (trackingTimer)
+            trackingTimer->start(kPumpInterval, [this] { pumpFrame(); });
     };
 
     ~app() {
+        trackingTimer.reset();
+
         for (Entry& s : entries)
             s.frames.stop();
 
         luau::object::WindowObject::setFactory({});
 
         for (Entry& s : entries)
-            if (s.window)
+            if (s.window && !s.detached)
                 renderer.removeTarget(s.target);
 
         SDL_RemoveEventWatch(resizingEventWatcher, this);
@@ -336,13 +454,17 @@ SDL_Window* app::app::sdlWindowOf(luau::object::WindowObject* object) {
     return nullptr;
 }
 
-void app::app::onMenuClick(SDL_WindowID window, int tag) {
+void app::app::onMenuClick(
+    SDL_WindowID window,
+    int tag,
+    std::uintptr_t generation
+) {
     LuauWindowImpl* impl = nullptr;
     luau::object::WindowObject* obj = nullptr;
     {
         std::scoped_lock lock(entriesMutex);
         for (Entry& s : entries)
-            if (s.window && s.id == window) {
+            if (s.window && !s.closing && s.id == window) {
                 impl = &s.impl;
                 obj = &s.object;
             }
@@ -350,7 +472,7 @@ void app::app::onMenuClick(SDL_WindowID window, int tag) {
     if (!impl)
         return;
 
-    if (auto click = impl->onMenuClick(tag))
+    if (auto click = impl->onMenuClick(tag, generation))
         obj->notifyMenuClicked(click->id, click->checked);
 }
 
@@ -360,20 +482,24 @@ void app::app::onMenuSignal(const SDL_Event& event) {
         case menu::Signal::AboutClick:
             luau::object::engine(*luaState).notifyAboutMenuClicked();
             return;
+        case menu::Signal::ProfilerClick:
+            toggleProfiler();
+            return;
         case menu::Signal::ContextClick: {
             LuauWindowImpl* impl = nullptr;
             luau::object::WindowObject* obj = nullptr;
             {
                 std::scoped_lock lock(entriesMutex);
                 for (Entry& s : entries)
-                    if (s.window && s.id == e.windowID) {
+                    if (s.window && !s.closing && s.id == e.windowID) {
                         impl = &s.impl;
                         obj = &s.object;
                     }
             }
             if (!impl)
                 return;
-            if (auto click = impl->onContextMenuClick(e.code))
+            if (auto click =
+                    impl->onContextMenuClick(e.code, menu::generationOf(event)))
                 obj->notifyContextMenuClicked(click->id, click->checked);
             return;
         }
@@ -383,7 +509,7 @@ void app::app::onMenuSignal(const SDL_Event& event) {
             });
             return;
         case menu::Signal::Click:
-            onMenuClick(e.windowID, e.code);
+            onMenuClick(e.windowID, e.code, menu::generationOf(event));
             return;
     }
 }
@@ -400,19 +526,26 @@ void app::app::drawOverlay(Entry& entry) {
         if (!entry.window || entry.closing)
             return;
 
-        float density = SDL_GetWindowPixelDensity(*entry.window);
-        if (!(density > 0.0f))
-            density = 1.0f;
+        float density = entry.window->cachedDensity();
         float inset = menus->topInset(*entry.window);
-        auto [width, height] = entry.window->size();
+        auto [width, height] = entry.window->cachedSize();
 
         commands.clear();
-        menus->collectDraw(*entry.window, commands);
+        menus->collectDraw(
+            *entry.window,
+            {static_cast<float>(width), static_cast<float>(height), density},
+            commands
+        );
 
         auto measure = [&](std::string_view text, float size) {
             glm::vec2 m = renderer.measureText(text, size * density);
             return ui::Vec2{m.x / density, m.y / density};
         };
+
+        // 렌더러 세대와 밀도가 같으면 측정값도 같음
+        std::uint64_t measureKey =
+            (renderer.measureGeneration() << 32) ^
+            std::bit_cast<std::uint32_t>(density);
 
         ui::DrawList list;
         {
@@ -424,7 +557,8 @@ void app::app::drawOverlay(Entry& entry) {
                 measure,
                 fpsText,
                 inset,
-                commands
+                commands,
+                measureKey
             );
         }
 
@@ -472,19 +606,31 @@ void app::app::drawOverlay(Entry& entry) {
     }
 }
 
+// 파일 대화상자가 열린 창은 대화상자를 끝내고 돌아온 뒤의 루프에서 파괴
 void app::app::reapClosed() {
     for (Entry& s : entries) {
         if (!s.closing || !s.window)
             continue;
 
-        s.frames.stop();
-        renderer.removeTarget(s.target);
-        s.impl.detach();
-        s.frames.setFps(0);
+        if (!s.detached) {
+            s.frames.stop();
+            renderer.removeTarget(s.target);
+            s.impl.detach();
+            s.frames.setFps(0);
+            s.detached = true;
+        }
+        if (sdlDialogs && !sdlDialogs->release(*s.window))
+            continue;
 
         std::scoped_lock lock(entriesMutex);
         s.window.reset();
     }
+}
+
+bool app::app::hasClosingWindow() {
+    return std::ranges::any_of(entries, [](const Entry& s) {
+        return s.window && s.closing;
+    });
 }
 
 bool app::app::hasLiveWindow() {
@@ -509,7 +655,8 @@ void app::app::requestCloseAll(bool force) {
         obj->requestClose(force);
 }
 
-void app::app::drawEntry(Entry& entry) {
+bool app::app::drawEntry(Entry& entry) {
+    profiler::Scope scope("Draw");
     entry.fpsFrames++;
     auto now = std::chrono::steady_clock::now();
     if (now - entry.fpsStart >= std::chrono::seconds(1)) {
@@ -520,31 +667,43 @@ void app::app::drawEntry(Entry& entry) {
     }
 
     renderer.clearText(entry.target);
-    drawOverlay(entry);
+    {
+        profiler::Scope ui("Build UI");
+        drawOverlay(entry);
+    }
 
-    renderer.drawFrame(entry.target);
+    return renderer.drawFrame(entry.target);
 }
 
 FrameDriver* app::app::frameDriverOf(SDL_WindowID id) {
     std::scoped_lock lock(entriesMutex);
     for (Entry& s : entries)
-        if (s.window && s.id == id)
+        if (s.window && !s.closing && s.id == id)
             return &s.frames;
     return nullptr;
 }
 
-// 다른 스레드의 post는 깨우지 못함: kMaxIdle이 지연 상한
-void app::app::waitForWork() {
-    constexpr auto kMaxIdle = std::chrono::milliseconds(10);
+std::chrono::nanoseconds app::app::untilNextDraw() {
+    std::chrono::nanoseconds wait = pause.paused() ? kPausedMaxIdle : kMaxIdle;
+    if (profilerWindow)
+        wait = std::min(wait, profilerWindow->untilNextDraw());
+    for (Entry& s : entries)
+        if (s.window && !s.closing && s.frames.getFpsLimit() != 0)
+            wait = std::min(wait, s.frames.untilNextFrame());
+    return wait;
+}
 
-    if (luau::TaskScheduler::getInstance().hasReady())
+// 다른 스레드의 post는 wakeEventType 이벤트로 깨움
+// 정지 중에는 쌓인 작업과 예약 작업을 보지 않음: 깨어나도 그리기만
+void app::app::waitForWork() {
+    luau::TaskScheduler& tasks = luau::TaskScheduler::getInstance();
+    if (pause.paused() ? pause.stepPending()
+                       : hasOutsideWork(tasks.readyCount(), postedByLoop))
         return;
 
-    std::chrono::nanoseconds wait = kMaxIdle;
-    for (Entry& s : entries)
-        if (s.window && !s.closing)
-            wait = std::min(wait, s.frames.untilNextFrame());
-    if (auto due = luau::TaskScheduler::getInstance().nextDue()) {
+    std::chrono::nanoseconds wait = untilNextDraw();
+    auto due = pause.paused() ? std::nullopt : tasks.nextDue();
+    if (due) {
         auto left = *due - std::chrono::steady_clock::now();
         wait = std::min<std::chrono::nanoseconds>(wait, left);
     }
@@ -552,7 +711,239 @@ void app::app::waitForWork() {
         return;
 
     auto ms = std::chrono::ceil<std::chrono::milliseconds>(wait).count();
+    pumpAllowed = true;
     SDL_WaitEventTimeout(nullptr, static_cast<Sint32>(ms));
+    pumpAllowed = false;
+}
+
+// OS가 이 호출 안에서 메인 스레드를 가둘 수 있음
+bool app::app::pollEvent(SDL_Event& e) {
+    pumpAllowed = true;
+    bool got = SDL_PollEvent(&e);
+    pumpAllowed = false;
+    if (eventsCut) {
+        eventsCut = false;
+        eventsScope.emplace("Events");
+    }
+    return got;
+}
+
+void app::app::drainTasks() {
+    profiler::Scope scope("Tasks");
+    postedByLoop = 0;
+    luau::TaskScheduler& tasks = luau::TaskScheduler::getInstance();
+    tasks.drain();
+    // 스텝은 워커 메시지의 Event 핸들러까지 같은 스텝에 닿게 한 번 더
+    if (pause.stepping() && tasks.hasReady())
+        tasks.drain();
+}
+
+// 다른 스레드가 이 사이 post해도 waker의 SDL 이벤트가 대기를 깨움
+template <typename F>
+void app::app::postFromLoop(F&& notify) {
+    luau::TaskScheduler& tasks = luau::TaskScheduler::getInstance();
+    std::size_t before = tasks.readyCount();
+    notify();
+    std::size_t after = tasks.readyCount();
+    if (after > before)
+        postedByLoop += after - before;
+}
+
+void app::app::stepFrame() {
+    auto tick = std::chrono::steady_clock::now();
+    engineImpl.lastDelta =
+        std::chrono::duration<double>(tick - lastTick).count();
+    lastTick = tick;
+
+    profiler::Scope frame("Frame (Lua)");
+    postFromLoop([&] {
+        luau::object::engine(*luaState).notifyFrame(engineImpl.lastDelta);
+    });
+}
+
+// 정지 중에는 Lua 이벤트 없이 그림: 서 있는 Lua 큐에 쌓이지 않게
+void app::app::renderFrames() {
+    // 끝나지 않는 정지 프레임에 구간이 쌓이지 않게
+    std::optional<profiler::Ignore> pausedDraw;
+    if (!pause.running())
+        pausedDraw.emplace();
+
+    bool drew = false;
+    for (Entry& s : entries) {
+        if (!s.window || s.closing)
+            continue;
+        profiler::WindowFrame plan = pause.windowFrame(s.frames.isFrameDue());
+        if (plan == profiler::WindowFrame::Skip)
+            continue;
+        bool lua = plan == profiler::WindowFrame::DrawWithLua;
+
+        auto now = std::chrono::steady_clock::now();
+        double dt = std::chrono::duration<double>(now - s.lastRender).count();
+        if (lua) {
+            {
+                profiler::Scope render("Render (Lua)");
+                postFromLoop([&] { s.object.notifyPreRender(dt); });
+            }
+            s.lastRender = now;
+            // OnPreRender 핸들러 안의 Close()
+            if (s.closing)
+                continue;
+        }
+        bool presented = s.frames.draw();
+        drew = true;
+        if (presented && lua)
+            postFromLoop([&] { s.object.notifyRender(dt); });
+    }
+
+    // 그리지 않는 동안에도 한 프레임이 끝없이 커지지 않게
+    constexpr std::int64_t kMaxFrameNs = 250'000'000;
+    profiler::Recorder& rec = profiler::recorder();
+    if (pause.running() && rec.enabled() &&
+        (drew || pause.stepping() ||
+         profiler::nowNs() - rec.currentStartNs() > kMaxFrameNs))
+        rec.endFrame();
+    finishTick();
+    drawProfiler();
+}
+
+// 이벤트 폴링과 창 정리는 정상 루프로 미룸. Lua 핸들러는 drain에서 실행
+void app::app::pumpFrame() {
+    if (!pumpAllowed)
+        return;
+    pumpAllowed = false;
+
+    if (eventsScope) {
+        eventsScope.reset();
+        eventsCut = true;
+    }
+    try {
+        auto sinceTick = std::chrono::steady_clock::now() - lastTick;
+        if (trackingStepDue(untilNextDraw(), sinceTick)) {
+            // 스텝은 정상 루프 한 바퀴로만
+            if (pause.stepping()) {
+                drawProfiler();
+            } else {
+                if (pause.running()) {
+                    drainTasks();
+                    stepFrame();
+                }
+                renderFrames();
+            }
+        }
+        for (Entry& s : entries)
+            if (s.window)
+                s.frames.markLoopTick();
+    } catch (const std::exception& ex) {
+        Logger::Log(ex.what(), "Error");
+    } catch (...) {
+        Logger::Log("unknown exception while pumping frame", "Error");
+    }
+    pumpAllowed = true;
+}
+
+void app::app::toggleProfiler() {
+    if (profilerWindow)
+        closeProfiler();
+    else
+        openProfiler();
+}
+
+void app::app::openProfiler() {
+    if (profilerWindow || !profilerAllowed)
+        return;
+    try {
+        profilerWindow = std::make_unique<ProfilerWindow>(
+            renderer,
+            ProfilerWindow::Controls{
+                .reason = [this] { return pause.reason(); },
+                .setPaused = [this](bool paused) { setPaused(paused); },
+                .step = [this] { pause.requestStep(); },
+            }
+        );
+    } catch (const std::exception& e) {
+        Logger::Log(std::format("cannot open profiler: {}", e.what()), "Error");
+    }
+}
+
+void app::app::closeProfiler() {
+    setPaused(false);
+    profilerWindow.reset();
+}
+
+// 프로파일러 실패로 앱을 끝내지 않음
+void app::app::drawProfiler() {
+    if (!profilerWindow)
+        return;
+    try {
+        profilerWindow->drawIfDue();
+    } catch (const std::exception& e) {
+        Logger::Log(std::format("profiler closed: {}", e.what()), "Error");
+        closeProfiler();
+    }
+}
+
+void app::app::setPaused(bool paused) {
+    auto now = std::chrono::steady_clock::now();
+    profiler::Recorder& rec = profiler::recorder();
+    if (paused) {
+        pause.pause(profiler::PauseReason::User, now);
+        profiler::pauseGate().setPaused(true);
+        rec.setPaused(true);
+    } else if (pause.paused()) {
+        shiftClocks(pause.resume(now));
+        profiler::pauseGate().setPaused(false);
+        breakFrame.reset();
+        rec.setPaused(false);
+        rec.restartFrame();
+    }
+    if (profilerWindow)
+        profilerWindow->redrawSoon();
+}
+
+void app::app::requestBreakpoint() {
+    if (!pause.running())
+        return;
+    pause.requestBreak();
+    profiler::Recorder& rec = profiler::recorder();
+    if (rec.enabled() && !breakFrame)
+        breakFrame = rec.currentFrame();
+}
+
+void app::app::shiftClocks(std::chrono::steady_clock::duration by) {
+    lastTick += by;
+    for (Entry& s : entries)
+        s.lastRender += by;
+    luau::TaskScheduler::getInstance().shiftTimers(by);
+    profiler::pauseGate().addShift(by);
+}
+
+void app::app::finishTick() {
+    bool stepped = pause.stepping();
+    if (stepped)
+        profiler::pauseGate().endStep();
+    if (!pause.endTick(std::chrono::steady_clock::now())) {
+        if (stepped)
+            profiler::recorder().refreeze();
+        return;
+    }
+
+    profiler::Recorder& rec = profiler::recorder();
+    if (breakFrame && rec.currentFrame() == *breakFrame)
+        rec.endFrame();
+    openProfiler();
+    if (!profilerWindow) {
+        Logger::Log("debug.breakpoint: no profiler window, resuming", "Warn");
+        setPaused(false);
+        return;
+    }
+    Logger::Log("debug.breakpoint: paused. Space resumes, N steps", "Info");
+    profiler::pauseGate().setPaused(true);
+    rec.setPaused(true);
+    rec.refreeze();
+    if (breakFrame)
+        rec.select(*breakFrame);
+    breakFrame.reset();
+    profilerWindow->redrawSoon();
 }
 
 void app::app::beforeRender(app& obj) {
@@ -571,6 +962,7 @@ bool app::app::resizingEventWatcher(void* userdata, SDL_Event* e) {
             bool found =
                 self->withWindow(e->window.windowID, [&](Window& win, auto&) {
                     win.setPixelSize(e->window.data1, e->window.data2);
+                    win.refreshMetrics();
                 });
             if (!found)
                 break;
@@ -581,13 +973,26 @@ bool app::app::resizingEventWatcher(void* userdata, SDL_Event* e) {
                 e->window.data1,
                 e->window.data2
             );
-            if (FrameDriver* frames = self->frameDriverOf(e->window.windowID))
-                frames->drawNow();
+            // 예외의 SDL C 프레임 통과 금지
+            try {
+                if (FrameDriver* f = self->frameDriverOf(e->window.windowID))
+                    f->drawNow();
+            } catch (const std::exception& ex) {
+                Logger::Log(ex.what(), "Error");
+            } catch (...) {
+                Logger::Log("unknown exception while drawing", "Error");
+            }
             break;
         }
         case SDL_EVENT_WINDOW_RESIZED:
             self->withWindow(e->window.windowID, [&](Window& win, auto&) {
                 win.setFinalSize(e->window.data1, e->window.data2);
+                win.refreshMetrics();
+            });
+            break;
+        case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+            self->withWindow(e->window.windowID, [](Window& win, auto&) {
+                win.refreshMetrics();
             });
             break;
     }
@@ -595,27 +1000,96 @@ bool app::app::resizingEventWatcher(void* userdata, SDL_Event* e) {
     return true;
 }
 
+namespace {
+    Uint32 wakeEventType() {
+        static const Uint32 type = SDL_RegisterEvents(1);
+        return type;
+    }
+
+    // 큐에 깨우기 이벤트가 하나만 있도록
+    std::atomic<bool> wakePending{false};
+
+    // 메인 스레드의 post는 건너뜀: 다음 반복에서 어차피 처리
+    void installWaker() {
+        luau::TaskScheduler::getInstance().setWaker(
+            [main = std::this_thread::get_id()] {
+                if (std::this_thread::get_id() == main ||
+                    wakePending.exchange(true))
+                    return;
+                SDL_Event e{};
+                e.type = wakeEventType();
+                if (!SDL_PushEvent(&e))
+                    wakePending = false;
+            }
+        );
+    }
+}
+
 void app::app::run() {
     SDL_Event e;
+    installWaker();
 
     while (!quit) {
         beforeRender(*this);
 
-        luau::TaskScheduler::getInstance().drain();
+        if (auto paused = pause.beginTick(std::chrono::steady_clock::now())) {
+            shiftClocks(*paused);
+            profiler::recorder().restartFrame();
+            // 워커가 한 바퀴 돌고 메인 drain이 그 메시지를 받음
+            profiler::pauseGate().beginStep();
+            profiler::pauseGate().awaitStep(profiler::PauseGate::kStepWait);
+        }
 
-        // 직전 프레임의 눌림과 뗌 표시를 지우고 이번 이벤트를 모음
-        inputHandler.beginFrame();
-        while (SDL_PollEvent(&e)) {
+        if (pause.running())
+            drainTasks();
+
+        // 직전 프레임의 눌림과 뗌 표시를 지우고 이번 이벤트를 모음. 정지
+        // 중에는 재개 뒤 Lua가 보도록 쌓아 둠
+        if (pause.running())
+            inputHandler.beginFrame();
+        eventsScope.emplace("Events");
+        while (pollEvent(e)) {
+            if (e.type == wakeEventType()) {
+                wakePending = false;
+                continue;
+            }
+
             // 직접 그리는 메뉴가 쓴 입력은 스크립트와 입력 상태에 알리지 않음
             if (menus->handleEvent(e))
                 continue;
 
+            // 엔진 단축키: 스크립트에 전달하지 않음
+            if (profilerAllowed &&
+                (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) &&
+                e.key.key == SDLK_F3) {
+                if (e.key.down && !e.key.repeat)
+                    toggleProfiler();
+                continue;
+            }
+            if (profilerWindow && profilerWindow->handleEvent(e)) {
+                if (profilerWindow->wantsClose())
+                    closeProfiler();
+                continue;
+            }
+
+            // 닫기 처리기가 Lua를 부름: 정지한 채 막지 않음
+            if (e.type == SDL_EVENT_QUIT ||
+                e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+                setPaused(false);
+
             inputHandler.process(e);
+            // 상한을 넘은 이동도 호버는 갱신: 호버 신호는 바뀔 때만
+            bool toLua = !isContinuousInput(e) || pause.admitContinuousInput();
+            if (!toLua && e.type != SDL_EVENT_MOUSE_MOTION)
+                continue;
 
             switch (e.type) {
                 // SDL 자동 종료 대신 직접 처리 (BindOnClose 취소용)
                 case SDL_EVENT_QUIT:
-                    requestCloseAll();
+                    if (hasLiveWindow())
+                        requestCloseAll();
+                    else
+                        quit = true;
                     break;
                 case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
                     dispatch(e.window.windowID, [](Window&, auto& obj) {
@@ -650,13 +1124,14 @@ void app::app::run() {
                     });
                     break;
                 case SDL_EVENT_WINDOW_MINIMIZED:
-                    dispatch(e.window.windowID, [](Window& win, auto&) {
-                        win.setMinimizedFlag(true);
-                    });
-                    break;
+                case SDL_EVENT_WINDOW_MAXIMIZED:
                 case SDL_EVENT_WINDOW_RESTORED:
+                case SDL_EVENT_WINDOW_SHOWN:
+                case SDL_EVENT_WINDOW_HIDDEN:
+                case SDL_EVENT_WINDOW_OCCLUDED:
+                case SDL_EVENT_WINDOW_EXPOSED:
                     dispatch(e.window.windowID, [](Window& win, auto&) {
-                        win.setMinimizedFlag(false);
+                        win.syncMinimizedFlag();
                     });
                     break;
                 case SDL_EVENT_KEY_DOWN:
@@ -678,9 +1153,13 @@ void app::app::run() {
                     break;
                 case SDL_EVENT_MOUSE_MOTION:
                     dispatch(e.motion.windowID, [&](Window&, auto& obj) {
-                        obj.notifyMouseMoved(
-                            e.motion.x, e.motion.y, e.motion.xrel, e.motion.yrel
-                        );
+                        if (toLua)
+                            obj.notifyMouseMoved(
+                                e.motion.x,
+                                e.motion.y,
+                                e.motion.xrel,
+                                e.motion.yrel
+                            );
                         guiBridge::routePointer(e, obj);
                     });
                     break;
@@ -783,7 +1262,11 @@ void app::app::run() {
                         break;
                     }
                     if (e.type == menu::eventType()) {
-                        onMenuClick(e.user.windowID, e.user.code);
+                        onMenuClick(
+                            e.user.windowID,
+                            e.user.code,
+                            menu::generationOf(e)
+                        );
                         break;
                     }
                     if (e.type == globalshortcut::eventType()) {
@@ -811,16 +1294,16 @@ void app::app::run() {
             }
         }
 
+        eventsScope.reset();
+
         auto tick = std::chrono::steady_clock::now();
-        engineImpl.lastDelta =
-            std::chrono::duration<double>(tick - lastTick).count();
-        lastTick = tick;
         if (tick - lastPowerPoll >= luau::object::kPowerPollInterval) {
             lastPowerPoll = tick;
             if (auto* p = powerService.find())
                 p->poll();
         }
-        luau::object::engine(*luaState).notifyFrame(engineImpl.lastDelta);
+        if (pause.running())
+            stepFrame();
 
         if (quitRequested) {
             forceCloseAll();
@@ -838,20 +1321,7 @@ void app::app::run() {
                  ))
             quit = true;
 
-        for (Entry& s : entries) {
-            if (!s.window || s.closing || !s.frames.isFrameDue())
-                continue;
-
-            auto now = std::chrono::steady_clock::now();
-            s.object.notifyRender(
-                std::chrono::duration<double>(now - s.lastRender).count()
-            );
-            s.lastRender = now;
-            // Render 핸들러 안의 Close()
-            if (s.closing)
-                continue;
-            s.frames.draw();
-        }
+        renderFrames();
 
         afterRender(*this);
 
@@ -861,5 +1331,23 @@ void app::app::run() {
         waitForWork();
     }
 
+    // 창이 다 닫힌 뒤의 대화상자 표시 방지
+    if (sdlDialogs)
+        luau::TaskScheduler::getInstance().cancelOwner(sdlDialogs);
+
+    // 대화상자를 끝내는 중인 창. 끝낼 수 없는 OS에서도 상한까지만 기다림
+    constexpr auto kQuitWait = std::chrono::seconds(5);
+    const auto quitDeadline = std::chrono::steady_clock::now() + kQuitWait;
+    while (hasClosingWindow() &&
+           std::chrono::steady_clock::now() < quitDeadline) {
+        SDL_PumpEvents();
+        reapClosed();
+        if (hasClosingWindow())
+            SDL_Delay(10);
+    }
+    if (hasClosingWindow())
+        Logger::Log("file dialog still open at exit", "Warn");
+
+    luau::TaskScheduler::getInstance().setWaker({});
     luau::TaskScheduler::getInstance().drain();
 }

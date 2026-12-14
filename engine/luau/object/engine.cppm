@@ -53,6 +53,9 @@ export namespace luau::object {
             (void)title;
             return false;
         }
+
+        // debug.breakpoint(). 정지는 프레임 경계에서 하고 바로 반환
+        virtual void breakpoint() {}
     };
 
     class EngineObject {
@@ -111,12 +114,17 @@ export namespace luau::object {
         void notifyFrame(double dt) { frame.fire(dt); }
         void notifyThemeChanged(Theme t) { themeChanged.fire(t); }
         void notifyAboutMenuClicked() { aboutMenuClicked.fire(); }
+        // 백엔드가 없으면 무시
+        void requestBreakpoint() {
+            if (backend)
+                backend->breakpoint();
+        }
     };
 
     // State 수명. 처음 부를 때 만듦
     EngineObject& engine(lua_State* L);
 
-    // 전역 표가 잠기기 전에
+    // 전역 표가 잠기기 전에. debug.breakpoint도 붙임
     void registerEngine(lua_State* L);
 
     // info는 State보다 오래 살아야 함. engine이 없으면 등록
@@ -296,6 +304,27 @@ void luau::object::registerEngine(lua_State* L) {
     luau::markMutableGlobal("engine");
     luau::pushObject(L, engine(L).info());
     lua_setglobal(L, "engine");
+
+    lua_getglobal(L, "debug");
+    if (lua_isnil(L, -1)) {
+        lua_pop(L, 1);
+        lua_newtable(L);
+        lua_pushvalue(L, -1);
+        lua_setglobal(L, "debug");
+    }
+    // 잠긴 표에 쓰면 lua_error
+    if (lua_istable(L, -1) && !lua_getreadonly(L, -1)) {
+        lua_pushcfunction(
+            L,
+            [](lua_State* L) {
+                engine(L).requestBreakpoint();
+                return 0;
+            },
+            "breakpoint"
+        );
+        lua_setfield(L, -2, "breakpoint");
+    }
+    lua_pop(L, 1);
 }
 
 void luau::object::addService(lua_State* L, const objRegInfo& info) {
