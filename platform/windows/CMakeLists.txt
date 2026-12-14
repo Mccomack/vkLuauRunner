@@ -1,7 +1,10 @@
 file(GLOB SOURCES "*.cpp")
 file(GLOB MODULE_SOURCES "*.cppm" "*.ixx")
 
-add_executable(program ${SOURCES})
+enable_language(RC)
+
+# activeCodePage UTF-8: argv, getenv, fs::path의 char 문자열을 UTF-8로
+add_executable(program ${SOURCES} program.rc)
 
 if(MODULE_SOURCES)
     target_sources(program PRIVATE

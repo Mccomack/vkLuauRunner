@@ -1,0 +1,4 @@
+# 외부 라이브러리 지연 초기화
+race:lua_clock
+# lua_Callbacks::interrupt는 다른 스레드에서 설정 허용 (lua.h)
+race:armInterrupt

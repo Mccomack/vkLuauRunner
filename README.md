@@ -17,14 +17,21 @@
 ### Linux / macOS
 
   ```bash
-  ./build.sh [debug/release] [test]
+  ./scripts/build.sh [debug/release] [test] [bundle]
+  ./scripts/run.sh
+  ./scripts/test.sh
   ```
+
+  저장소 루트에서 실행. Ninja와 Slang(`slangc`)도 PATH에 있어야 함
 
   debug/release:
     컴파일 타겟 설정
 
   test:
     테스트 빌드 설정
+
+  bundle:
+    macOS `.app` 번들 생성
 
 ### Windows
 
@@ -41,9 +48,9 @@
   - [Slang](https://github.com/shader-slang/slang/releases) (`slangc`): 셰이더 컴파일러
 
   ```powershell
-  .\build.ps1 [Debug/Release] [test]
-  .\run.ps1
+  .\scripts\build.ps1 [Debug/Release] [test]
+  .\scripts\run.ps1
   ```
 
   `test`:
-    테스트 빌드 설정 (`.\test.ps1`로 실행)
+    테스트 빌드 설정 (`.\scripts\test.ps1`로 실행)

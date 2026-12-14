@@ -86,6 +86,7 @@ target_compile_definitions(engine PUBLIC
 )
 
 target_include_directories(engine PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/external/json/include
     ${CMAKE_SOURCE_DIR}/external/SDL/include
     ${CMAKE_SOURCE_DIR}/external/glm

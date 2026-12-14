@@ -33,10 +33,11 @@ function(macos_bundle_app TARGET)
         include(BundleUtilities)
         fixup_bundle(\"${bundle_dir}\" \"\" \"/opt/homebrew/opt/llvm/lib/unwind;/opt/homebrew/opt/llvm/lib/c++;/opt/homebrew/opt/llvm/lib\")
         execute_process(COMMAND codesign --force --deep -s - \"${bundle_dir}\" COMMAND_ERROR_IS_FATAL ANY)
-    ")
+    " COMPONENT vkBundle)
 
     add_custom_command(TARGET ${TARGET} POST_BUILD
         COMMAND ${CMAKE_COMMAND} --install "${CMAKE_BINARY_DIR}" --config $<CONFIG>
+                --component vkBundle
         COMMENT "Assembling ${TARGET}.app"
     )
 endfunction()
