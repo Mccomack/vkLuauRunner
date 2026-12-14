@@ -7,6 +7,8 @@ export namespace luau::object {
     // 그리기 스레드도 읽음: tree는 mutex를 잡고 접근
     struct GuiTree {
         ui::Tree tree;
+        // 그리기 스레드가 쓰는 GuiPointer 사본
+        ui::Pointer pointer;
         std::mutex mutex;
     };
 

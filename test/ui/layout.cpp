@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 import std;
 import ui;
+import resolver.ui;
 
 using ui::AlignX;
 using ui::AlignY;
@@ -19,11 +20,11 @@ namespace {
     class UiLayoutTest : public ::testing::Test {
        protected:
         Tree tree;
-        NodeId root = tree.create(Kind::Root);
+        NodeId root = ui::createNode(tree, Kind::Root);
 
         NodeId child(NodeId parent, UDim2 position, UDim2 size,
                      Kind kind = Kind::Frame) {
-            NodeId id = tree.create(kind);
+            NodeId id = ui::createNode(tree, kind);
             tree.node(id).position = position;
             tree.node(id).size = size;
             tree.setParent(id, parent);
@@ -43,7 +44,7 @@ namespace {
 TEST_F(UiLayoutTest, ScalePlusOffset) {
     NodeId a = child(root, {{0.25f, 10.0f}, {0.5f, -20.0f}},
                      {{0.5f, 4.0f}, {0.1f, 6.0f}});
-    tree.layout({800.0f, 600.0f}, fakeMeasure);
+    resolver::layout(tree, {800.0f, 600.0f}, fakeMeasure);
     expectRect(a, {210.0f, 280.0f, 404.0f, 66.0f});
 }
 
@@ -54,7 +55,7 @@ TEST_F(UiLayoutTest, AnchorPointShiftsBySelfSize) {
     NodeId b = child(root, {{1.0f, 0.0f}, {1.0f, 0.0f}},
                      {{0.0f, 100.0f}, {0.0f, 50.0f}});
     tree.node(b).anchorPoint = {1.0f, 1.0f};
-    tree.layout({800.0f, 600.0f}, fakeMeasure);
+    resolver::layout(tree, {800.0f, 600.0f}, fakeMeasure);
     expectRect(a, {280.0f, 240.0f, 240.0f, 120.0f});
     expectRect(b, {700.0f, 550.0f, 100.0f, 50.0f});
 }
@@ -67,7 +68,7 @@ TEST_F(UiLayoutTest, ThreeLevelsNest) {
     NodeId c = child(b, {{1.0f, -10.0f}, {0.5f, 0.0f}},
                      {{0.0f, 10.0f}, {0.0f, 10.0f}});
     tree.node(c).anchorPoint = {0.0f, 0.5f};
-    tree.layout({800.0f, 600.0f}, fakeMeasure);
+    resolver::layout(tree, {800.0f, 600.0f}, fakeMeasure);
     expectRect(a, {100.0f, 50.0f, 400.0f, 300.0f});
     expectRect(b, {300.0f, 60.0f, 200.0f, 280.0f});
     expectRect(c, {490.0f, 195.0f, 10.0f, 10.0f});
@@ -78,7 +79,7 @@ TEST_F(UiLayoutTest, ZeroSizeParentLeavesOnlyOffsets) {
                         {{0.0f, 0.0f}, {0.0f, 0.0f}});
     NodeId inner = child(zero, {{0.5f, 5.0f}, {1.0f, -5.0f}},
                          {{1.0f, 8.0f}, {0.5f, 2.0f}});
-    tree.layout({800.0f, 600.0f}, fakeMeasure);
+    resolver::layout(tree, {800.0f, 600.0f}, fakeMeasure);
     expectRect(zero, {30.0f, 40.0f, 0.0f, 0.0f});
     expectRect(inner, {35.0f, 35.0f, 8.0f, 2.0f});
 }
@@ -86,7 +87,7 @@ TEST_F(UiLayoutTest, ZeroSizeParentLeavesOnlyOffsets) {
 TEST_F(UiLayoutTest, NegativeOffsetsGoOutsideParent) {
     NodeId a = child(root, {{0.0f, -15.0f}, {0.0f, -25.0f}},
                      {{1.0f, -100.0f}, {0.0f, 50.0f}});
-    tree.layout({800.0f, 600.0f}, fakeMeasure);
+    resolver::layout(tree, {800.0f, 600.0f}, fakeMeasure);
     expectRect(a, {-15.0f, -25.0f, 700.0f, 50.0f});
 }
 
@@ -94,9 +95,9 @@ TEST_F(UiLayoutTest, RelayoutFollowsViewport) {
     NodeId a = child(root, {{0.5f, 0.0f}, {0.5f, 0.0f}},
                      {{0.5f, 0.0f}, {0.5f, 0.0f}});
     tree.node(a).anchorPoint = {0.5f, 0.5f};
-    tree.layout({800.0f, 600.0f}, fakeMeasure);
+    resolver::layout(tree, {800.0f, 600.0f}, fakeMeasure);
     expectRect(a, {200.0f, 150.0f, 400.0f, 300.0f});
-    tree.layout({1000.0f, 200.0f}, fakeMeasure);
+    resolver::layout(tree, {1000.0f, 200.0f}, fakeMeasure);
     expectRect(root, {0.0f, 0.0f, 1000.0f, 200.0f});
     expectRect(a, {250.0f, 50.0f, 500.0f, 100.0f});
 }
@@ -104,10 +105,10 @@ TEST_F(UiLayoutTest, RelayoutFollowsViewport) {
 TEST_F(UiLayoutTest, PropertyChangeAppliesOnNextLayout) {
     NodeId a = child(root, {{0.0f, 0.0f}, {0.0f, 0.0f}},
                      {{0.0f, 10.0f}, {0.0f, 10.0f}});
-    tree.layout({800.0f, 600.0f}, fakeMeasure);
+    resolver::layout(tree, {800.0f, 600.0f}, fakeMeasure);
     tree.node(a).position = {{0.0f, 5.0f}, {0.0f, 6.0f}};
     expectRect(a, {0.0f, 0.0f, 10.0f, 10.0f});
-    tree.layout({800.0f, 600.0f}, fakeMeasure);
+    resolver::layout(tree, {800.0f, 600.0f}, fakeMeasure);
     expectRect(a, {5.0f, 6.0f, 10.0f, 10.0f});
 }
 
@@ -117,14 +118,14 @@ TEST_F(UiLayoutTest, InvisibleNodesAreStillLaidOut) {
     NodeId b = child(a, {{0.0f, 1.0f}, {0.0f, 2.0f}},
                      {{0.5f, 0.0f}, {0.5f, 0.0f}});
     tree.node(a).visible = false;
-    tree.layout({800.0f, 600.0f}, fakeMeasure);
+    resolver::layout(tree, {800.0f, 600.0f}, fakeMeasure);
     expectRect(b, {11.0f, 12.0f, 25.0f, 25.0f});
 }
 
 TEST_F(UiLayoutTest, DetachedNodesAreNotLaidOut) {
-    NodeId a = tree.create(Kind::Frame);
+    NodeId a = ui::createNode(tree, Kind::Frame);
     tree.node(a).size = {{1.0f, 0.0f}, {1.0f, 0.0f}};
-    tree.layout({800.0f, 600.0f}, fakeMeasure);
+    resolver::layout(tree, {800.0f, 600.0f}, fakeMeasure);
     expectRect(a, {0.0f, 0.0f, 0.0f, 0.0f});
 }
 
@@ -150,7 +151,7 @@ TEST_P(UiTextAlignTest, PlacesMeasuredTextInsideNode) {
     n.textSize = 10.0f;
     n.textAlignX = c.x;
     n.textAlignY = c.y;
-    tree.layout({800.0f, 600.0f}, fakeMeasure);
+    resolver::layout(tree, {800.0f, 600.0f}, fakeMeasure);
 
     const Rect& t = tree.node(label).textAbs;
     EXPECT_FLOAT_EQ(t.x, c.tx);
@@ -176,7 +177,7 @@ TEST_F(UiLayoutTest, OverflowingTextIsNotClipped) {
                          {{0.0f, 10.0f}, {0.0f, 10.0f}}, Kind::Text);
     tree.node(label).text = "abcdefgh";
     tree.node(label).textSize = 10.0f;
-    tree.layout({800.0f, 600.0f}, fakeMeasure);
+    resolver::layout(tree, {800.0f, 600.0f}, fakeMeasure);
     const Rect& t = tree.node(label).textAbs;
     EXPECT_FLOAT_EQ(t.x, 85.0f);
     EXPECT_FLOAT_EQ(t.w, 40.0f);
@@ -188,7 +189,7 @@ TEST_F(UiLayoutTest, MeasureReceivesTextAndSize) {
     tree.node(button).text = "Click";
     tree.node(button).textSize = 18.0f;
     std::vector<std::pair<std::string, float>> calls;
-    tree.layout({800.0f, 600.0f}, [&](std::string_view text, float size) {
+    resolver::layout(tree, {800.0f, 600.0f}, [&](std::string_view text, float size) {
         calls.emplace_back(std::string(text), size);
         return ui::Vec2{50.0f, 20.0f};
     });

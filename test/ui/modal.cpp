@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 import std;
 import ui;
+import resolver.ui;
 
 using ui::DrawKind;
 using ui::Kind;
@@ -12,11 +13,11 @@ namespace {
     class UiModalTest : public ::testing::Test {
        protected:
         Tree tree;
-        NodeId root = tree.create(Kind::Root);
+        NodeId root = ui::createNode(tree, Kind::Root);
 
         NodeId box(NodeId parent, float x, float y, float w, float h,
                    Kind kind = Kind::Button) {
-            NodeId id = tree.create(kind);
+            NodeId id = ui::createNode(tree, kind);
             tree.node(id).position = {{0.0f, x}, {0.0f, y}};
             tree.node(id).size = {{0.0f, w}, {0.0f, h}};
             tree.setParent(id, parent);
@@ -24,14 +25,14 @@ namespace {
         }
 
         NodeId hit(float x, float y, float inset = 0.0f) {
-            tree.layout({500.0f, 500.0f}, {}, inset);
-            return tree.hitTest({x, y});
+            resolver::layout(tree, {500.0f, 500.0f}, {}, inset);
+            return resolver::hitTest(tree, {x, y});
         }
 
         std::vector<float> rectMarks() {
-            tree.layout({1000.0f, 1000.0f}, {});
+            resolver::layout(tree, {1000.0f, 1000.0f}, {});
             std::vector<float> marks;
-            for (const ui::DrawCmd& cmd : tree.build())
+            for (const ui::DrawCmd& cmd : resolver::build(tree))
                 if (cmd.kind == DrawKind::Rect)
                     marks.push_back(cmd.rect.x);
             return marks;
@@ -73,7 +74,7 @@ TEST_F(UiModalTest, ActiveFrameOnlyCoversItsRect) {
 }
 
 TEST_F(UiModalTest, HigherDisplayOrderDrawsAndHitsOnTop) {
-    NodeId second = tree.create(Kind::Root);
+    NodeId second = ui::createNode(tree, Kind::Root);
     NodeId front = box(root, 1.0f, 0.0f, 50.0f, 50.0f);
     box(second, 2.0f, 0.0f, 50.0f, 50.0f);
     tree.node(root).displayOrder = 5;
@@ -82,7 +83,7 @@ TEST_F(UiModalTest, HigherDisplayOrderDrawsAndHitsOnTop) {
 }
 
 TEST_F(UiModalTest, EqualDisplayOrderKeepsRootOrder) {
-    NodeId second = tree.create(Kind::Root);
+    NodeId second = ui::createNode(tree, Kind::Root);
     box(root, 1.0f, 0.0f, 50.0f, 50.0f);
     NodeId later = box(second, 2.0f, 0.0f, 50.0f, 50.0f);
     tree.node(root).displayOrder = 3;
@@ -92,7 +93,7 @@ TEST_F(UiModalTest, EqualDisplayOrderKeepsRootOrder) {
 }
 
 TEST_F(UiModalTest, NegativeDisplayOrderGoesBelow) {
-    NodeId second = tree.create(Kind::Root);
+    NodeId second = ui::createNode(tree, Kind::Root);
     box(root, 1.0f, 0.0f, 50.0f, 50.0f);
     box(second, 2.0f, 0.0f, 50.0f, 50.0f);
     tree.node(second).displayOrder = -1;
@@ -100,7 +101,7 @@ TEST_F(UiModalTest, NegativeDisplayOrderGoesBelow) {
 }
 
 TEST_F(UiModalTest, RootIgnoresInsetByDefault) {
-    tree.layout({800.0f, 600.0f}, {}, 26.0f);
+    resolver::layout(tree, {800.0f, 600.0f}, {}, 26.0f);
     EXPECT_EQ(tree.node(root).abs, (Rect{0.0f, 0.0f, 800.0f, 600.0f}));
 }
 
@@ -108,13 +109,13 @@ TEST_F(UiModalTest, InsetMovesRootAndChildrenDown) {
     tree.node(root).ignoreGuiInset = false;
     NodeId a = box(root, 0.0f, 0.0f, 0.0f, 0.0f, Kind::Frame);
     tree.node(a).size = {{1.0f, 0.0f}, {1.0f, 0.0f}};
-    tree.layout({800.0f, 600.0f}, {}, 26.0f);
+    resolver::layout(tree, {800.0f, 600.0f}, {}, 26.0f);
     EXPECT_EQ(tree.node(root).abs, (Rect{0.0f, 26.0f, 800.0f, 574.0f}));
     EXPECT_EQ(tree.node(a).abs, (Rect{0.0f, 26.0f, 800.0f, 574.0f}));
 }
 
 TEST_F(UiModalTest, InsetAppliesPerRoot) {
-    NodeId second = tree.create(Kind::Root);
+    NodeId second = ui::createNode(tree, Kind::Root);
     tree.node(second).ignoreGuiInset = false;
     NodeId a = box(root, 0.0f, 0.0f, 10.0f, 10.0f);
     NodeId b = box(second, 100.0f, 0.0f, 10.0f, 10.0f);
@@ -125,6 +126,6 @@ TEST_F(UiModalTest, InsetAppliesPerRoot) {
 
 TEST_F(UiModalTest, InsetLargerThanViewportClampsHeight) {
     tree.node(root).ignoreGuiInset = false;
-    tree.layout({100.0f, 10.0f}, {}, 26.0f);
+    resolver::layout(tree, {100.0f, 10.0f}, {}, 26.0f);
     EXPECT_EQ(tree.node(root).abs, (Rect{0.0f, 26.0f, 100.0f, 0.0f}));
 }

@@ -6,6 +6,7 @@ import std;
 import luau;
 import menumodel;
 import ui;
+import resolver.ui;
 import stubWindow;
 
 using namespace std::chrono_literals;
@@ -85,7 +86,7 @@ namespace {
 
         ui::Tree& tree() { return window.gui().tree; }
 
-        void layout() { tree().layout({800.0f, 600.0f}, nullptr); }
+        void layout() { resolver::layout(tree(), {800.0f, 600.0f}, nullptr); }
     };
 
     struct LowEnv {
@@ -261,7 +262,7 @@ TEST(Instance, PropertiesReachTheWindowTree) {
     EXPECT_EQ(p.cornerRadius, (ui::UDim{0, 12}));
 
     ui::NodeId button = f.tree().children(panel)[0];
-    EXPECT_EQ(f.tree().kind(button), ui::Kind::Button);
+    EXPECT_EQ(f.tree().node(button).kind, ui::Kind::Button);
     EXPECT_EQ(f.tree().node(button).text, "Click");
     EXPECT_EQ(f.tree().node(button).textAlignX, ui::AlignX::Left);
 
@@ -831,7 +832,7 @@ TEST(UiImage, PropertiesReachTree) {
     ui::NodeId panel = f.tree().children(f.tree().roots()[0])[0];
     auto kids = f.tree().children(panel);
     ASSERT_EQ(kids.size(), 3u);
-    EXPECT_EQ(f.tree().kind(kids[1]), ui::Kind::Image);
+    EXPECT_EQ(f.tree().node(kids[1]).kind, ui::Kind::Image);
     const ui::Node& img = f.tree().node(kids[1]);
     EXPECT_EQ(img.image, "asset/icon.png");
     EXPECT_EQ(img.imageColor, (ui::Color{1, 0.5f, 0}));
@@ -929,7 +930,7 @@ namespace {
 
     ui::Color buttonRectColor(Fixture& f) {
         f.layout();
-        for (const ui::DrawCmd& cmd : f.tree().build())
+        for (const ui::DrawCmd& cmd : resolver::build(f.tree(), f.window.gui().pointer))
             if (cmd.kind == ui::DrawKind::Rect && cmd.rect.w == 100.0f)
                 return {cmd.rgba[0], cmd.rgba[1], cmd.rgba[2]};
         ADD_FAILURE() << "no button rect";
@@ -1003,7 +1004,7 @@ TEST(GuiButtonState, DisablingWhilePressedCancelsPress) {
     std::string out = Fixture::pump();
     EXPECT_THAT(out, HasSubstr("button\tMouseLeave"));
 
-    ui::DrawList list = f.tree().build();
+    ui::DrawList list = resolver::build(f.tree(), f.window.gui().pointer);
     auto rect = std::ranges::find_if(list, [](const ui::DrawCmd& c) {
         return c.kind == ui::DrawKind::Rect && c.rect.w == 100.0f;
     });

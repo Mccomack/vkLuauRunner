@@ -57,7 +57,7 @@ namespace luau::instance {
 
         if (info.kind) {
             std::scoped_lock lock(c.detached.mutex);
-            ui::NodeId n = c.detached.tree.create(*info.kind);
+            ui::NodeId n = ui::createNode(c.detached.tree, *info.kind);
             if (info.init)
                 info.init(c.detached.tree.node(n));
             bindNode(i, &c.detached, n);

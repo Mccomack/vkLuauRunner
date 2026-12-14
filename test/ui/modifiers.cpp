@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 import std;
 import ui;
+import resolver.ui;
 
 using ui::AlignX;
 using ui::AlignY;
@@ -22,10 +23,10 @@ namespace {
     class UiModifierTest : public ::testing::Test {
        protected:
         Tree tree;
-        NodeId root = tree.create(Kind::Root);
+        NodeId root = ui::createNode(tree, Kind::Root);
 
         NodeId child(NodeId parent, UDim2 size, Kind kind = Kind::Frame) {
-            NodeId id = tree.create(kind);
+            NodeId id = ui::createNode(tree, kind);
             tree.node(id).size = size;
             tree.setParent(id, parent);
             return id;
@@ -36,7 +37,7 @@ namespace {
         }
 
         void layout(float w = 1000.0f, float h = 1000.0f) {
-            tree.layout({w, h}, fakeMeasure);
+            resolver::layout(tree, {w, h}, fakeMeasure);
         }
 
         void expectRect(NodeId id, Rect expected) {
@@ -49,7 +50,7 @@ namespace {
 
         std::vector<ui::DrawCmd> drawn(DrawKind kind) {
             std::vector<ui::DrawCmd> out;
-            for (ui::DrawCmd& c : tree.build())
+            for (ui::DrawCmd& c : resolver::build(tree))
                 if (c.kind == kind)
                     out.push_back(std::move(c));
             return out;
@@ -251,7 +252,7 @@ TEST_F(UiModifierTest, NonClippingAncestorsDoNotClip) {
     NodeId inner = box(outer, 50, 50);
     box(inner, 200, 200);
     layout();
-    for (const ui::DrawCmd& c : tree.build())
+    for (const ui::DrawCmd& c : resolver::build(tree))
         EXPECT_FALSE(c.clip.has_value());
 }
 
@@ -288,11 +289,11 @@ TEST_F(UiModifierTest, HitTestIgnoresClippedArea) {
     NodeId button = box(outer, 50, 50, Kind::Button);
     tree.node(button).position = {{0, 80}, {0, 80}};
     layout();
-    EXPECT_EQ(tree.hitTest({90, 90}), button);
-    EXPECT_TRUE(tree.hitTest({110, 110}).isNull());
+    EXPECT_EQ(resolver::hitTest(tree, {90, 90}), button);
+    EXPECT_TRUE(resolver::hitTest(tree, {110, 110}).isNull());
 
     tree.node(outer).clipsDescendants = false;
-    EXPECT_EQ(tree.hitTest({110, 110}), button);
+    EXPECT_EQ(resolver::hitTest(tree, {110, 110}), button);
 }
 
 TEST_F(UiModifierTest, ClippedButtonLetsLowerButtonReceiveHit) {
@@ -301,8 +302,8 @@ TEST_F(UiModifierTest, ClippedButtonLetsLowerButtonReceiveHit) {
     tree.node(outer).clipsDescendants = true;
     NodeId high = box(outer, 200, 200, Kind::Button);
     layout();
-    EXPECT_EQ(tree.hitTest({50, 50}), high);
-    EXPECT_EQ(tree.hitTest({150, 150}), low);
+    EXPECT_EQ(resolver::hitTest(tree, {50, 50}), high);
+    EXPECT_EQ(resolver::hitTest(tree, {150, 150}), low);
 }
 
 TEST_F(UiModifierTest, ImageNodesDrawImageAfterBackground) {
@@ -312,7 +313,7 @@ TEST_F(UiModifierTest, ImageNodesDrawImageAfterBackground) {
     tree.node(pic).imageTransparency = 0.5f;
     tree.node(pic).cornerRadius = {0.5f, 0};
     layout();
-    auto list = tree.build();
+    auto list = resolver::build(tree);
     ASSERT_EQ(list.size(), 2u);
     EXPECT_EQ(list[0].kind, DrawKind::Rect);
     EXPECT_EQ(list[1].kind, DrawKind::Image);
@@ -340,41 +341,41 @@ TEST_F(UiModifierTest, ImageButtonIsInteractive) {
     EXPECT_TRUE(tree.node(b).interactive);
     EXPECT_FALSE(tree.node(l).interactive);
     layout();
-    EXPECT_EQ(tree.hitTest({5, 5}), b);
+    EXPECT_EQ(resolver::hitTest(tree, {5, 5}), b);
 }
 
 TEST(UiWrapText, BreaksAtSpacesGreedily) {
     // 바이트당 5px
-    auto lines = ui::wrapText("aa bb cc dd", 10, 25, fakeMeasure);
+    auto lines = resolver::wrapText("aa bb cc dd", 10, 25, fakeMeasure);
     EXPECT_EQ(lines, (std::vector<std::string>{"aa bb", "cc dd"}));
 }
 
 TEST(UiWrapText, KeepsNewlinesAndEmptyLines) {
-    auto lines = ui::wrapText("a\n\nb", 10, 100, fakeMeasure);
+    auto lines = resolver::wrapText("a\n\nb", 10, 100, fakeMeasure);
     EXPECT_EQ(lines, (std::vector<std::string>{"a", "", "b"}));
 }
 
 TEST(UiWrapText, LongWordBreaksByCharacter) {
-    auto lines = ui::wrapText("abcdefg hi", 10, 15, fakeMeasure);
+    auto lines = resolver::wrapText("abcdefg hi", 10, 15, fakeMeasure);
     EXPECT_EQ(lines, (std::vector<std::string>{"abc", "def", "g", "hi"}));
 }
 
 TEST(UiWrapText, NeverSplitsUtf8Sequence) {
     // "가나다": 글자당 3바이트, 15px. 폭 20이면 한 줄에 한 글자
-    auto lines = ui::wrapText("가나다", 10, 20, fakeMeasure);
+    auto lines = resolver::wrapText("가나다", 10, 20, fakeMeasure);
     EXPECT_EQ(lines, (std::vector<std::string>{"가", "나", "다"}));
 }
 
 TEST(UiWrapText, NarrowerThanOneCharacterStillProgresses) {
-    auto lines = ui::wrapText("abc", 10, 1, fakeMeasure);
+    auto lines = resolver::wrapText("abc", 10, 1, fakeMeasure);
     EXPECT_EQ(lines, (std::vector<std::string>{"a", "b", "c"}));
 }
 
 TEST(UiWrapText, NonPositiveWidthOnlySplitsNewlines) {
-    auto lines = ui::wrapText("aa bb\ncc", 10, 0, fakeMeasure);
+    auto lines = resolver::wrapText("aa bb\ncc", 10, 0, fakeMeasure);
     EXPECT_EQ(lines, (std::vector<std::string>{"aa bb", "cc"}));
     float nan = std::numeric_limits<float>::quiet_NaN();
-    EXPECT_EQ(ui::wrapText("aa bb", 10, nan, fakeMeasure).size(), 1u);
+    EXPECT_EQ(resolver::wrapText("aa bb", 10, nan, fakeMeasure).size(), 1u);
 }
 
 TEST(UiWrapText, LongWordMeasuresLinearly) {
@@ -385,7 +386,7 @@ TEST(UiWrapText, LongWordMeasuresLinearly) {
     };
     const std::string word(2000, 'a');
 
-    auto lines = ui::wrapText(word, 10, 15, counting);
+    auto lines = resolver::wrapText(word, 10, 15, counting);
 
     EXPECT_EQ(lines.size(), 667u);
     EXPECT_EQ(lines.back(), "aa");
@@ -393,7 +394,7 @@ TEST(UiWrapText, LongWordMeasuresLinearly) {
 }
 
 TEST(UiWrapText, CollapsesRepeatedSpaces) {
-    auto lines = ui::wrapText("  aa   bb ", 10, 100, fakeMeasure);
+    auto lines = resolver::wrapText("  aa   bb ", 10, 100, fakeMeasure);
     EXPECT_EQ(lines, (std::vector<std::string>{"aa bb"}));
 }
 
@@ -439,7 +440,7 @@ TEST_F(UiModifierTest, WrapCacheSkipsMeasureUntilAnInputChanges) {
 
     auto relayout = [&](std::uint64_t key, float w = 1000.0f) {
         calls = 0;
-        tree.layout({w, 1000.0f}, counting, 0.0f, key);
+        resolver::layout(tree, {w, 1000.0f}, counting, 0.0f, key);
         return calls;
     };
 
@@ -481,14 +482,14 @@ TEST_F(UiModifierTest, WrapCacheIsOffWithoutAKey) {
     tree.node(label).textSize = 10;
     tree.node(label).textWrapped = true;
 
-    tree.layout({1000, 1000}, counting);
+    resolver::layout(tree, {1000, 1000}, counting);
     int first = calls;
-    tree.layout({1000, 1000}, counting);
+    resolver::layout(tree, {1000, 1000}, counting);
     EXPECT_EQ(calls, first * 2);
 
-    tree.layout({1000, 1000}, counting, 0.0f, 7);
+    resolver::layout(tree, {1000, 1000}, counting, 0.0f, 7);
     calls = 0;
-    tree.layout({1000, 1000}, counting);
+    resolver::layout(tree, {1000, 1000}, counting);
     EXPECT_EQ(calls, first);
 }
 
@@ -498,7 +499,7 @@ TEST_F(UiModifierTest, WrapCacheDoesNotLeakIntoARecycledSlot) {
     tree.node(label).text = "aa bb ccc";
     tree.node(label).textSize = 10;
     tree.node(label).textWrapped = true;
-    tree.layout({1000, 1000}, m, 0.0f, 1);
+    resolver::layout(tree, {1000, 1000}, m, 0.0f, 1);
     tree.destroy(label);
 
     NodeId again = box(root, 30, 100, Kind::Text);
@@ -506,7 +507,7 @@ TEST_F(UiModifierTest, WrapCacheDoesNotLeakIntoARecycledSlot) {
     tree.node(again).text = "zz";
     tree.node(again).textSize = 10;
     tree.node(again).textWrapped = true;
-    tree.layout({1000, 1000}, m, 0.0f, 1);
+    resolver::layout(tree, {1000, 1000}, m, 0.0f, 1);
     auto texts = drawn(DrawKind::Text);
     ASSERT_EQ(texts.size(), 1u);
     EXPECT_EQ(texts[0].text, "zz");

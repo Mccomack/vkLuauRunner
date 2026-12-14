@@ -4,6 +4,7 @@
 #include <lua.h>
 import std;
 import ui;
+import resolver.ui;
 import menubar;
 import luau;
 import guiBridge;
@@ -18,9 +19,9 @@ namespace {
 
     struct ButtonTree {
         ui::Tree tree;
-        ui::NodeId root = tree.create(ui::Kind::Root);
-        ui::NodeId frame = tree.create(ui::Kind::Frame);
-        ui::NodeId button = tree.create(ui::Kind::Button);
+        ui::NodeId root = ui::createNode(tree, ui::Kind::Root);
+        ui::NodeId frame = ui::createNode(tree, ui::Kind::Frame);
+        ui::NodeId button = ui::createNode(tree, ui::Kind::Button);
 
         ButtonTree() {
             tree.setParent(frame, root);
@@ -69,7 +70,7 @@ namespace {
 
         void layout() {
             std::scoped_lock lock(window.gui().mutex);
-            window.gui().tree.layout({800, 600}, nullptr);
+            resolver::layout(window.gui().tree, {800, 600}, nullptr);
         }
     };
 
@@ -118,7 +119,7 @@ TEST(GuiBridge, ComposePutsUiUnderFpsAndMenu) {
     };
 
     ui::DrawList list =
-        guiBridge::compose(t.tree, {800, 600}, fakeMeasure, "FPS: 60", 26, menu);
+        guiBridge::compose(t.tree, {}, {800, 600}, fakeMeasure, "FPS: 60", 26, menu);
 
     ASSERT_EQ(list.size(), 6u);
     EXPECT_EQ(list[0].kind, ui::DrawKind::Rect);
@@ -140,12 +141,12 @@ TEST(GuiBridge, ComposePutsUiUnderFpsAndMenu) {
     EXPECT_EQ(list[5].text, "File");
     EXPECT_FLOAT_EQ(list[5].textSize, 14);
 
-    EXPECT_EQ(t.tree.hitTest({20, 20}), t.button);
+    EXPECT_EQ(resolver::hitTest(t.tree, {20, 20}), t.button);
 }
 
 TEST(GuiBridge, ComposeWithEmptyTreeHasOnlyOverlays) {
     ui::Tree tree;
-    ui::DrawList list = guiBridge::compose(tree, {100, 100}, nullptr, "x", 0, {});
+    ui::DrawList list = guiBridge::compose(tree, {}, {100, 100}, nullptr, "x", 0, {});
     ASSERT_EQ(list.size(), 1u);
     EXPECT_EQ(list[0].text, "x");
 }
@@ -246,7 +247,7 @@ TEST(GuiBridge, ClosedWindowDrawsNoUi) {
 
     std::scoped_lock lock(w.window.gui().mutex);
     ui::DrawList list =
-        guiBridge::compose(w.window.gui().tree, {800, 600}, nullptr, "f", 0, {});
+        guiBridge::compose(w.window.gui().tree, w.window.gui().pointer, {800, 600}, nullptr, "f", 0, {});
     EXPECT_EQ(list.size(), 1u);
 }
 
@@ -254,12 +255,12 @@ TEST(GuiBridge, ComposePassesInsetToGuiThatDoesNotIgnoreIt) {
     ButtonTree t;
     t.tree.node(t.root).ignoreGuiInset = false;
 
-    ui::DrawList list = guiBridge::compose(t.tree, {800, 600}, fakeMeasure, "f", 26, {});
+    ui::DrawList list = guiBridge::compose(t.tree, {}, {800, 600}, fakeMeasure, "f", 26, {});
 
     EXPECT_EQ(list[0].rect, (ui::Rect{0, 26, 200, 100}));
     EXPECT_EQ(list[1].rect, (ui::Rect{10, 36, 80, 20}));
-    EXPECT_TRUE(t.tree.hitTest({20, 20}).isNull());
-    EXPECT_EQ(t.tree.hitTest({20, 46}), t.button);
+    EXPECT_TRUE(resolver::hitTest(t.tree, {20, 20}).isNull());
+    EXPECT_EQ(resolver::hitTest(t.tree, {20, 46}), t.button);
 }
 
 TEST(GuiBridge, ActiveFrameBlocksPointerToButtonBehind) {
@@ -292,7 +293,7 @@ TEST(GuiBridge, HoverShadesButtonInComposedList) {
     guiBridge::routePointer(motion(150, 120), w.window);
     std::scoped_lock lock(w.window.gui().mutex);
     ui::DrawList list =
-        guiBridge::compose(w.window.gui().tree, {800, 600}, nullptr, "f", 0, {});
+        guiBridge::compose(w.window.gui().tree, w.window.gui().pointer, {800, 600}, nullptr, "f", 0, {});
     ASSERT_EQ(list[0].kind, ui::DrawKind::Rect);
     EXPECT_NEAR(list[0].rgba[0], 0.85f, 1e-5f);
 }
@@ -322,7 +323,7 @@ TEST(GuiBridge, NonInteractableButtonIgnoresPointer) {
     EXPECT_TRUE(w.window.guiPointer().hovered.isNull());
     std::scoped_lock lock(w.window.gui().mutex);
     ui::DrawList list =
-        guiBridge::compose(w.window.gui().tree, {800, 600}, nullptr, "f", 0, {});
+        guiBridge::compose(w.window.gui().tree, w.window.gui().pointer, {800, 600}, nullptr, "f", 0, {});
     EXPECT_FLOAT_EQ(list[0].rgba[0], 1.0f);
     EXPECT_FLOAT_EQ(list[0].rgba[3], 0.5f);
 }

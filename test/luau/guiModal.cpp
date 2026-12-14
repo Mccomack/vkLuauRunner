@@ -5,6 +5,7 @@
 import std;
 import luau;
 import ui;
+import resolver.ui;
 import stubWindow;
 
 using luau::object::WindowObject;
@@ -72,7 +73,7 @@ namespace {
 
         void layout(float inset = 0.0f) {
             std::scoped_lock lock(window.gui().mutex);
-            window.gui().tree.layout({800.0f, 600.0f}, nullptr, inset);
+            resolver::layout(window.gui().tree, {800.0f, 600.0f}, nullptr, inset);
         }
     };
 

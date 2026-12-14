@@ -124,8 +124,7 @@ namespace luau::instance {
                 if (!i.tree)
                     return;
                 ui::Node data = from->tree.node(i.node);
-                ui::Kind kind = from->tree.kind(i.node);
-                ui::NodeId n = target->tree.create(kind);
+                ui::NodeId n = ui::createNode(target->tree, data.kind);
                 target->tree.node(n) = std::move(data);
                 if (!parent.isNull())
                     target->tree.setParent(n, parent);

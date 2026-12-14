@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 import std;
 import ui;
+import resolver.ui;
 
 using ui::DrawKind;
 using ui::Kind;
@@ -15,11 +16,12 @@ namespace {
     class UiDrawTest : public ::testing::Test {
        protected:
         Tree tree;
-        NodeId root = tree.create(Kind::Root);
+        ui::Pointer pointer;
+        NodeId root = ui::createNode(tree, Kind::Root);
 
         // x offset을 표식으로 써서 DrawCmd가 어느 노드인지 구분
         NodeId child(NodeId parent, float mark, Kind kind = Kind::Frame) {
-            NodeId id = tree.create(kind);
+            NodeId id = ui::createNode(tree, kind);
             tree.node(id).position = {{0.0f, mark}, {0.0f, 0.0f}};
             tree.node(id).size = {{0.0f, 10.0f}, {0.0f, 10.0f}};
             tree.setParent(id, parent);
@@ -27,9 +29,9 @@ namespace {
         }
 
         std::vector<float> rectMarks() {
-            tree.layout({1000.0f, 1000.0f}, fakeMeasure);
+            resolver::layout(tree, {1000.0f, 1000.0f}, fakeMeasure);
             std::vector<float> marks;
-            for (const ui::DrawCmd& cmd : tree.build())
+            for (const ui::DrawCmd& cmd : resolver::build(tree, pointer))
                 if (cmd.kind == DrawKind::Rect)
                     marks.push_back(cmd.rect.x);
             return marks;
@@ -38,8 +40,8 @@ namespace {
 }
 
 TEST_F(UiDrawTest, RootDrawsNothing) {
-    tree.layout({100.0f, 100.0f}, fakeMeasure);
-    EXPECT_TRUE(tree.build().empty());
+    resolver::layout(tree, {100.0f, 100.0f}, fakeMeasure);
+    EXPECT_TRUE(resolver::build(tree, pointer).empty());
 }
 
 TEST_F(UiDrawTest, ParentBeforeChildrenDepthFirst) {
@@ -100,7 +102,7 @@ TEST_F(UiDrawTest, DetachedNodesAreNotDrawn) {
 }
 
 TEST_F(UiDrawTest, RootsDrawInCreationOrder) {
-    NodeId second = tree.create(Kind::Root);
+    NodeId second = ui::createNode(tree, Kind::Root);
     child(second, 50.0f);
     child(root, 5.0f);
     EXPECT_EQ(rectMarks(), (std::vector<float>{5.0f, 50.0f}));
@@ -113,8 +115,8 @@ TEST_F(UiDrawTest, RectCommandCarriesColorAlphaAndRadius) {
     n.backgroundColor = {0.1f, 0.2f, 0.3f};
     n.backgroundTransparency = 0.25f;
     n.cornerRadius = {0.5f, 2.0f};
-    tree.layout({100.0f, 100.0f}, fakeMeasure);
-    ui::DrawList list = tree.build();
+    resolver::layout(tree, {100.0f, 100.0f}, fakeMeasure);
+    ui::DrawList list = resolver::build(tree, pointer);
     ASSERT_EQ(list.size(), 1u);
     const ui::DrawCmd& cmd = list[0];
     EXPECT_EQ(cmd.kind, DrawKind::Rect);
@@ -130,8 +132,8 @@ TEST_F(UiDrawTest, RectCommandCarriesColorAlphaAndRadius) {
 TEST_F(UiDrawTest, NegativeRadiusBecomesZero) {
     NodeId a = child(root, 0.0f);
     tree.node(a).cornerRadius = {0.0f, -4.0f};
-    tree.layout({100.0f, 100.0f}, fakeMeasure);
-    ui::DrawList list = tree.build();
+    resolver::layout(tree, {100.0f, 100.0f}, fakeMeasure);
+    ui::DrawList list = resolver::build(tree, pointer);
     ASSERT_EQ(list.size(), 1u);
     EXPECT_FLOAT_EQ(list[0].radius, 0.0f);
 }
@@ -141,8 +143,8 @@ TEST_F(UiDrawTest, EmptyAreaRectIsSkipped) {
     tree.node(a).size = {{0.0f, 0.0f}, {0.0f, 10.0f}};
     NodeId b = child(root, 0.0f);
     tree.node(b).size = {{0.0f, 10.0f}, {0.0f, -3.0f}};
-    tree.layout({100.0f, 100.0f}, fakeMeasure);
-    EXPECT_TRUE(tree.build().empty());
+    resolver::layout(tree, {100.0f, 100.0f}, fakeMeasure);
+    EXPECT_TRUE(resolver::build(tree, pointer).empty());
 }
 
 TEST_F(UiDrawTest, TransparentBackgroundSkipsRectButKeepsText) {
@@ -154,8 +156,8 @@ TEST_F(UiDrawTest, TransparentBackgroundSkipsRectButKeepsText) {
     n.textSize = 10.0f;
     n.textColor = {1.0f, 0.5f, 0.0f};
     n.textTransparency = 0.5f;
-    tree.layout({200.0f, 200.0f}, fakeMeasure);
-    ui::DrawList list = tree.build();
+    resolver::layout(tree, {200.0f, 200.0f}, fakeMeasure);
+    ui::DrawList list = resolver::build(tree, pointer);
     ASSERT_EQ(list.size(), 1u);
     const ui::DrawCmd& cmd = list[0];
     EXPECT_EQ(cmd.kind, DrawKind::Text);
@@ -174,8 +176,8 @@ TEST_F(UiDrawTest, TextComesAfterItsOwnBackgroundAndBeforeChildren) {
     NodeId button = child(root, 0.0f, Kind::Button);
     tree.node(button).text = "ok";
     child(button, 3.0f);
-    tree.layout({200.0f, 200.0f}, fakeMeasure);
-    ui::DrawList list = tree.build();
+    resolver::layout(tree, {200.0f, 200.0f}, fakeMeasure);
+    ui::DrawList list = resolver::build(tree, pointer);
     ASSERT_EQ(list.size(), 3u);
     EXPECT_EQ(list[0].kind, DrawKind::Rect);
     EXPECT_EQ(list[1].kind, DrawKind::Text);
@@ -191,10 +193,10 @@ TEST_F(UiDrawTest, FrameNeverDrawsTextAndEmptyTextIsSkipped) {
     NodeId hidden = child(root, 40.0f, Kind::Text);
     tree.node(hidden).text = "x";
     tree.node(hidden).textTransparency = 1.0f;
-    tree.layout({200.0f, 200.0f}, fakeMeasure);
-    for (const ui::DrawCmd& cmd : tree.build())
+    resolver::layout(tree, {200.0f, 200.0f}, fakeMeasure);
+    for (const ui::DrawCmd& cmd : resolver::build(tree, pointer))
         EXPECT_EQ(cmd.kind, DrawKind::Rect);
-    EXPECT_EQ(tree.build().size(), 3u);
+    EXPECT_EQ(resolver::build(tree, pointer).size(), 3u);
 }
 
 namespace {
@@ -220,8 +222,8 @@ namespace {
         }
 
         ui::DrawList draw() {
-            tree.layout({200.0f, 200.0f}, fakeMeasure);
-            return tree.build();
+            resolver::layout(tree, {200.0f, 200.0f}, fakeMeasure);
+            return resolver::build(tree, pointer);
         }
     };
 
@@ -237,13 +239,13 @@ TEST_F(UiButtonEffectTest, LightBackgroundDarkensOnHoverMoreOnPress) {
     tree.node(b).backgroundColor = {1.0f, 0.8f, 0.6f};
     tree.node(b).textColor = {0.2f, 0.2f, 0.2f};
 
-    tree.setPointer(b, NodeId{});
+    pointer = {b, NodeId{}};
     ui::DrawList hover = draw();
     expectRgb(first(hover, DrawKind::Rect), {0.85f, 0.68f, 0.51f});
     expectRgb(first(hover, DrawKind::Text), {0.2f, 0.2f, 0.2f});
     EXPECT_FLOAT_EQ(first(hover, DrawKind::Rect).rgba[3], 1.0f);
 
-    tree.setPointer(b, b);
+    pointer = {b, b};
     expectRgb(first(draw(), DrawKind::Rect), {0.7f, 0.56f, 0.42f});
 }
 
@@ -251,9 +253,9 @@ TEST_F(UiButtonEffectTest, DarkBackgroundLightensOnHoverAndPress) {
     NodeId b = button();
     tree.node(b).backgroundColor = {0.0f, 0.2f, 0.4f};
 
-    tree.setPointer(b, NodeId{});
+    pointer = {b, NodeId{}};
     expectRgb(first(draw(), DrawKind::Rect), {0.15f, 0.32f, 0.49f});
-    tree.setPointer(b, b);
+    pointer = {b, b};
     expectRgb(first(draw(), DrawKind::Rect), {0.3f, 0.44f, 0.58f});
 }
 
@@ -263,12 +265,12 @@ TEST_F(UiButtonEffectTest, PressedElsewhereOrNotHoveredShowsNoPress) {
     tree.node(a).backgroundColor = {1.0f, 1.0f, 1.0f};
     tree.node(b).backgroundColor = {1.0f, 1.0f, 1.0f};
 
-    tree.setPointer(NodeId{}, a);
+    pointer = {NodeId{}, a};
     for (const ui::DrawCmd& cmd : draw())
         if (cmd.kind == DrawKind::Rect)
             expectRgb(cmd, {1.0f, 1.0f, 1.0f});
 
-    tree.setPointer(b, a);
+    pointer = {b, a};
     ui::DrawList list = draw();
     expectRgb(list[0], {1.0f, 1.0f, 1.0f});
     expectRgb(list[2], {0.85f, 0.85f, 0.85f});
@@ -279,7 +281,7 @@ TEST_F(UiButtonEffectTest, TransparentTextButtonShadesText) {
     tree.node(b).backgroundTransparency = 1.0f;
     tree.node(b).textColor = {0.0f, 0.0f, 0.0f};
 
-    tree.setPointer(b, b);
+    pointer = {b, b};
     ui::DrawList list = draw();
     ASSERT_EQ(list.size(), 1u);
     expectRgb(list[0], {0.3f, 0.3f, 0.3f});
@@ -289,7 +291,7 @@ TEST_F(UiButtonEffectTest, ImageButtonShadesImageAndVisibleBackground) {
     NodeId b = button(Kind::ImageButton);
     tree.node(b).backgroundColor = {0.0f, 0.0f, 0.0f};
 
-    tree.setPointer(b, NodeId{});
+    pointer = {b, NodeId{}};
     ui::DrawList list = draw();
     expectRgb(first(list, DrawKind::Rect), {0.15f, 0.15f, 0.15f});
     expectRgb(first(list, DrawKind::Image), {0.85f, 0.85f, 0.85f});
@@ -308,11 +310,11 @@ TEST_F(UiButtonEffectTest, AutoButtonColorOffKeepsColors) {
     tree.node(t).backgroundTransparency = 1.0f;
     tree.node(t).textColor = {0.5f, 0.5f, 0.5f};
 
-    tree.setPointer(b, b);
+    pointer = {b, b};
     for (const ui::DrawCmd& cmd : draw())
         if (cmd.kind != DrawKind::Text)
             expectRgb(cmd, {1.0f, 1.0f, 1.0f});
-    tree.setPointer(t, t);
+    pointer = {t, t};
     expectRgb(first(draw(), DrawKind::Text), {0.5f, 0.5f, 0.5f});
 }
 
@@ -321,9 +323,9 @@ TEST_F(UiButtonEffectTest, NonButtonsIgnorePointer) {
     NodeId label = child(root, 0.0f, Kind::Text);
     tree.node(label).text = "x";
     tree.node(label).backgroundTransparency = 1.0f;
-    tree.setPointer(frame, frame);
+    pointer = {frame, frame};
     expectRgb(first(draw(), DrawKind::Rect), {1.0f, 1.0f, 1.0f});
-    tree.setPointer(label, label);
+    pointer = {label, label};
     expectRgb(first(draw(), DrawKind::Text), {0.0f, 0.0f, 0.0f});
 }
 
@@ -338,7 +340,7 @@ TEST_F(UiButtonEffectTest, DisabledButtonsDimAndSkipEffects) {
     }
     tree.node(t).textTransparency = 0.5f;
 
-    tree.setPointer(t, t);
+    pointer = {t, t};
     ui::DrawList list = draw();
     ASSERT_EQ(list.size(), 4u);
     expectRgb(list[0], {1.0f, 1.0f, 1.0f});

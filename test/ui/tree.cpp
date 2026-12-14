@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 import std;
 import ui;
+import resolver.ui;
 
 using ui::Kind;
 using ui::NodeId;
@@ -10,10 +11,10 @@ namespace {
     class UiTreeTest : public ::testing::Test {
        protected:
         Tree tree;
-        NodeId root = tree.create(Kind::Root);
+        NodeId root = ui::createNode(tree, Kind::Root);
 
         NodeId child(NodeId parent, Kind kind = Kind::Frame) {
-            NodeId id = tree.create(kind);
+            NodeId id = ui::createNode(tree, kind);
             tree.setParent(id, parent);
             return id;
         }
@@ -21,12 +22,12 @@ namespace {
 }
 
 TEST_F(UiTreeTest, CreateGivesValidDistinctIds) {
-    NodeId a = tree.create(Kind::Frame);
-    NodeId b = tree.create(Kind::Button);
+    NodeId a = ui::createNode(tree, Kind::Frame);
+    NodeId b = ui::createNode(tree, Kind::Button);
     EXPECT_TRUE(tree.valid(a));
     EXPECT_TRUE(tree.valid(b));
     EXPECT_NE(a, b);
-    EXPECT_EQ(tree.kind(b), Kind::Button);
+    EXPECT_EQ(tree.node(b).kind, Kind::Button);
     EXPECT_TRUE(tree.node(b).interactive);
     EXPECT_FALSE(tree.node(a).interactive);
     EXPECT_EQ(tree.size(), 3u);
@@ -39,7 +40,7 @@ TEST_F(UiTreeTest, NullIdIsNeverValid) {
 }
 
 TEST_F(UiTreeTest, SetParentAppendsAndMovingGoesToTheEnd) {
-    NodeId other = tree.create(Kind::Root);
+    NodeId other = ui::createNode(tree, Kind::Root);
     NodeId a = child(root);
     NodeId b = child(root);
     NodeId c = child(other);
@@ -84,7 +85,7 @@ TEST_F(UiTreeTest, CycleIsRejectedAndTreeIsUnchanged) {
 }
 
 TEST_F(UiTreeTest, RootCannotHaveAParent) {
-    NodeId other = tree.create(Kind::Root);
+    NodeId other = ui::createNode(tree, Kind::Root);
     NodeId frame = child(root);
     EXPECT_THROW(tree.setParent(other, root), std::invalid_argument);
     EXPECT_THROW(tree.setParent(other, frame), std::invalid_argument);
@@ -114,11 +115,10 @@ TEST_F(UiTreeTest, DestroyedIdThrowsEverywhereExceptValid) {
     tree.destroy(a);
     EXPECT_FALSE(tree.valid(a));
     EXPECT_THROW(tree.node(a), std::invalid_argument);
-    EXPECT_THROW(tree.kind(a), std::invalid_argument);
     EXPECT_THROW(tree.children(a), std::invalid_argument);
     EXPECT_THROW(tree.destroy(a), std::invalid_argument);
     EXPECT_THROW(tree.setParent(a, root), std::invalid_argument);
-    NodeId b = tree.create(Kind::Frame);
+    NodeId b = ui::createNode(tree, Kind::Frame);
     EXPECT_THROW(tree.setParent(b, a), std::invalid_argument);
 }
 
@@ -126,7 +126,7 @@ TEST_F(UiTreeTest, ReusedSlotDoesNotRespondToOldHandle) {
     NodeId a = child(root);
     tree.node(a).zIndex = 7;
     tree.destroy(a);
-    NodeId fresh = tree.create(Kind::Frame);
+    NodeId fresh = ui::createNode(tree, Kind::Frame);
 
     EXPECT_EQ(fresh.index, a.index);
     EXPECT_NE(fresh.generation, a.generation);
@@ -138,7 +138,7 @@ TEST_F(UiTreeTest, ReusedSlotDoesNotRespondToOldHandle) {
 }
 
 TEST_F(UiTreeTest, DestroyRootRemovesItFromRoots) {
-    NodeId other = tree.create(Kind::Root);
+    NodeId other = ui::createNode(tree, Kind::Root);
     NodeId a = child(root);
     tree.destroy(root);
     EXPECT_FALSE(tree.valid(a));
@@ -156,14 +156,14 @@ TEST_F(UiTreeTest, DeepChainDoesNotOverflowTheStack) {
         tree.node(cur).position = {{0.0f, 1.0f}, {0.0f, 0.0f}};
         chain.push_back(cur);
     }
-    tree.layout({10000.0f, 10000.0f}, {});
+    resolver::layout(tree, {10000.0f, 10000.0f}, {});
     EXPECT_FLOAT_EQ(tree.node(cur).abs.x, static_cast<float>(kDepth));
     EXPECT_FLOAT_EQ(tree.node(cur).abs.w, 10000.0f - kDepth);
-    EXPECT_EQ(tree.build().size(), static_cast<std::size_t>(kDepth));
-    EXPECT_EQ(tree.hitTest({9999.0f, 1.0f}), NodeId{});
+    EXPECT_EQ(resolver::build(tree).size(), static_cast<std::size_t>(kDepth));
+    EXPECT_EQ(resolver::hitTest(tree, {9999.0f, 1.0f}), NodeId{});
 
     tree.node(cur).interactive = true;
-    EXPECT_EQ(tree.hitTest({9999.0f, 1.0f}), cur);
+    EXPECT_EQ(resolver::hitTest(tree, {9999.0f, 1.0f}), cur);
     EXPECT_THROW(tree.setParent(chain.front(), cur), std::invalid_argument);
 
     tree.destroy(chain.front());
@@ -179,8 +179,8 @@ TEST_F(UiTreeTest, WideTreeOfTenThousandNodes) {
         tree.node(id).size = {{0.0f, 1.0f}, {0.0f, 1.0f}};
         tree.node(id).position = {{0.0f, static_cast<float>(i)}, {0.0f, 0.0f}};
     }
-    tree.layout({20000.0f, 10.0f}, {});
-    ui::DrawList list = tree.build();
+    resolver::layout(tree, {20000.0f, 10.0f}, {});
+    ui::DrawList list = resolver::build(tree);
     ASSERT_EQ(list.size(), static_cast<std::size_t>(kWidth));
     EXPECT_FLOAT_EQ(list.front().rect.x, static_cast<float>(kWidth - 1));
     EXPECT_FLOAT_EQ(list.back().rect.x, 0.0f);

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 import std;
 import ui;
+import resolver.ui;
 
 using ui::Kind;
 using ui::NodeId;
@@ -10,11 +11,11 @@ namespace {
     class UiHitTest : public ::testing::Test {
        protected:
         Tree tree;
-        NodeId root = tree.create(Kind::Root);
+        NodeId root = ui::createNode(tree, Kind::Root);
 
         NodeId box(NodeId parent, float x, float y, float w, float h,
                    Kind kind = Kind::Button) {
-            NodeId id = tree.create(kind);
+            NodeId id = ui::createNode(tree, kind);
             tree.node(id).position = {{0.0f, x}, {0.0f, y}};
             tree.node(id).size = {{0.0f, w}, {0.0f, h}};
             tree.setParent(id, parent);
@@ -22,8 +23,8 @@ namespace {
         }
 
         NodeId hit(float x, float y) {
-            tree.layout({500.0f, 500.0f}, {});
-            return tree.hitTest({x, y});
+            resolver::layout(tree, {500.0f, 500.0f}, {});
+            return resolver::hitTest(tree, {x, y});
         }
     };
 }
@@ -99,11 +100,11 @@ TEST_F(UiHitTest, ZeroSizeNeverHits) {
 
 TEST_F(UiHitTest, UsesLastLayoutResult) {
     NodeId b = box(root, 0.0f, 0.0f, 10.0f, 10.0f);
-    tree.layout({500.0f, 500.0f}, {});
+    resolver::layout(tree, {500.0f, 500.0f}, {});
     tree.node(b).position = {{0.0f, 100.0f}, {0.0f, 100.0f}};
-    EXPECT_EQ(tree.hitTest({5.0f, 5.0f}), b);
+    EXPECT_EQ(resolver::hitTest(tree, {5.0f, 5.0f}), b);
     EXPECT_EQ(hit(105.0f, 105.0f), b);
-    EXPECT_TRUE(tree.hitTest({5.0f, 5.0f}).isNull());
+    EXPECT_TRUE(resolver::hitTest(tree, {5.0f, 5.0f}).isNull());
 }
 
 TEST_F(UiHitTest, DestroyedNodeIsNotHit) {

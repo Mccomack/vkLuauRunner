@@ -4,6 +4,7 @@ import :object.instance.classes;
 import :object.instance.instance;
 import signal;
 import ui;
+import resolver.ui;
 
 import std;
 
@@ -44,11 +45,10 @@ namespace {
             (i->buttons.get()->*s).fire(x, y);
     }
 
-    // 그리기 스레드가 호버, 눌림 효과에 쓰는 사본
     void syncPointer(GuiWindow& w) {
         const GuiPointer& p = w.guiPointer();
         std::scoped_lock lock(w.gui().mutex);
-        w.gui().tree.setPointer(p.hovered, p.pressed);
+        w.gui().pointer = {p.hovered, p.pressed};
     }
 }
 
@@ -88,7 +88,7 @@ void luau::object::guiPointerMoved(GuiWindow& window, float x, float y) {
     ui::NodeId hit;
     {
         std::scoped_lock lock(g.mutex);
-        hit = g.tree.hitTest({x, y});
+        hit = resolver::hitTest(g.tree, {x, y});
     }
     if (hit == p.hovered)
         return;

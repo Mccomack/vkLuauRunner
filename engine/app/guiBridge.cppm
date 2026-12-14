@@ -3,6 +3,7 @@ module;
 
 export module guiBridge;
 import ui;
+import resolver.ui;
 import menubar;
 import luau;
 
@@ -17,6 +18,7 @@ export namespace guiBridge {
     // topInset은 IgnoreGuiInset이 false인 ScreenGui에도 적용
     ui::DrawList compose(
         ui::Tree& tree,
+        ui::Pointer pointer,
         ui::Vec2 viewport,
         const ui::TextMeasure& measure,
         std::string_view fpsText,
@@ -41,6 +43,7 @@ namespace {
 
 ui::DrawList guiBridge::compose(
     ui::Tree& tree,
+    ui::Pointer pointer,
     ui::Vec2 viewport,
     const ui::TextMeasure& measure,
     std::string_view fpsText,
@@ -48,8 +51,8 @@ ui::DrawList guiBridge::compose(
     std::span<const menu::DrawCommand> menu,
     std::optional<std::uint64_t> measureKey
 ) {
-    tree.layout(viewport, measure, topInset, measureKey);
-    ui::DrawList out = tree.build();
+    resolver::layout(tree, viewport, measure, topInset, measureKey);
+    ui::DrawList out = resolver::build(tree, pointer);
 
     out.push_back(
         ui::DrawCmd{

@@ -1,6 +1,7 @@
 export module ui:types;
 
 import std;
+import tree;
 
 export namespace ui {
     struct UDim {
@@ -79,16 +80,12 @@ export namespace ui {
         bool operator==(const Stroke&) const = default;
     };
 
-    // 기본값은 null(어떤 노드도 가리키지 않음)
-    struct NodeId {
-        static constexpr std::uint32_t kNullIndex =
-            std::numeric_limits<std::uint32_t>::max();
+    using NodeId = ::tree::NodeId;
 
-        std::uint32_t index = kNullIndex;
-        std::uint32_t generation = 0;
-
-        bool isNull() const { return index == kNullIndex; }
-        bool operator==(const NodeId&) const = default;
+    // 그리기의 호버, 눌림 효과용
+    struct Pointer {
+        NodeId hovered;
+        NodeId pressed;
     };
 
     enum class DrawKind { Rect, Text, Image };

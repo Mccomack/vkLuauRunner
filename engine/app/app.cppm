@@ -553,6 +553,7 @@ void app::app::drawOverlay(Entry& entry) {
             std::scoped_lock guiLock(gui.mutex);
             list = guiBridge::compose(
                 gui.tree,
+                gui.pointer,
                 ui::Vec2{static_cast<float>(width), static_cast<float>(height)},
                 measure,
                 fpsText,
