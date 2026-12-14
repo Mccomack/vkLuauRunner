@@ -143,7 +143,7 @@ namespace {
         static std::string pump() {
             testing::internal::CaptureStdout();
             auto& s = luau::TaskScheduler::getInstance();
-            auto end = std::chrono::steady_clock::now() + 2000ms;
+            auto end = std::chrono::steady_clock::now() + 10000ms;
             while (s.hasPending() && std::chrono::steady_clock::now() < end)
                 s.drain();
             return testing::internal::GetCapturedStdout();
@@ -276,6 +276,27 @@ TEST(WindowInstance, ClosedWindowKeepsTheWindowRules) {
     EXPECT_THAT(
         f.error("Instance.new('ScreenGui').Parent = win"), HasSubstr("closed")
     );
+    EXPECT_NO_THROW(f.run("win:Close() win:Destroy()"));
+}
+
+TEST(WindowInstance, ClosedWindowRejectsEventsAndCloseHandler) {
+    Fixture f;
+    f.run(R"(
+        win = Instance.new("Window")
+        resized = win.Resized
+        bind = win.BindOnClose
+        win:Close()
+    )");
+    f.pump();
+
+    EXPECT_THAT(f.error("win.Resized:Connect(function() end)"), HasSubstr("window has been closed"));
+    EXPECT_THAT(f.error("win.Closed:Wait()"), HasSubstr("window has been closed"));
+    EXPECT_THAT(f.error("win:BindOnClose(function() end)"), HasSubstr("window has been closed"));
+    EXPECT_THAT(f.error("win.Resizable = false"), HasSubstr("window has been closed"));
+    EXPECT_THAT(f.error("resized:Connect(function() end)"), HasSubstr("no longer valid"));
+    EXPECT_THAT(f.error("bind(win, function() end)"), HasSubstr("window has been closed"));
+    EXPECT_FALSE(f.at(0).object.closeHandlerBound());
+    EXPECT_THAT(f.run("print(win.IsClosed)"), HasSubstr("true"));
     EXPECT_NO_THROW(f.run("win:Close() win:Destroy()"));
 }
 

@@ -401,13 +401,15 @@ TEST(Window, EventsReachScripts) {
         "Window.Resized:Connect(function(w, h) print('rs=' .. w .. 'x' .. h) end) "
         "Window.Moved:Connect(function(x, y) print('mv=' .. x .. ',' .. y) end) "
         "Window.FocusChanged:Connect(function(v) print('fc=' .. tostring(v)) end) "
-        "Window.Render:Connect(function(dt) print('render=' .. dt) end) "
+        "Window.OnPreRender:Connect(function(dt) print('prerender=' .. dt) end) "
+        "Window.OnRender:Connect(function(dt) print('render=' .. dt) end) "
         "Window.FileDropped:Connect(function(path, x, y) print('drop=' .. path .. ',' .. x .. ',' .. y) end)"
     );
 
     f.window.notifyResized(1000, 700);
     f.window.notifyMoved(3, 4);
     f.window.notifyFocusChanged(false);
+    f.window.notifyPreRender(0.25);
     f.window.notifyRender(0.5);
     f.window.notifyFileDropped("/tmp/a b.txt", 10.5f, 20.0f);
 
@@ -415,8 +417,40 @@ TEST(Window, EventsReachScripts) {
     EXPECT_THAT(out, testing::HasSubstr("rs=1000x700"));
     EXPECT_THAT(out, testing::HasSubstr("mv=3,4"));
     EXPECT_THAT(out, testing::HasSubstr("fc=false"));
+    EXPECT_THAT(out, testing::HasSubstr("prerender=0.25"));
     EXPECT_THAT(out, testing::HasSubstr("render=0.5"));
     EXPECT_THAT(out, testing::HasSubstr("drop=/tmp/a b.txt,10.5,20"));
+}
+
+TEST(Window, PreRenderRunsBeforeRenderEvenWhenQueuedTogether) {
+    Fixture f;
+    f.run(
+        "Window.OnRender:Connect(function(dt) print('post=' .. dt) end) "
+        "Window.OnPreRender:Connect(function(dt) print('pre=' .. dt) end)"
+    );
+
+    f.window.notifyPreRender(1);
+    f.window.notifyRender(1);
+    f.window.notifyPreRender(2);
+    f.window.notifyRender(2);
+
+    std::string out = Fixture::pump();
+    auto pre1 = out.find("pre=1");
+    auto post1 = out.find("post=1");
+    auto pre2 = out.find("pre=2");
+    auto post2 = out.find("post=2");
+    ASSERT_NE(post2, std::string::npos);
+    EXPECT_LT(pre1, post1);
+    EXPECT_LT(post1, pre2);
+    EXPECT_LT(pre2, post2);
+}
+
+TEST(Window, RenderEventIsGone) {
+    Fixture f;
+    EXPECT_THAT(
+        f.error("print(Window.Render)"),
+        testing::HasSubstr("'Render' is not a valid member")
+    );
 }
 
 TEST(WindowInput, KeyEventsCarryNameRepeatAndModifiers) {

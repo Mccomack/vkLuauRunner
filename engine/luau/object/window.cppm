@@ -171,6 +171,7 @@ export namespace luau::object {
         Property<float> opacity;
         Property<ui::Vec2> minSize;
 
+        Event preRender;
         Event render;
         Event resized;
         Event moved;
@@ -283,6 +284,7 @@ export namespace luau::object {
         void removeGuiCloseHook(const void* key) override;
         bool closePending() const { return pending != nullptr; }
 
+        void notifyPreRender(double dt) { preRender.fire(dt); }
         void notifyRender(double dt) { render.fire(dt); }
         void notifyResized(int w, int h) { resized.fire(w, h); }
         void notifyMoved(int px, int py) { moved.fire(px, py); }
@@ -543,7 +545,8 @@ WindowObject::WindowObject(LuauWindow& window)
     };
 
     regInfo.events = {
-        eventProp{"Render", kRead, &render},
+        eventProp{"OnPreRender", kRead, &preRender},
+        eventProp{"OnRender", kRead, &render},
         eventProp{"Resized", kRead, &resized},
         eventProp{"Moved", kRead, &moved},
         eventProp{"FocusChanged", kRead, &focusChanged},
@@ -747,6 +750,9 @@ int WindowObject::lBindOnClose(lua_State* L) {
     }
 
     luaL_checktype(L, 2, LUA_TFUNCTION);
+    // 닫힌 뒤에는 놓을 곳이 없어 ref가 샘
+    if (w.accepted)
+        luaL_error(L, "window has been closed");
     w.setCloseHandler(
         lua_mainthread(L), lua_ref(L, 2), luau::internContext(L)
     );

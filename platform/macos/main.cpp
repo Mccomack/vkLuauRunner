@@ -16,6 +16,8 @@ import menu;
 import cocoaMenuBackend;
 import macSystemHooks;
 import cocoaNotifyBackend;
+import cocoaDialogDismisser;
+import cocoaTrackingTimer;
 
 namespace {
     Config& config = Config::getInstance();
@@ -58,7 +60,9 @@ int main(int argc, char** argv) {
             manifest,
             {.menu = std::move(menuBackend),
              .notify = std::make_unique<CocoaNotifyBackend>(),
-             .shortcuts = std::make_unique<CarbonShortcutBackend>()}
+             .shortcuts = std::make_unique<CarbonShortcutBackend>(),
+             .dialogDismisser = std::make_unique<CocoaDialogDismisser>(),
+             .trackingTimer = std::make_unique<CocoaTrackingTimer>()}
         );
         CocoaSleepWatcher sleepWatcher;
         app.run();

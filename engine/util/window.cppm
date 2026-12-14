@@ -26,6 +26,9 @@ export class Window {
     std::atomic<uint64_t> finalSize;
     std::atomic<bool> sizeChanged;
     std::atomic<bool> minimized;
+    // 다른 스레드의 그리기용 사본: SDL 조회는 메인 스레드 전용
+    std::atomic<uint64_t> logicalSize;
+    std::atomic<float> density{1.0f};
 
     // 비트연산자 🤓
     // width 먼저, height 나중
@@ -100,6 +103,15 @@ export class Window {
         minimized.store(flag, std::memory_order_relaxed);
     }
 
+    // 아무 스레드. 마지막 refreshMetrics 때의 논리 크기와 픽셀 밀도
+    std::pair<int, int> cachedSize() const {
+        auto [w, h] = unpack(logicalSize.load(std::memory_order_relaxed));
+        return {static_cast<int>(w), static_cast<int>(h)};
+    }
+    float cachedDensity() const {
+        return density.load(std::memory_order_relaxed);
+    }
+
     // 아래는 SDL을 직접 조회하거나 바꿈: 메인 스레드 전용
     std::string title() const { return SDL_GetWindowTitle(window); }
     void setTitle(const std::string& title) {
@@ -114,6 +126,17 @@ export class Window {
     }
     void setSize(int width, int height) {
         SDL_SetWindowSize(window, width, height);
+    }
+
+    void refreshMetrics() {
+        auto [w, h] = size();
+        logicalSize.store(
+            pack(static_cast<uint32_t>(std::max(w, 0)),
+                 static_cast<uint32_t>(std::max(h, 0))),
+            std::memory_order_relaxed
+        );
+        float d = SDL_GetWindowPixelDensity(window);
+        density.store(d > 0.0f ? d : 1.0f, std::memory_order_relaxed);
     }
 
     std::pair<int, int> queryPixelSize() const {
@@ -151,6 +174,14 @@ export class Window {
             SDL_ShowWindow(window);
         else
             SDL_HideWindow(window);
+        syncMinimizedFlag();
+    }
+
+    // 숨김, 가림도 최소화로 침: graphic이 그리기를 건너뛰는 조건
+    void syncMinimizedFlag() {
+        setMinimizedFlag(hasFlag(
+            SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED
+        ));
     }
 
     bool isMinimized() const { return hasFlag(SDL_WINDOW_MINIMIZED); }
@@ -177,6 +208,8 @@ void Window::initSDL(uint32_t width, uint32_t height, bool visible) {
 
     setPixelSize(width, height);
     setFinalSize(width, height);
+    syncMinimizedFlag();
+    refreshMetrics();
 }
 
 void Window::cleanup() {
