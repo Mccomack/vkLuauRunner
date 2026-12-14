@@ -13,7 +13,7 @@ export class FrameDriver {
     static constexpr int64_t kTickSlackNs = 1'250'000;
     static constexpr auto kPausedSleep = std::chrono::milliseconds(10);
 
-    std::function<void()> drawFn;
+    std::function<bool()> drawFn;
 
     std::atomic<int> fpsLimit{-1};
     std::atomic<int64_t> frameIntervalNs{0};
@@ -48,7 +48,7 @@ export class FrameDriver {
     timerCallback(void* userdata, SDL_TimerID id, uint64_t interval);
 
    public:
-    explicit FrameDriver(std::function<void()> draw)
+    explicit FrameDriver(std::function<bool()> draw)
         : drawFn(std::move(draw)) {}
 
     ~FrameDriver() { stop(); }
@@ -79,7 +79,8 @@ export class FrameDriver {
     // 프레임 간격 무시, 타이머 스레드가 정지로 보고 중복해서 그리지 않도록 시각 갱신
     void drawNow();
 
-    void draw();
+    // 실제로 그렸으면 true
+    bool draw();
 
     void markLoopTick();
 
@@ -137,10 +138,13 @@ bool FrameDriver::isFrameDue() {
         return false;
 
     int64_t now = nowNs();
-    if (now - lastFrameNs < frameIntervalNs)
+    int64_t interval = frameIntervalNs;
+    int64_t due = lastFrameNs + interval;
+    if (now < due)
         return false;
 
-    lastFrameNs = now;
+    // 예정 시각 기준: 깨어남 지연 누적 방지. 한 간격 넘게 밀리면 now
+    lastFrameNs = now - due < interval ? due : now;
     return true;
 }
 
@@ -151,13 +155,13 @@ void FrameDriver::drawNow() {
     draw();
 }
 
-void FrameDriver::draw() {
+bool FrameDriver::draw() {
     if (fpsLimit == 0)
-        return;
+        return false;
 
     std::scoped_lock lock(drawMutex);
 
-    drawFn();
+    return drawFn();
 }
 
 void FrameDriver::markLoopTick() {

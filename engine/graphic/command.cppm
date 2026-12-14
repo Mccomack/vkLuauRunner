@@ -19,11 +19,16 @@ export namespace graphic::command {
         const vk::raii::CommandPool& commandPool
     );
 
+    // 시작, 장면 뒤, overlay 뒤, 끝
+    constexpr uint32_t kTimestampCount = 4;
+
+    // timestamps가 있으면 리셋 후 kTimestampCount개를 씀
     void recordCommandBuffer(
         const vk::raii::CommandBuffer& commandBuffer,
         const graphic::RenderStateView& renderState,
         const graphic::FrameTargetView& frameTarget,
-        const std::function<void(const vk::raii::CommandBuffer&)>& overlay = {}
+        const std::function<void(const vk::raii::CommandBuffer&)>& overlay = {},
+        vk::QueryPool timestamps = nullptr
     );
 }
 
@@ -63,9 +68,19 @@ void graphic::command::recordCommandBuffer(
     const vk::raii::CommandBuffer& commandBuffer,
     const graphic::RenderStateView& renderState,
     const graphic::FrameTargetView& frameTarget,
-    const std::function<void(const vk::raii::CommandBuffer&)>& overlay
+    const std::function<void(const vk::raii::CommandBuffer&)>& overlay,
+    vk::QueryPool timestamps
 ) {
     commandBuffer.begin(vk::CommandBufferBeginInfo{});
+
+    auto stamp = [&](vk::PipelineStageFlagBits stage, uint32_t query) {
+        if (timestamps)
+            commandBuffer.writeTimestamp(stage, timestamps, query);
+    };
+    // 리셋은 렌더링 밖이어야 함
+    if (timestamps)
+        commandBuffer.resetQueryPool(timestamps, 0, kTimestampCount);
+    stamp(vk::PipelineStageFlagBits::eTopOfPipe, 0);
 
     vk::ClearValue clearColor{vk::ClearColorValue{0.0f, 0.0f, 0.0f, 1.0f}};
 
@@ -141,8 +156,10 @@ void graphic::command::recordCommandBuffer(
         static_cast<uint32_t>(renderState.indices.size()), 1, 0, 0, 0
     );
 
+    stamp(vk::PipelineStageFlagBits::eBottomOfPipe, 1);
     if (overlay)
         overlay(commandBuffer);
+    stamp(vk::PipelineStageFlagBits::eBottomOfPipe, 2);
 
     commandBuffer.endRendering();
 
@@ -164,6 +181,7 @@ void graphic::command::recordCommandBuffer(
         {},
         toPresent
     );
+    stamp(vk::PipelineStageFlagBits::eBottomOfPipe, 3);
 
     commandBuffer.end();
 }

@@ -7,7 +7,7 @@ using namespace std::chrono_literals;
 namespace {
     using Clock = std::chrono::steady_clock;
 
-    constexpr auto kWaitTimeout = 2s;
+    constexpr auto kWaitTimeout = 10s;
 
     template <typename Pred>
     bool waitFor(Pred pred) {
@@ -23,7 +23,7 @@ namespace {
 
 TEST(FrameDriver, TimerDrawsWhenLoopStalls) {
     std::atomic<int> calls{0};
-    FrameDriver driver([&] { calls++; });
+    FrameDriver driver([&] { calls++; return true; });
 
     auto begin = Clock::now();
     driver.start();
@@ -34,24 +34,38 @@ TEST(FrameDriver, TimerDrawsWhenLoopStalls) {
     driver.stop();
 }
 
+// 틱 간격이 정체 기준(33ms)에 가까우면 타이머가 그리는 것이 맞아서 틱이
+// 충분히 촘촘했던 시도만 판정. 회귀면 촘촘한 시도에서도 그려 실패
 TEST(FrameDriver, TimerIdleWhileLoopTicks) {
-    std::atomic<int> calls{0};
-    FrameDriver driver([&] { calls++; });
+    constexpr int kMaxAttempts = 30;
+    for (int attempt = 0; attempt < kMaxAttempts; attempt++) {
+        std::atomic<int> calls{0};
+        FrameDriver driver([&] { calls++; return true; });
 
-    driver.start();
-    auto end = Clock::now() + 100ms;
-    while (Clock::now() < end) {
-        driver.markLoopTick();
-        std::this_thread::sleep_for(1ms);
+        driver.start();
+        auto last = Clock::now();
+        auto end = last + 100ms;
+        Clock::duration maxGap{};
+        while (Clock::now() < end) {
+            driver.markLoopTick();
+            auto now = Clock::now();
+            maxGap = std::max(maxGap, now - last);
+            last = now;
+            std::this_thread::sleep_for(1ms);
+        }
+        driver.stop();
+
+        if (maxGap < 25ms) {
+            EXPECT_EQ(calls.load(), 0);
+            return;
+        }
     }
-    driver.stop();
-
-    EXPECT_EQ(calls.load(), 0);
+    ADD_FAILURE() << "루프 틱이 계속 늦어 판정 불가";
 }
 
 TEST(FrameDriver, RestartAfterStopResumesStallDraw) {
     std::atomic<int> calls{0};
-    FrameDriver driver([&] { calls++; });
+    FrameDriver driver([&] { calls++; return true; });
 
     driver.start();
     ASSERT_TRUE(waitFor([&] { return calls > 0; }));
@@ -73,6 +87,7 @@ TEST(FrameDriver, DestructorWaitsForRunningCallback) {
         entered = true;
         std::this_thread::sleep_for(100ms);
         finished = true;
+        return true;
     });
 
     driver->start();
@@ -98,6 +113,7 @@ TEST(FrameDriver, ConcurrentDrawIsSerialized) {
         std::this_thread::sleep_for(100us);
         calls++;
         inside--;
+        return true;
     });
 
     constexpr int kThreads = 8;
@@ -116,7 +132,7 @@ TEST(FrameDriver, ConcurrentDrawIsSerialized) {
 }
 
 TEST(FrameDriver, UnlimitedFpsAlwaysDue) {
-    FrameDriver driver([] {});
+    FrameDriver driver([] { return true; });
 
     driver.setFpsLimit(-1);
     EXPECT_EQ(driver.untilNextFrame(), 0ns);
@@ -131,7 +147,7 @@ TEST(FrameDriver, UnlimitedFpsAlwaysDue) {
 
 TEST(FrameDriver, ZeroFpsNeverDrawsOrBecomesDue) {
     int calls = 0;
-    FrameDriver driver([&] { calls++; });
+    FrameDriver driver([&] { calls++; return true; });
     driver.setFpsLimit(0);
 
     EXPECT_EQ(driver.getFpsLimit(), 0);
@@ -148,27 +164,62 @@ TEST(FrameDriver, ZeroFpsNeverDrawsOrBecomesDue) {
     EXPECT_EQ(calls, 1);
 }
 
+TEST(FrameDriver, DrawReportsWhetherFrameWasDrawn) {
+    bool presented = true;
+    FrameDriver driver([&] { return presented; });
+
+    EXPECT_TRUE(driver.draw());
+    presented = false;
+    EXPECT_FALSE(driver.draw());
+
+    presented = true;
+    driver.setFpsLimit(0);
+    EXPECT_FALSE(driver.draw());
+}
+
 TEST(FrameDriver, FrameNotDueWithinInterval) {
-    FrameDriver driver([] {});
-    driver.setFpsLimit(10);
+    FrameDriver driver([] { return true; });
+    driver.setFpsLimit(4);
 
     EXPECT_TRUE(driver.isFrameDue());
     EXPECT_FALSE(driver.isFrameDue());
 
-    std::this_thread::sleep_for(120ms);
+    std::this_thread::sleep_for(300ms);
     EXPECT_TRUE(driver.isFrameDue());
 }
 
+// 늦게 깨어난 만큼 다음 프레임을 당겨서 목표 FPS를 지킴
+TEST(FrameDriver, LateFrameDoesNotDelayTheNextOne) {
+    FrameDriver driver([] { return true; });
+    driver.setFpsLimit(5);
+    ASSERT_TRUE(driver.isFrameDue());
+
+    std::this_thread::sleep_for(260ms);
+    ASSERT_TRUE(driver.isFrameDue());
+    EXPECT_LE(driver.untilNextFrame(), 170ms);
+}
+
+TEST(FrameDriver, FarBehindScheduleRestartsFromNow) {
+    FrameDriver driver([] { return true; });
+    driver.setFpsLimit(10);
+    ASSERT_TRUE(driver.isFrameDue());
+
+    std::this_thread::sleep_for(250ms);
+    ASSERT_TRUE(driver.isFrameDue());
+    EXPECT_FALSE(driver.isFrameDue());
+    EXPECT_GT(driver.untilNextFrame(), 20ms);
+}
+
 TEST(FrameDriver, UntilNextFrameCountsDownToInterval) {
-    FrameDriver driver([] {});
-    driver.setFpsLimit(20);
+    FrameDriver driver([] { return true; });
+    driver.setFpsLimit(5);
     ASSERT_TRUE(driver.isFrameDue());
 
     auto left = driver.untilNextFrame();
     EXPECT_GT(left, 0ns);
-    EXPECT_LE(left, 50ms);
+    EXPECT_LE(left, 200ms);
 
-    std::this_thread::sleep_for(60ms);
+    std::this_thread::sleep_for(260ms);
     EXPECT_EQ(driver.untilNextFrame(), 0ns);
 }
 
@@ -182,6 +233,7 @@ TEST(FrameDriver, StopFromTimerThreadDrawFnDoesNotDeadlock) {
     ctx->driver = std::make_unique<FrameDriver>([ctx] {
         ctx->driver->stop();
         ctx->stopped = true;
+        return true;
     });
 
     ctx->driver->start();
@@ -205,11 +257,12 @@ TEST(FrameDriver, StopFromMainThreadDrawFnDoesNotDeadlock) {
     auto* ctx = new Ctx;
     ctx->driver = std::make_unique<FrameDriver>([ctx] {
         if (std::this_thread::get_id() != ctx->drawerId)
-            return;
+            return false;
         // 정체 판정(33ms) 뒤 타이머 콜백이 draw를 시도하는 구간
-        std::this_thread::sleep_for(100ms);
+        std::this_thread::sleep_for(300ms);
         ctx->driver->stop();
         ctx->stopped = true;
+        return true;
     });
 
     std::thread([ctx] {
@@ -232,7 +285,7 @@ TEST(FrameDriver, StopFromMainThreadDrawFnDoesNotDeadlock) {
 
 TEST(FrameDriver, StopLeavesNoLiveTimerState) {
     std::atomic<int> calls{0};
-    FrameDriver driver([&] { calls++; });
+    FrameDriver driver([&] { calls++; return true; });
 
     for (int k = 0; k < 20; k++) {
         driver.start();

@@ -36,6 +36,17 @@ export namespace graphic::device {
         const vk::raii::PhysicalDevice& physicalDevice,
         const vk::raii::SurfaceKHR& surface
     );
+
+    struct TimestampCaps {
+        bool supported = false;
+        double periodNs = 0;
+        uint32_t validBits = 0;
+    };
+    // 그래픽 큐 기준
+    TimestampCaps queryTimestampCaps(
+        const vk::raii::PhysicalDevice& physicalDevice,
+        const vk::raii::SurfaceKHR& surface
+    );
 }
 
 bool graphic::device::checkDeviceExtensionSupport(
@@ -242,4 +253,29 @@ std::tuple<vk::raii::Device, vk::raii::Queue, vk::raii::Queue> graphic::device::
         );
 
     return tup;
+}
+
+graphic::device::TimestampCaps graphic::device::queryTimestampCaps(
+    const vk::raii::PhysicalDevice& physicalDevice,
+    const vk::raii::SurfaceKHR& surface
+) {
+    graphic::QueueFamilyIndices indices =
+        graphic::findQueueFamilies(physicalDevice, surface);
+    vk::PhysicalDeviceLimits limits = physicalDevice.getProperties().limits;
+
+    TimestampCaps caps;
+    caps.periodNs = limits.timestampPeriod;
+    if (indices.graphicsFamily)
+        caps.validBits = physicalDevice.getQueueFamilyProperties()
+                             [*indices.graphicsFamily]
+                                 .timestampValidBits;
+    caps.supported = caps.validBits > 0 && caps.periodNs > 0;
+
+    Logger::Debugf(
+        "timestamps: validBits {}, period {} ns, computeAndGraphics {}",
+        caps.validBits,
+        caps.periodNs,
+        static_cast<bool>(limits.timestampComputeAndGraphics)
+    );
+    return caps;
 }

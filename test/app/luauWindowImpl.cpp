@@ -47,7 +47,7 @@ namespace {
     class LuauWindowImplTest : public ::testing::Test {
        protected:
         std::unique_ptr<Window> win;
-        FrameDriver frames{[] {}};
+        FrameDriver frames{[] { return true; }};
         input::handler inputs;
         RecordingBackend menus;
         std::unique_ptr<LuauWindowImpl> impl;
