@@ -92,6 +92,7 @@ void luau::run::runLuau(
         throw std::runtime_error("luau_load failed: " + loadErr);
 
     // pcall 대신 resume: yield 가능해야 함 (L은 코루틴)
+    ResumeSpan span(L, 0);
     int status = lua_resume(L, nullptr, 0);
     if (status != LUA_OK && status != LUA_YIELD) {
         const char* msg = lua_tostring(L, -1);
