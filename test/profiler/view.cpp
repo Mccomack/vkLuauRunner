@@ -475,17 +475,91 @@ TEST(ProfilerView, PausedViewStaysPutUntilSelectionLeavesRange) {
     EXPECT_DOUBLE_EQ(same.startNs, v.startNs);
     EXPECT_DOUBLE_EQ(same.endNs, v.endNs);
 
-    View before = followFrames(v, frames, 5, false);
+    View before = followFrames(v, frames, 5, false, true);
     EXPECT_DOUBLE_EQ(before.startNs, 4e6);
     EXPECT_DOUBLE_EQ(before.length(), v.length());
 
-    View after = followFrames(v, frames, 28, false);
+    View after = followFrames(v, frames, 28, false, true);
     EXPECT_DOUBLE_EQ(after.endNs, 28e6);
     EXPECT_DOUBLE_EQ(after.length(), v.length());
 
     // 끝 프레임이 부분만 걸쳐도 이동 없음
     View edge = followFrames({10.5e6, 18.5e6, false}, frames, 19, false);
     EXPECT_DOUBLE_EQ(edge.startNs, 10.5e6);
+}
+
+TEST(ProfilerView, PanBeyondSelectionIsNotPulledBack) {
+    auto frames = contiguous(40, 1'000'000);
+    Extent e = extentOf(frames);
+    View v = followFrames({}, frames, 10, false, true);
+    EXPECT_GE(v.endNs, 10e6);
+    v = pan(v, 3, e);
+    View panned = v;
+    for (int i = 0; i < 100; i++)
+        v = followFrames(v, frames, 10, false, false);
+    EXPECT_DOUBLE_EQ(v.startNs, panned.startNs);
+    EXPECT_GT(v.startNs, 11e6);
+
+    View earlier = pan(v, -1.5, e);
+    for (int i = 0; i < 100; i++)
+        earlier = followFrames(earlier, frames, 30, false, false);
+    EXPECT_LT(earlier.endNs, 30e6);
+}
+
+TEST(ProfilerView, NewSelectionScrollsIntoViewOnce) {
+    auto frames = contiguous(40, 1'000'000);
+    Extent e = extentOf(frames);
+    View v = fit(frames, 10);
+    v = followFrames(v, frames, 35, false, true);
+    EXPECT_DOUBLE_EQ(v.endNs, 35e6);
+    View panned = pan(v, -2, e);
+    View after = followFrames(panned, frames, 35, false, false);
+    EXPECT_DOUBLE_EQ(after.startNs, panned.startNs);
+}
+
+TEST(ProfilerView, LiveFollowStaysOffAfterUserPan) {
+    auto frames = contiguous(30, 1'000'000);
+    View v = followFrames({}, frames, 30, true);
+    EXPECT_TRUE(v.follow);
+    v = pan(v, 2, extentOf(frames));
+    EXPECT_FALSE(v.follow);
+    auto more = contiguous(60, 1'000'000);
+    View kept = v;
+    for (int i = 0; i < 10; i++)
+        kept = followFrames(kept, more, 60, true, true);
+    EXPECT_DOUBLE_EQ(kept.startNs, v.startNs);
+    EXPECT_FALSE(kept.follow);
+}
+
+TEST(ProfilerView, WheelPanSignPositiveMeansLaterTime) {
+    Extent e{0, 1000};
+    View v{400, 500, false};
+    EXPECT_GT(panTicks(v, wheelPanTicks(1, 0, false), e).startNs, v.startNs);
+    EXPECT_LT(panTicks(v, wheelPanTicks(-1, 0, false), e).startNs, v.startNs);
+    EXPECT_LT(panTicks(v, wheelPanTicks(0, 1, true), e).startNs, v.startNs);
+    EXPECT_GT(panTicks(v, wheelPanTicks(0, -1, true), e).startNs, v.startNs);
+    EXPECT_EQ(wheelPanTicks(0, 1, false), 0);
+}
+
+TEST(ProfilerView, PinchFactorIsClampedAndSafe) {
+    EXPECT_DOUBLE_EQ(pinchZoomFactor(1.02), 1.02);
+    EXPECT_DOUBLE_EQ(pinchZoomFactor(10), kMaxPinchFactor);
+    EXPECT_DOUBLE_EQ(pinchZoomFactor(0.01), kMinPinchFactor);
+    EXPECT_DOUBLE_EQ(pinchZoomFactor(0), 1);
+    EXPECT_DOUBLE_EQ(pinchZoomFactor(-1), 1);
+    EXPECT_DOUBLE_EQ(pinchZoomFactor(std::nan("")), 1);
+}
+
+TEST(ProfilerView, PinchKeepsAnchorTimeFixed) {
+    Extent e{0, 1e6};
+    View v{200e3, 600e3, false};
+    double anchor = 0.25;
+    double timeAt = v.startNs + anchor * v.length();
+    for (double scale : {1.05, 1.05, 0.9, 1.3}) {
+        v = zoomAbout(v, anchor, pinchZoomFactor(scale), e);
+        EXPECT_NEAR(v.startNs + anchor * v.length(), timeAt, 1e-3);
+    }
+    EXPECT_LT(v.length(), 400e3);
 }
 
 TEST(ProfilerView, VisibleFramesMatchBruteForceOnRandomInput) {

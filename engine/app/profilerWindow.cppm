@@ -43,6 +43,8 @@ export class ProfilerWindow {
     // 마지막 그리기의 기록 요약과 선택: 확대, 이동, 키 처리용
     std::vector<profiler::Summary> lastSummaries;
     std::optional<std::uint64_t> lastSelected;
+    // 구간을 선택에 맞춘 마지막 선택: 바뀔 때만 다시 맞춤
+    std::optional<std::uint64_t> followedSelection;
     bool dragging = false;
     std::chrono::steady_clock::time_point nextDraw{};
 
@@ -182,7 +184,16 @@ ProfilerWindow::~ProfilerWindow() {
 }
 
 bool ProfilerWindow::handleEvent(const SDL_Event& e) {
-    if (windowOf(e) != windowId)
+    SDL_WindowID target = windowOf(e);
+    // macOS는 핀치의 windowID를 0으로 보냄(SDL_cocoawindow.m magnifyWithEvent)
+    bool pinch = e.type == SDL_EVENT_PINCH_BEGIN ||
+                 e.type == SDL_EVENT_PINCH_UPDATE ||
+                 e.type == SDL_EVENT_PINCH_END;
+    if (pinch && target == 0) {
+        SDL_Window* focus = SDL_GetMouseFocus();
+        target = focus ? SDL_GetWindowID(focus) : 0;
+    }
+    if (target != windowId)
         return false;
 
     float density = window->cachedDensity();
@@ -230,14 +241,13 @@ bool ProfilerWindow::handleEvent(const SDL_Event& e) {
             handleWheel(e.wheel, density);
             break;
         case SDL_EVENT_PINCH_UPDATE:
-            // focus_x는 모바일에서만 유효: 커서 위치 사용
-            if (e.pinch.scale > 0)
-                zoomView(
-                    pointer && lastTimelineArea.contains(pointer->x, pointer->y)
-                        ? profiler::view::anchorAt(lastTimelineArea, pointer->x)
-                        : 0.5,
-                    e.pinch.scale
-                );
+            // scale은 직전 갱신 대비 비율. focus_x는 모바일에서만 유효
+            zoomView(
+                pointer && lastTimelineArea.contains(pointer->x, pointer->y)
+                    ? profiler::view::anchorAt(lastTimelineArea, pointer->x)
+                    : 0.5,
+                profiler::view::pinchZoomFactor(e.pinch.scale)
+            );
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
             if (e.button.button == SDL_BUTTON_LEFT) {
@@ -285,9 +295,9 @@ void ProfilerWindow::handleWheel(const SDL_MouseWheelEvent& w, float density) {
             );
         return;
     }
-    double horizontal = wx != 0 ? wx : (shift ? wy : 0);
+    double horizontal = profiler::view::wheelPanTicks(wx, wy, shift);
     if (horizontal != 0)
-        range = profiler::view::panTicks(range, -horizontal, extent());
+        range = profiler::view::panTicks(range, horizontal, extent());
     else if (wy != 0)
         zoomView(
             profiler::view::anchorAt(lastTimelineArea, px),
@@ -455,8 +465,14 @@ void ProfilerWindow::drawIfDue() {
     lastShown.clear();
     lastSelected = frame ? std::optional(frame->number) : std::nullopt;
     if (frame && !frames.empty()) {
+        bool selectionChanged = lastSelected != followedSelection;
+        followedSelection = lastSelected;
         range = view::followFrames(
-            range, frames, lastSelected, pause == profiler::PauseReason::None
+            range,
+            frames,
+            lastSelected,
+            pause == profiler::PauseReason::None,
+            selectionChanged
         );
         auto [first, last] =
             view::visibleFrames(frames, range.startNs, range.endNs, 1);

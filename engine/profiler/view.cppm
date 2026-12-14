@@ -95,13 +95,21 @@ export namespace profiler::view {
     constexpr double kTickPanFraction = 0.05;
     // ticks > 0이면 시간 증가 방향
     View panTicks(View v, double ticks, const Extent& extent);
+    // SDL 휠 x > 0은 오른쪽 스크롤 = 시간 증가. 수직 휠(Shift)은 반대
+    double wheelPanTicks(double x, double y, bool shift);
+    // 핀치 한 번의 변화량(직전 갱신 대비 비율)을 확대 배율로. 비정상 값은 1
+    constexpr double kMinPinchFactor = 0.5;
+    constexpr double kMaxPinchFactor = 2.0;
+    double pinchZoomFactor(double scale);
     // live && follow면 최신 프레임 기준 fit. 아니면 기록 범위로 자르고,
-    // live가 아닐 때만 선택 프레임이 구간에서 벗어나면 구간을 옮김
+    // live가 아니고 selectionChanged일 때만 선택 프레임이 구간에서
+    // 벗어나면 구간을 옮김: 사용자가 옮긴 구간을 매 그리기마다 되돌리지 않음
     View followFrames(
         View v,
         std::span<const Summary> frames,
         std::optional<std::uint64_t> selected,
-        bool live
+        bool live,
+        bool selectionChanged = false
     );
     double anchorAt(const Rect& area, float x);
 
@@ -373,11 +381,22 @@ profiler::view::View profiler::view::panTicks(
     return pan(v, ticks * kTickPanFraction, extent);
 }
 
+double profiler::view::wheelPanTicks(double x, double y, bool shift) {
+    return x != 0 ? x : (shift ? -y : 0);
+}
+
+double profiler::view::pinchZoomFactor(double scale) {
+    if (!std::isfinite(scale) || scale <= 0)
+        return 1;
+    return std::clamp(scale, kMinPinchFactor, kMaxPinchFactor);
+}
+
 profiler::view::View profiler::view::followFrames(
     View v,
     std::span<const Summary> frames,
     std::optional<std::uint64_t> selected,
-    bool live
+    bool live,
+    bool selectionChanged
 ) {
     if (frames.empty())
         return v;
@@ -386,7 +405,8 @@ profiler::view::View profiler::view::followFrames(
 
     Extent extent = extentOf(frames);
     v = placed(v, v.startNs, v.length(), extent);
-    const Summary* pick = selected && !live ? find(frames, *selected) : nullptr;
+    const Summary* pick =
+        selected && !live && selectionChanged ? find(frames, *selected) : nullptr;
     if (!pick)
         return v;
     auto start = static_cast<double>(pick->startNs);
