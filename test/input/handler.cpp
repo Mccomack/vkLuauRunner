@@ -84,6 +84,43 @@ TEST(InputHandler, PressAndReleaseInTheSameFrameReportsRelease) {
     EXPECT_FALSE(h.isKeyDown(keyboard::S));
 }
 
+TEST(InputHandler, WasPressedAndWasReleasedSeeATapWithinOneFrame) {
+    input::handler h;
+    h.beginFrame();
+    h.process(key(SDL_SCANCODE_S, true));
+    h.process(key(SDL_SCANCODE_S, false));
+    EXPECT_TRUE(h.wasPressed(keyboard::S));
+    EXPECT_TRUE(h.wasReleased(keyboard::S));
+
+    h.beginFrame();
+    EXPECT_FALSE(h.wasPressed(keyboard::S));
+    EXPECT_FALSE(h.wasReleased(keyboard::S));
+}
+
+TEST(InputHandler, WasPressedAndWasReleasedFollowFrames) {
+    input::handler h;
+    h.beginFrame();
+    h.process(key(SDL_SCANCODE_W, true));
+    EXPECT_TRUE(h.wasPressed(keyboard::W));
+    EXPECT_FALSE(h.wasReleased(keyboard::W));
+
+    h.beginFrame();
+    h.process(key(SDL_SCANCODE_W, true, true));
+    EXPECT_FALSE(h.wasPressed(keyboard::W));
+    EXPECT_FALSE(h.wasReleased(keyboard::W));
+
+    h.beginFrame();
+    h.process(key(SDL_SCANCODE_W, false));
+    h.process(key(SDL_SCANCODE_W, true));
+    EXPECT_TRUE(h.wasPressed(keyboard::W));
+    EXPECT_TRUE(h.wasReleased(keyboard::W));
+    EXPECT_EQ(h.getKeyStatus(keyboard::W), Status::ePress);
+
+    h.beginFrame();
+    h.process(key(SDL_SCANCODE_J, false));
+    EXPECT_FALSE(h.wasReleased(keyboard::J));
+}
+
 TEST(InputHandler, UnmappedKeysAreIgnored) {
     input::handler h;
     h.process(key(SDL_SCANCODE_UNKNOWN, true));

@@ -55,6 +55,10 @@ int vkCocoaPopUp(VkCocoaMenu menu, void* nsWindow, float x, float y);
 typedef void (*VkCocoaAboutFn)(void);
 void vkCocoaSetAbout(const char* title, VkCocoaAboutFn onClick);
 
+// 모든 앱 메뉴(SDL 기본 메뉴 포함)의 About 아래에 Profiler 항목. 누르면 onClick
+typedef void (*VkCocoaProfilerFn)(void);
+void vkCocoaSetProfiler(VkCocoaProfilerFn onClick);
+
 #ifdef __cplusplus
 }
 #endif

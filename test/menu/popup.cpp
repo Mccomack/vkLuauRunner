@@ -317,7 +317,7 @@ TEST_F(DrawnPopupTest, FocusLossCloses) {
     EXPECT_EQ(takeSignals(), (Signals{"closed"}));
 
     std::vector<DrawCommand> cmds;
-    backend.collectDraw(*win, cmds);
+    backend.collectDraw(*win, {640, 480, 1}, cmds);
     EXPECT_TRUE(cmds.empty());
 }
 
@@ -327,7 +327,7 @@ TEST_F(DrawnPopupTest, ShowingAgainClosesTheFirst) {
     EXPECT_EQ(takeSignals(), (Signals{"closed"}));
 
     std::vector<DrawCommand> cmds;
-    backend.collectDraw(*win, cmds);
+    backend.collectDraw(*win, {640, 480, 1}, cmds);
     ASSERT_GE(cmds.size(), 2u);
     EXPECT_EQ(cmds[1].rect.x, 300.0f);
 }
@@ -337,7 +337,7 @@ TEST_F(DrawnPopupTest, WorksOnAWindowWithoutAMenuBar) {
     EXPECT_EQ(backend.topInset(*win), 0.0f);
 
     std::vector<DrawCommand> cmds;
-    backend.collectDraw(*win, cmds);
+    backend.collectDraw(*win, {640, 480, 1}, cmds);
     EXPECT_FALSE(cmds.empty());
 
     SDL_Event wheel{};
@@ -354,7 +354,7 @@ TEST_F(DrawnPopupTest, OpenPopupBlocksBarShortcutsAndDrawsOverTheBar) {
     EXPECT_TRUE(takeSignals().empty());
 
     std::vector<DrawCommand> cmds;
-    backend.collectDraw(*win, cmds);
+    backend.collectDraw(*win, {640, 480, 1}, cmds);
     ASSERT_FALSE(cmds.empty());
     EXPECT_EQ(cmds.front().rect.w, 640.0f);
     EXPECT_EQ(cmds.back().kind, DrawCommand::Kind::Text);
@@ -380,7 +380,7 @@ TEST_F(DrawnPopupTest, WindowDestroyedDropsThePopup) {
     backend.windowDestroyed(*win);
 
     std::vector<DrawCommand> cmds;
-    backend.collectDraw(*win, cmds);
+    backend.collectDraw(*win, {640, 480, 1}, cmds);
     EXPECT_TRUE(cmds.empty());
     EXPECT_FALSE(button(true, ROW_X, COPY_Y));
     EXPECT_TRUE(takeSignals().empty());
@@ -398,8 +398,20 @@ TEST_F(DrawnPopupTest, PostClickIsAPlainClick) {
     ASSERT_EQ(SDL_PeepEvents(&e, 1, SDL_GETEVENT, menu::eventType(), menu::eventType()), 1);
     EXPECT_EQ(menu::signalOf(e), menu::Signal::Click);
     EXPECT_EQ(e.user.code, 3);
+    EXPECT_EQ(menu::generationOf(e), menu::generation());
     ASSERT_EQ(SDL_PeepEvents(&e, 1, SDL_GETEVENT, menu::eventType(), menu::eventType()), 1);
     EXPECT_EQ(menu::signalOf(e), menu::Signal::AboutClick);
+}
+
+TEST_F(DrawnPopupTest, PostCarriesTheGenerationAtPostTime) {
+    auto before = menu::generation();
+    menu::postClick(7, 1);
+    auto after = menu::nextGeneration();
+    EXPECT_EQ(after, before + 1);
+
+    SDL_Event e;
+    ASSERT_EQ(SDL_PeepEvents(&e, 1, SDL_GETEVENT, menu::eventType(), menu::eventType()), 1);
+    EXPECT_EQ(menu::generationOf(e), before);
 }
 
 TEST(MenuSignal, BackendsWithoutPopupsRefuse) {

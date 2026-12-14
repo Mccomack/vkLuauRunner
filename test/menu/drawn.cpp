@@ -125,13 +125,13 @@ TEST_F(DrawnBackendTest, UnboundKeysPassThrough) {
 
 TEST_F(DrawnBackendTest, CollectDrawGivesCommandsOnlyForWindowsWithMenus) {
     std::vector<menu::DrawCommand> cmds;
-    backend.collectDraw(*win, cmds);
+    backend.collectDraw(*win, {640, 480, 1}, cmds);
     ASSERT_FALSE(cmds.empty());
     EXPECT_EQ(cmds.front().rect.w, 640.0f);
 
     backend.clearMenu(*win);
     cmds.clear();
-    backend.collectDraw(*win, cmds);
+    backend.collectDraw(*win, {640, 480, 1}, cmds);
     EXPECT_TRUE(cmds.empty());
     EXPECT_FALSE(motion(300, 10));
 }
@@ -178,7 +178,7 @@ TEST_F(DrawnBackendTest, WindowWithoutAMenuIsLeftAlone) {
     EXPECT_EQ(backend.topInset(sdl), 0.0f);
 
     std::vector<menu::DrawCommand> cmds;
-    backend.collectDraw(sdl, cmds);
+    backend.collectDraw(sdl, {320, 240, 1}, cmds);
     EXPECT_TRUE(cmds.empty());
 
     SDL_Event e{};
@@ -195,7 +195,7 @@ TEST(DrawnBackendNoWindow, NativeBackendsIgnoreDrawHooks) {
     EXPECT_EQ(native.topInset(nullptr), 0.0f);
 
     std::vector<menu::DrawCommand> cmds;
-    native.collectDraw(nullptr, cmds);
+    native.collectDraw(nullptr, {}, cmds);
     EXPECT_TRUE(cmds.empty());
 
     SDL_Event e{};
@@ -208,7 +208,7 @@ TEST_F(DrawnBackendTest, WindowDestroyedDropsTheMenu) {
 
     EXPECT_EQ(backend.topInset(*win), 0.0f);
     std::vector<menu::DrawCommand> cmds;
-    backend.collectDraw(*win, cmds);
+    backend.collectDraw(*win, {640, 480, 1}, cmds);
     EXPECT_TRUE(cmds.empty());
     EXPECT_FALSE(motion(300, 10));
     EXPECT_FALSE(key(SDLK_O, SDL_SCANCODE_O, true, SDL_KMOD_LCTRL));

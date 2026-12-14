@@ -43,6 +43,41 @@ static VkAboutTarget* aboutTarget() {
     return target;
 }
 
+static VkCocoaProfilerFn gProfilerFn = nullptr;
+
+@interface VkProfilerTarget : NSObject
+- (void)profilerClicked:(id)sender;
+@end
+
+@implementation VkProfilerTarget
+- (void)profilerClicked:(id)sender {
+    (void)sender;
+    if (gProfilerFn)
+        gProfilerFn();
+}
+@end
+
+static VkProfilerTarget* profilerTarget() {
+    static VkProfilerTarget* target = [[VkProfilerTarget alloc] init];
+    return target;
+}
+
+// About 바로 아래. 이미 있으면 그대로
+static void addProfilerItem(NSMenu* appMenu) {
+    if (!gProfilerFn || !appMenu)
+        return;
+    for (NSMenuItem* item in appMenu.itemArray)
+        if (item.target == profilerTarget())
+            return;
+
+    NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:@"Profiler"
+                                                  action:@selector(profilerClicked:)
+                                           keyEquivalent:@""];
+    item.target = profilerTarget();
+    NSInteger at = appMenu.numberOfItems > 0 ? 1 : 0;
+    [appMenu insertItem:item atIndex:at];
+}
+
 static void adoptAboutItem(NSMenuItem* item) {
     if (!gAboutItems)
         gAboutItems = [NSMapTable weakToStrongObjectsMapTable];
@@ -70,7 +105,8 @@ static VkMenuHandle* handleOf(VkCocoaMenu menu) {
 }
 
 static NSString* str(const char* s) {
-    return s ? [NSString stringWithUTF8String:s] : @"";
+    NSString* out = s ? [NSString stringWithUTF8String:s] : nil;
+    return out ? out : @"";
 }
 
 static NSString* keyEquivalent(const char* key) {
@@ -136,6 +172,7 @@ static void addApplicationMenu(NSMenu* mainMenu) {
                            action:nil
                     keyEquivalent:@""];
     adoptAboutItem(about);
+    addProfilerItem(appMenu);
     [appMenu addItem:[NSMenuItem separatorItem]];
     [appMenu addItemWithTitle:[@"Hide " stringByAppendingString:appName]
                        action:@selector(hide:)
@@ -281,6 +318,14 @@ void vkCocoaSetAbout(const char* title, VkCocoaAboutFn onClick) {
     adoptDefaultAbout();
     for (NSMenuItem* item in [[gAboutItems keyEnumerator] allObjects])
         adoptAboutItem(item);
+}
+
+void vkCocoaSetProfiler(VkCocoaProfilerFn onClick) {
+    gProfilerFn = onClick;
+
+    if (!gDefaultMenu)
+        gDefaultMenu = [NSApp mainMenu];
+    addProfilerItem(gDefaultMenu.itemArray.firstObject.submenu);
 }
 
 }

@@ -148,6 +148,23 @@ TEST(TouchState, ForgetWindowDropsItsFingersOnly) {
     EXPECT_EQ(h.touches(2).size(), 1u);
 }
 
+TEST(TouchState, FingerFollowsWindowChangeWithoutDuplicating) {
+    input::handler h;
+    h.process(finger(SDL_EVENT_FINGER_DOWN, 1, 0.1f, 0.1f, 1, 1));
+    h.process(finger(SDL_EVENT_FINGER_DOWN, 2, 0.2f, 0.2f, 1, 1));
+    h.process(finger(SDL_EVENT_FINGER_MOTION, 1, 0.3f, 0.3f, 1, 2));
+
+    EXPECT_EQ(h.touches(1).size(), 1u);
+    ASSERT_EQ(h.touches(2).size(), 1u);
+    EXPECT_FLOAT_EQ(h.touches(2)[0].x, 0.3f);
+
+    h.process(finger(SDL_EVENT_FINGER_UP, 2, 0, 0, 0, 2));
+    h.process(finger(SDL_EVENT_FINGER_UP, 1, 0, 0, 0, 3));
+    EXPECT_TRUE(h.touches(1).empty());
+    EXPECT_TRUE(h.touches(2).empty());
+    EXPECT_TRUE(h.touches(3).empty());
+}
+
 TEST(TouchState, UpForUnknownFingerIsHarmless) {
     input::handler h;
     h.process(finger(SDL_EVENT_FINGER_UP, 9, 0, 0, 0));

@@ -61,6 +61,9 @@ class input::handler {
     // 프레임에 뗌, eNone: 떼어 있음
     Status getKeyStatus(keyboard key) const;
     bool isKeyDown(keyboard key) const;
+    // 같은 프레임에 눌렀다 떼면 둘 다 true
+    bool wasPressed(keyboard key) const;
+    bool wasReleased(keyboard key) const;
 
     // 포커스 창이 없으면 0
     SDL_WindowID focusedWindow() const { return keyboardFocus; }
@@ -117,10 +120,21 @@ void handler::onFinger(const SDL_Event& e) {
     if (!isWindowTouch(f))
         return;
 
-    std::vector<touchPoint>& list = fingers[f.windowID];
-    auto it = std::ranges::find_if(list, [&](const touchPoint& t) {
+    auto same = [&](const touchPoint& t) {
         return t.device == f.touchID && t.finger == f.fingerID;
-    });
+    };
+
+    // 터치 중 포커스가 바뀌면 같은 손가락이 다른 창 id로 옴
+    for (auto w = fingers.begin(); w != fingers.end();) {
+        if (w->first != f.windowID && std::erase_if(w->second, same) &&
+            w->second.empty())
+            w = fingers.erase(w);
+        else
+            ++w;
+    }
+
+    std::vector<touchPoint>& list = fingers[f.windowID];
+    auto it = std::ranges::find_if(list, same);
 
     if (e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED) {
         if (it != list.end())
@@ -234,6 +248,14 @@ input::Status handler::getKeyStatus(keyboard key) const {
 
 bool handler::isKeyDown(keyboard key) const {
     return down[static_cast<size_t>(key)];
+}
+
+bool handler::wasPressed(keyboard key) const {
+    return pressedNow[static_cast<size_t>(key)];
+}
+
+bool handler::wasReleased(keyboard key) const {
+    return releasedNow[static_cast<size_t>(key)];
 }
 
 bool handler::isMouseDown(SDL_WindowID window, mouseButton button) const {

@@ -68,7 +68,7 @@ namespace {
     class LuauWindowImplMenuExtTest : public ::testing::Test {
        protected:
         std::unique_ptr<Window> win;
-        FrameDriver frames{[] {}};
+        FrameDriver frames{[] { return true; }};
         input::handler inputs;
         RecordingBackend menus;
         std::unique_ptr<LuauWindowImpl> impl;
@@ -190,4 +190,49 @@ TEST_F(LuauWindowImplMenuExtTest, DetachedWindowRefusesPopupsAndForgetsTheLast) 
     impl->detach();
     EXPECT_FALSE(impl->onContextMenuClick(1));
     EXPECT_THROW(impl->showContextMenu(contextMenu(), 0, 0), std::runtime_error);
+}
+
+TEST_F(LuauWindowImplMenuExtTest, ClicksQueuedBeforeAMenuSwapAreDropped) {
+    impl->setMenu(radioMenu());
+    auto before = menu::generation();
+    impl->setMenu(radioMenu());
+
+    EXPECT_FALSE(impl->onMenuClick(3, before));
+    EXPECT_FALSE(impl->menuItem("large")->checked);
+
+    auto click = impl->onMenuClick(3, menu::generation());
+    ASSERT_TRUE(click);
+    EXPECT_EQ(click->id, "large");
+}
+
+TEST_F(LuauWindowImplMenuExtTest, ContextClicksFromAnOlderPopupAreDropped) {
+    impl->showContextMenu(contextMenu(), 0, 0);
+    auto before = menu::generation();
+
+    menu::Item root{.kind = menu::Kind::Submenu, .title = "Context"};
+    root.children = {menu::Item{.kind = menu::Kind::Item, .id = "other", .title = "Other"}};
+    impl->showContextMenu(menu::Menu{{root}}, 0, 0);
+
+    EXPECT_FALSE(impl->onContextMenuClick(1, before));
+    auto click = impl->onContextMenuClick(1);
+    ASSERT_TRUE(click);
+    EXPECT_EQ(click->id, "other");
+}
+
+TEST_F(LuauWindowImplMenuExtTest, SetMenuItemRejectsTitlesThatAreNotUtf8) {
+    impl->setMenu(radioMenu());
+    menus.calls.clear();
+
+    EXPECT_THROW(
+        impl->updateMenuItem("small", std::string("\xc3"), std::nullopt, std::nullopt),
+        std::invalid_argument
+    );
+    EXPECT_THROW(
+        impl->updateMenuItem(
+            "small", std::string("a\0b", 3), std::nullopt, std::nullopt
+        ),
+        std::invalid_argument
+    );
+    EXPECT_EQ(impl->menuItem("small")->title, "small");
+    EXPECT_TRUE(menus.calls.empty());
 }

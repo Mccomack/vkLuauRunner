@@ -45,6 +45,10 @@ export class CocoaMenuBackend : public menu::Backend {
         menu::post(menu::Signal::AboutClick, 0);
     }
 
+    static void onProfilerClick() {
+        menu::post(menu::Signal::ProfilerClick, 0);
+    }
+
     void dropPopup(SDL_Window* window) {
         auto it = popups.find(window);
         if (it == popups.end())
@@ -223,6 +227,11 @@ export class CocoaMenuBackend : public menu::Backend {
         vkCocoaSetAbout(
             title ? title->c_str() : nullptr, &CocoaMenuBackend::onAboutClick
         );
+        return true;
+    }
+
+    bool addProfilerItem() override {
+        vkCocoaSetProfiler(&CocoaMenuBackend::onProfilerClick);
         return true;
     }
 };

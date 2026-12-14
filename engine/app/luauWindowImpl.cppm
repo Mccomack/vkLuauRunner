@@ -19,6 +19,9 @@ export class LuauWindowImpl : public luau::object::LuauWindow {
     std::optional<menu::Menu> menu_;
     // 마지막으로 띄운 컨텍스트 메뉴. 닫힌 뒤에도 늦게 온 클릭을 풀려고 남김
     std::optional<menu::Menu> context_;
+    // 이보다 앞선 세대의 클릭은 교체 전 메뉴의 것
+    std::uintptr_t menuGeneration = 0;
+    std::uintptr_t contextGeneration = 0;
 
     Window& live() const {
         if (!target)
@@ -78,16 +81,22 @@ export class LuauWindowImpl : public luau::object::LuauWindow {
 
    public:
     // 체크 항목은 상태를 뒤집고 라디오는 그룹에서 하나만 남겨 백엔드에 반영.
-    // 모르는 태그와 비활성 항목은 nullopt: 비활성화 직전에 큐에 들어온 클릭이
-    // 늦게 도착할 수 있음
-    std::optional<MenuClick> onMenuClick(int tag) {
-        if (!menu_ || !target)
+    // 모르는 태그, 비활성 항목, 메뉴 교체 전 세대(menu::generationOf)는
+    // nullopt: 교체나 비활성화 직전에 큐에 들어온 클릭이 늦게 도착할 수 있음
+    std::optional<MenuClick> onMenuClick(
+        int tag,
+        std::uintptr_t generation = menu::generation()
+    ) {
+        if (!menu_ || !target || generation < menuGeneration)
             return std::nullopt;
         return click(*menu_, tag, true);
     }
 
-    std::optional<MenuClick> onContextMenuClick(int tag) {
-        if (!context_ || !target)
+    std::optional<MenuClick> onContextMenuClick(
+        int tag,
+        std::uintptr_t generation = menu::generation()
+    ) {
+        if (!context_ || !target || generation < contextGeneration)
             return std::nullopt;
         return click(*context_, tag, false);
     }
@@ -96,6 +105,7 @@ export class LuauWindowImpl : public luau::object::LuauWindow {
         Window& window = live();
         // 네이티브 팝업은 닫힐 때까지 돌아오지 않고 그동안 클릭이 큐에 들어감
         context_ = menu;
+        contextGeneration = menu::nextGeneration();
         try {
             menus.showContextMenu(window, *context_, x, y);
         } catch (...) {
@@ -197,6 +207,7 @@ export class LuauWindowImpl : public luau::object::LuauWindow {
     void setMenu(const menu::Menu& menu) override {
         menus.setMenu(live(), menu);
         menu_ = menu;
+        menuGeneration = menu::nextGeneration();
     }
 
     void clearMenu() override {
@@ -226,9 +237,10 @@ export class LuauWindowImpl : public luau::object::LuauWindow {
             );
         if (title && title->empty())
             throw std::invalid_argument("a menu item needs a Title");
-
-        if (title)
+        if (title) {
+            menu::requireValidTitle(*title);
             item->title = *title;
+        }
         if (enabled)
             item->enabled = *enabled;
         Window& window = live();

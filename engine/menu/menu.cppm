@@ -23,12 +23,20 @@ export namespace menu {
         // 고르지 않고 닫아도 옴. ContextClick보다 나중
         ContextClosed,
         // macOS 앱 메뉴의 About. 창 id는 0
-        AboutClick
+        AboutClick,
+        // macOS 앱 메뉴의 Profiler. 창 id는 0
+        ProfilerClick
     };
 
-    // 어느 스레드에서든 호출 가능
+    // 어느 스레드에서든 호출 가능. user.data2는 그때의 generation()
     void post(Signal signal, SDL_WindowID window, int tag = 0);
     Signal signalOf(const SDL_Event& e);
+
+    // 메뉴 교체 세대: 교체 전 클릭을 새 메뉴로 풀지 않기 위함
+    std::uintptr_t generation();
+    // 메인 스레드 전용
+    std::uintptr_t nextGeneration();
+    std::uintptr_t generationOf(const SDL_Event& e);
 
     enum class BackendKind {
         // 메뉴를 지원하지 않음
@@ -37,6 +45,13 @@ export namespace menu {
         Native,
         // 창 안에 직접 그림
         Virtual
+    };
+
+    // 창 논리 크기와 픽셀 밀도. 그리는 스레드는 SDL을 조회할 수 없어서 넘겨받음
+    struct Viewport {
+        float width = 0.0f;
+        float height = 0.0f;
+        float density = 1.0f;
     };
 
     // 창별 메뉴 구현. 메인 스레드에서만 호출. OS별 구현은 platform/
@@ -76,17 +91,24 @@ export namespace menu {
             return false;
         }
 
+        // 앱 메뉴에 Profiler 항목을 붙임. 누르면 ProfilerClick. 앱 메뉴가
+        // 없는 OS는 false
+        virtual bool addProfilerItem() { return false; }
+
         // 아래 셋은 창 안에 직접 그리는 백엔드만 구현. 네이티브는 비워 둠
 
         // 글자 폭 측정기. 창이 생기기 전에도 불릴 수 있어서 호출 시점에 측정
         virtual void setTextMeasure(Measure measure) { (void)measure; }
 
-        // 창 맨 위에 덮어 그릴 도형(창 논리 좌표). 어느 스레드에서든 호출됨
+        // 창 맨 위에 덮어 그릴 도형(창 논리 좌표). 어느 스레드에서든 호출됨.
+        // window는 키로만 씀
         virtual void collectDraw(
             SDL_Window* window,
+            const Viewport& view,
             std::vector<DrawCommand>& out
         ) {
             (void)window;
+            (void)view;
             (void)out;
         }
 
@@ -126,6 +148,7 @@ export namespace menu {
         void setTextMeasure(Measure measure) override;
         void collectDraw(
             SDL_Window* window,
+            const Viewport& view,
             std::vector<DrawCommand>& out
         ) override;
         bool handleEvent(const SDL_Event& e) override;
@@ -157,7 +180,7 @@ export namespace menu {
         };
 
         Entry* entryFor(SDL_WindowID id, SDL_Window** window = nullptr);
-        Measure measureFor(SDL_Window* window);
+        Measure measureFor(float density);
         void post(Entry& entry, const Result& result);
         bool handlePopup(SDL_Window* window, Popup& popup, const SDL_Event& e);
 
@@ -197,17 +220,34 @@ void menu::postClick(SDL_WindowID window, int tag) {
     post(Signal::Click, window, tag);
 }
 
+namespace {
+    std::atomic<std::uintptr_t> currentGeneration{0};
+}
+
 void menu::post(Signal signal, SDL_WindowID window, int tag) {
     SDL_Event e{};
     e.type = eventType();
     e.user.windowID = window;
     e.user.code = tag;
     e.user.data1 = reinterpret_cast<void*>(static_cast<std::intptr_t>(signal));
+    e.user.data2 = reinterpret_cast<void*>(generation());
     SDL_PushEvent(&e);
 }
 
 menu::Signal menu::signalOf(const SDL_Event& e) {
     return static_cast<Signal>(reinterpret_cast<std::intptr_t>(e.user.data1));
+}
+
+std::uintptr_t menu::generation() {
+    return currentGeneration.load();
+}
+
+std::uintptr_t menu::nextGeneration() {
+    return ++currentGeneration;
+}
+
+std::uintptr_t menu::generationOf(const SDL_Event& e) {
+    return reinterpret_cast<std::uintptr_t>(e.user.data2);
 }
 
 void menu::Backend::showContextMenu(SDL_Window*, const Menu&, float, float) {
@@ -294,8 +334,8 @@ menu::DrawnBackend::Entry* menu::DrawnBackend::entryFor(
 }
 
 // 밀도(HiDPI)를 곱한 픽셀 크기로 측정해서 논리 폭으로 되돌림
-menu::Measure menu::DrawnBackend::measureFor(SDL_Window* window) {
-    float density = std::max(SDL_GetWindowPixelDensity(window), 0.01f);
+menu::Measure menu::DrawnBackend::measureFor(float density) {
+    density = std::max(density, 0.01f);
 
     return [this, density](std::string_view text, float size) {
         if (!rawMeasure)
@@ -314,6 +354,7 @@ menu::Measure menu::DrawnBackend::measureFor(SDL_Window* window) {
 
 void menu::DrawnBackend::collectDraw(
     SDL_Window* window,
+    const Viewport& view,
     std::vector<DrawCommand>& out
 ) {
     std::scoped_lock lock(mutex);
@@ -323,17 +364,11 @@ void menu::DrawnBackend::collectDraw(
     if (it == entries.end() && popup == popups.end())
         return;
 
-    int w = 0;
-    int h = 0;
-    SDL_GetWindowSize(window, &w, &h);
     if (it != entries.end())
-        it->second->bar.draw(out, static_cast<float>(w), measureFor(window));
+        it->second->bar.draw(out, view.width, measureFor(view.density));
     if (popup != popups.end())
         popup->second->bar.draw(
-            out,
-            static_cast<float>(w),
-            measureFor(window),
-            static_cast<float>(h)
+            out, view.width, measureFor(view.density), view.height
         );
 }
 
@@ -401,7 +436,7 @@ bool menu::DrawnBackend::handleEvent(const SDL_Event& e) {
     int h = 0;
     SDL_GetWindowSize(window, &w, &h);
     float width = static_cast<float>(w);
-    Measure measure = measureFor(window);
+    Measure measure = measureFor(SDL_GetWindowPixelDensity(window));
     Bar& bar = entry->bar;
 
     switch (e.type) {
@@ -451,7 +486,7 @@ bool menu::DrawnBackend::handlePopup(
     SDL_GetWindowSize(window, &w, &h);
     float width = static_cast<float>(w);
     float height = static_cast<float>(h);
-    Measure measure = measureFor(window);
+    Measure measure = measureFor(SDL_GetWindowPixelDensity(window));
     Bar& bar = popup.bar;
     Swallowed& swallowed = popupSwallowed[popup.id];
 
