@@ -2,6 +2,7 @@ module;
 #include <nlohmann/json.hpp>
 
 export module Config;
+import logger;
 import osinfo;
 
 import std;
@@ -10,11 +11,6 @@ namespace fs = std::filesystem;
 
 export class Config {
     Config();
-    Config(fs::path Path);
-    ~Config();
-
-    Config(const Config&) = delete;
-    Config& operator=(const Config&) = delete;
 
     bool loaded;
     const fs::path path;
@@ -22,6 +18,12 @@ export class Config {
     nlohmann::json j;
 
    public:
+    explicit Config(fs::path Path);
+    ~Config();
+
+    Config(const Config&) = delete;
+    Config& operator=(const Config&) = delete;
+
     static Config& getInstance();
 
     bool New();
@@ -42,7 +44,14 @@ export class Config {
             return defaultValue;
         }
 
-        return j[index].get<configType>();
+        try {
+            return j[index].get<configType>();
+        } catch (const nlohmann::json::exception& e) {
+            Logger::Log(
+                std::format("config key '{}': {}", index, e.what()), "Warn"
+            );
+            return defaultValue;
+        }
     }
 
     template <typename configType>
@@ -110,11 +119,24 @@ bool Config::Load() {
         return false;
     }
 
+    auto parsed = nlohmann::json::parse(file, nullptr, false);
+    if (parsed.is_discarded() || !parsed.is_object()) {
+        Logger::Log(
+            std::format(
+                "Invalid config {}, using defaults", fs::absolute(path).string()
+            ),
+            "Error"
+        );
+
+        // 깨진 파일을 종료 시 덮어쓰지 않도록 저장 끔
+        loaded = false;
+        j = nlohmann::json::object();
+        return false;
+    }
+
     loaded = true;
+    j = std::move(parsed);
 
-    file >> j;
-
-    file.close();
     return true;
 }
 
