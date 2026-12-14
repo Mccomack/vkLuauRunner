@@ -3,6 +3,20 @@ module;
 #include <cstdlib>
 #include <cstring>
 
+namespace {
+    // stb의 zlib 해제 버퍼가 상한 없이 두 배씩 커지는 것 방지
+    thread_local std::size_t gReallocCap = 0;
+
+    void* cappedRealloc(void* p, std::size_t size) {
+        if (gReallocCap != 0 && size > gReallocCap)
+            return nullptr;
+        return std::realloc(p, size);
+    }
+}
+
+#define STBI_MALLOC(size) std::malloc(size)
+#define STBI_FREE(p) std::free(p)
+#define STBI_REALLOC_SIZED(p, oldSize, newSize) cappedRealloc(p, newSize)
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_STATIC
 #define STBI_ONLY_PNG
@@ -46,7 +60,12 @@ png::Image png::decode(std::string_view bytes, int maxSide) {
             "PNG image is {}x{}; at most {}x{} is allowed", w, h, maxSide, maxSide
         ));
 
+    // 16비트 RGBA, 줄마다 필터 바이트, 두 배 확장 여유
+    const std::size_t rows = static_cast<std::size_t>(h);
+    const std::size_t raw = static_cast<std::size_t>(w) * rows * 8 + rows * 8;
+    gReallocCap = raw * 4 + bytes.size() * 2 + 65536;
     stbi_uc* pixels = stbi_load_from_memory(data, len, &w, &h, &channels, 4);
+    gReallocCap = 0;
     if (!pixels)
         throw std::invalid_argument(
             std::format("cannot decode PNG image: {}", stbi_failure_reason())

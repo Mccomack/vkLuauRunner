@@ -12,7 +12,9 @@ class Signal {
     struct State {
         struct Slot {
             Id id;
-            Callback fn;  // 비어 있으면 삭제 예약된 슬롯
+            Callback fn;
+            // fire 중 해제: 실행 중일 수 있는 fn은 compact까지 유지
+            bool removed = false;
         };
 
         // fire 중 push_back 해도 실행 중인 요소의 참조 유지. deque는 첫
@@ -28,7 +30,7 @@ class Signal {
                 return;
 
             if (firing > 0) {
-                it->fn = nullptr;  // 지연 삭제
+                it->removed = true;
                 dirty = true;
             } else {
                 slots.erase(it);
@@ -37,7 +39,7 @@ class Signal {
 
         void compact() {
             if (firing == 0 && dirty) {
-                std::erase_if(slots, [](const Slot& s) { return !s.fn; });
+                std::erase_if(slots, [](const Slot& s) { return s.removed; });
                 dirty = false;
             }
         }
@@ -108,7 +110,7 @@ class Signal {
 
         auto it = s->slots.begin();
         for (std::size_t i = 0; i < count; ++i, ++it) {
-            if (it->fn)  // 중간에 disconnect된 슬롯은 건너뜀
+            if (!it->removed && it->fn)
                 it->fn(args...);
         }
     }

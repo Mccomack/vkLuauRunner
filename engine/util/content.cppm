@@ -177,8 +177,9 @@ void content::init(int argc, char** argv) {
     if (const char* env = std::getenv(kEnvName))
         s.env = fs::path(env);
 
+    // SDL은 항상 UTF-8: char 경로는 Windows에서 ANSI로 해석
     if (const char* base = SDL_GetBasePath())
-        s.bundled = fs::path(base);
+        s.bundled = fs::path(reinterpret_cast<const char8_t*>(base));
 
     s.fallback = os::appPath;
 

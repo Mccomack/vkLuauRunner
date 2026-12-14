@@ -33,60 +33,45 @@ export namespace os {
 
     inline std::string_view name = OSname[os];
 
+    // 정적 초기화 중이라 예외 금지: main 전에 terminate
     inline fs::path appPath = []() -> fs::path {
+        std::error_code ec;
+        fs::path cwd = fs::current_path(ec);
 #ifndef NDEBUG
-        return fs::current_path();
+        return cwd;
 #endif
 
-        std::string tmp;
+        auto env = [](const char* key) -> std::string {
+            const char* v = std::getenv(key);
+            return v ? v : "";
+        };
 
-        fs::path path;
-
+        fs::path base;
+        fs::path sub;
         switch (os) {
-            case Windows: {
-                const char* appdata = std::getenv("LOCALAPPDATA");
-                path = fs::path(
-                    std::format("{}\\{}\\", std::string(appdata), project::name)
-                );
+            case Windows:
+                base = env("LOCALAPPDATA");
                 break;
-            }
-            case Linux: {
-                const char* xdg = std::getenv("XDG_DATA_HOME");
-                if (xdg) {
-                    path = fs::path(
-                        std::format("{}/{}/", std::string(xdg), project::name)
-                    );
-                } else {
-                    const char* home = std::getenv("HOME");
-                    path = fs::path(
-                        std::format(
-                            "{}/.local/share/{}/",
-                            std::string(home),
-                            project::name
-                        )
-                    );
-                };
+            case Linux:
+                base = env("XDG_DATA_HOME");
+                if (base.empty()) {
+                    base = env("HOME");
+                    sub = ".local/share";
+                }
                 break;
-            }
-            case macOS: {
-                const char* home = std::getenv("HOME");
-                path = fs::path(
-                    std::format(
-                        "{}/Library/Application Support/{}/",
-                        std::string(home),
-                        project::name
-                    )
-                );
+            case macOS:
+                base = env("HOME");
+                sub = "Library/Application Support";
                 break;
-            }
             default:
                 return fs::path("/");
         }
 
-        if (!fs::exists(path) || !fs::is_directory(path)) {
-            fs::create_directory(path);
-        }
+        if (base.empty())
+            return cwd;
 
+        fs::path path = base / sub / project::name / "";
+        fs::create_directories(path, ec);
         return path;
     }();
 }

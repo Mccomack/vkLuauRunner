@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 import signal;
+import std;
 
 TEST(Signal, Logic) {
     Signal<int> sig;
@@ -37,4 +38,31 @@ TEST(Signal, Disconnect) {
 
     EXPECT_EQ(didFired, 1);
     EXPECT_EQ(didFired1, 2);
+}
+
+TEST(Signal, SelfDisconnectKeepsCallbackAliveUntilReturn) {
+    Signal<> sig;
+    bool destroyed = false;
+    bool destroyedDuringCall = true;
+    int calls = 0;
+
+    Signal<>::Connection conn;
+    {
+        std::shared_ptr<int> token(new int(0), [&](int* p) {
+            destroyed = true;
+            delete p;
+        });
+        conn = sig.connect([&, token] {
+            calls++;
+            conn.disconnect();
+            destroyedDuringCall = destroyed;
+        });
+    }
+
+    sig.fire();
+    sig.fire();
+
+    EXPECT_EQ(calls, 1);
+    EXPECT_FALSE(destroyedDuringCall);
+    EXPECT_TRUE(destroyed);
 }

@@ -45,6 +45,32 @@ export class Logger {
 
     enum class Level { Trace, Debug, Error };
 
+    static constexpr std::size_t kMaxMessage = 64 * 1024;
+    static constexpr std::uintmax_t kMaxFileBytes = 64ull * 1024 * 1024;
+    static constexpr std::string_view kForgedLinePrefix = "| ";
+
+    // 잠금은 호출자 몫
+    class CappedFile {
+        std::ostream& out;
+        std::uintmax_t limit;
+        std::uintmax_t written;
+        bool full = false;
+
+       public:
+        CappedFile(
+            std::ostream& out_,
+            std::uintmax_t limit_,
+            std::uintmax_t written_ = 0
+        )
+            : out(out_),
+              limit(limit_),
+              written(written_) {}
+
+        // 이번 호출로 한도에 닿았으면 파일에 쓴 안내 줄, 아니면 빈 문자열
+        std::string write(std::string_view log);
+        bool isFull() const { return full; }
+    };
+
     static std::string shortPath(const char* file);
     static std::string format(
         std::string_view log,
@@ -192,6 +218,21 @@ std::string Logger::shortPath(const char* file) {
     return path;
 }
 
+namespace {
+    // 날짜와 T까지만 봄: 마이크로초를 뺀 흉내도 막음
+    bool looksLikeHeader(std::string_view line) {
+        constexpr std::string_view shape = "dddd-dd-ddT";
+        if (line.size() < shape.size())
+            return false;
+        for (std::size_t i = 0; i < shape.size(); ++i) {
+            bool digit = line[i] >= '0' && line[i] <= '9';
+            if (shape[i] == 'd' ? !digit : line[i] != shape[i])
+                return false;
+        }
+        return true;
+    }
+}
+
 std::string Logger::format(
     std::string_view log,
     std::optional<std::string_view> logLevel,
@@ -200,19 +241,67 @@ std::string Logger::format(
     std::string LogLevel =
         logLevel.has_value() ? std::format(" {}", *logLevel) : "";
 
+    std::size_t cut = std::min(log.size(), kMaxMessage);
+    // UTF-8 글자 중간에서 자르지 않음
+    while (cut < log.size() && cut > 0 &&
+           (static_cast<unsigned char>(log[cut]) & 0xC0) == 0x80)
+        cut--;
+
+    std::string body;
+    body.reserve(cut);
+    for (std::size_t i = 0; i < cut; ++i) {
+        body += log[i];
+        bool lineStart = log[i] == '\n' || log[i] == '\r';
+        if (lineStart && looksLikeHeader(log.substr(i + 1, cut - i - 1)))
+            body += kForgedLinePrefix;
+    }
+    if (cut < log.size())
+        body += std::format(" ...({} bytes truncated)", log.size() - cut);
+
     return std::format(
         "{}{} [{}:{}]: {}\n",
         getCurrentTime(),
         LogLevel,
         shortPath(loc.file_name()),
         loc.line(),
-        log
+        body
     );
 }
 
+std::string Logger::CappedFile::write(std::string_view log) {
+    if (full)
+        return {};
+
+    if (written + log.size() > limit) {
+        full = true;
+        std::string notice = Logger::format(
+            std::format(
+                "log file reached {} bytes; further logs go to stdout only",
+                limit
+            ),
+            "Warn",
+            std::source_location::current()
+        );
+        out << notice;
+        out.flush();
+        return notice;
+    }
+
+    out << log;
+    out.flush();
+    written += log.size();
+    return {};
+}
+
 void Logger::write(std::string_view log) {
-    getFile() << log;
-    getFile().flush();
+    static CappedFile file = [] {
+        std::error_code ec;
+        auto size = fs::file_size(getPath() / getFileName(), ec);
+        return CappedFile(getFile(), kMaxFileBytes, ec ? 0 : size);
+    }();
+
+    if (std::string notice = file.write(log); !notice.empty())
+        std::cout << notice;
 }
 
 std::mutex& Logger::getMutex() {

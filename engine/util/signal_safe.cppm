@@ -9,11 +9,11 @@ class SafeSignal {
     using Id = std::uint64_t;
 
    private:
+    // 끊긴 뒤에도 실행 중인 fire가 쥔 동안 유지. 마지막 해제 스레드에서 소멸
     struct Slot {
         Id id;
         Callback fn;
         std::atomic<bool> alive{true};
-        std::recursive_mutex callMutex;  // 콜백 실행 중에 잡고 있음
 
         Slot(Id id_, Callback fn_)
             : id(id_),
@@ -22,6 +22,7 @@ class SafeSignal {
 
     using SlotList = std::vector<std::shared_ptr<Slot>>;
 
+    // mutex는 목록 교체에만. 콜백 실행 중에는 잡지 않음
     struct State {
         mutable std::mutex mutex;
         std::shared_ptr<const SlotList> slots =
@@ -41,10 +42,8 @@ class SafeSignal {
             return id;
         }
 
-        // 제거된 슬롯을 반환해서 호출자가 실행 중인 콜백을 기다릴 수 있게 함
-        std::shared_ptr<Slot> remove(Id id) {
+        void remove(Id id) {
             std::shared_ptr<const SlotList> old;
-            std::shared_ptr<Slot> removed;
             {
                 std::lock_guard lock(mutex);
 
@@ -52,10 +51,9 @@ class SafeSignal {
                     return s->id;
                 });
                 if (it == slots->end())
-                    return nullptr;
+                    return;
 
-                removed = *it;
-                removed->alive.store(false, std::memory_order_release);
+                (*it)->alive.store(false, std::memory_order_release);
 
                 auto next = std::make_shared<SlotList>();
                 next->reserve(slots->size() - 1);
@@ -65,7 +63,6 @@ class SafeSignal {
 
                 old = std::exchange(slots, std::move(next));
             }
-            return removed;
         }
 
         std::shared_ptr<const SlotList> snapshot() const {
@@ -103,15 +100,10 @@ class SafeSignal {
 
         ~Connection() { disconnect(); }
 
+        // 기다리지 않음: 다른 스레드에서 이미 시작된 호출은 계속될 수 있음
         void disconnect() {
-            if (auto s = state.lock()) {
-                if (auto slot = s->remove(id)) {
-                    // 다른 스레드에서 실행 중인 콜백이 끝날 때까지 대기.
-                    // 같은 스레드(콜백 안에서 자기 자신/재진입)라면 recursive라
-                    // 통과.
-                    std::lock_guard wait(slot->callMutex);
-                }
-            }
+            if (auto s = state.lock())
+                s->remove(id);
             state.reset();
         }
     };
@@ -122,18 +114,26 @@ class SafeSignal {
     SafeSignal(SafeSignal&&) = delete;
     SafeSignal& operator=(SafeSignal&&) = delete;
 
+    // 콜백은 여러 스레드에서 동시에, 끊긴 직후에도 불릴 수 있음
     [[nodiscard]] Connection connect(Callback callback) {
         return Connection(state, state->add(std::move(callback)));
     }
 
+    // owner가 살아 있을 때만 호출. 호출 동안 owner를 잡아 둠
+    template <typename T, typename F>
+    [[nodiscard]] Connection connect(std::weak_ptr<T> owner, F fn) {
+        return connect(
+            [owner = std::move(owner), fn = std::move(fn)](Args... args) {
+                if (auto self = owner.lock())
+                    std::invoke(fn, *self, std::forward<Args>(args)...);
+            }
+        );
+    }
+
     void fire(Args... args) const {
         auto list = state->snapshot();
-        for (const auto& slot : *list) {
-            std::lock_guard call(slot->callMutex);
-            if (slot->alive.load(
-                    std::memory_order_acquire
-                ))  // 락 잡은 뒤에 확인
+        for (const auto& slot : *list)
+            if (slot->alive.load(std::memory_order_acquire))
                 slot->fn(args...);
-        }
     }
 };

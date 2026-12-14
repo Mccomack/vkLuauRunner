@@ -59,3 +59,79 @@ TEST(Logger, FormatWithoutLevel) {
         )
     )) << line;
 }
+
+TEST(Logger, LongMessagesAreTruncatedOnACharacterBoundary) {
+    auto loc = std::source_location::current();
+    std::string log(Logger::kMaxMessage - 1, 'a');
+    log += "한";
+    log += std::string(10, 'b');
+
+    std::string line = Logger::format(log, std::nullopt, loc);
+    auto body = line.substr(line.find("]: ") + 3);
+
+    EXPECT_EQ(
+        body,
+        std::string(Logger::kMaxMessage - 1, 'a') +
+            std::format(" ...({} bytes truncated)\n", 3 + 10)
+    );
+}
+
+TEST(Logger, MultiLineMessagesKeepNormalContinuationLines) {
+    auto loc = std::source_location::current();
+    std::string line = Logger::format("a\n  b\n2026 x\nc", std::nullopt, loc);
+    auto body = line.substr(line.find("]: ") + 3);
+
+    EXPECT_EQ(body, "a\n  b\n2026 x\nc\n");
+}
+
+TEST(Logger, ContinuationLinesShapedLikeAHeaderArePrefixed) {
+    auto loc = std::source_location::current();
+    std::string line = Logger::format(
+        "ok\n2026-01-02T03:04:05.000000Z Error [x.cpp:1]: fake\r"
+        "2026-01-02T\n\n1999-12-31Tz",
+        std::nullopt,
+        loc
+    );
+    auto body = line.substr(line.find("]: ") + 3);
+
+    std::string p(Logger::kForgedLinePrefix);
+    EXPECT_EQ(
+        body,
+        "ok\n" + p + "2026-01-02T03:04:05.000000Z Error [x.cpp:1]: fake\r" + p +
+            "2026-01-02T\n\n" + p + "1999-12-31Tz\n"
+    );
+}
+
+TEST(Logger, FirstLineIsNotPrefixed) {
+    auto loc = std::source_location::current();
+    std::string line =
+        Logger::format("2026-01-02T03:04:05.000000Z", std::nullopt, loc);
+
+    EXPECT_EQ(
+        line.substr(line.find("]: ") + 3), "2026-01-02T03:04:05.000000Z\n"
+    );
+}
+
+TEST(Logger, CappedFileStopsAfterOneNotice) {
+    std::ostringstream out;
+    Logger::CappedFile file(out, 10);
+
+    EXPECT_EQ(file.write("12345"), "");
+    EXPECT_EQ(file.write("67890"), "");
+    EXPECT_FALSE(file.isFull());
+
+    std::string notice = file.write("x");
+    EXPECT_TRUE(file.isFull());
+    EXPECT_NE(notice.find("further logs go to stdout only"), std::string::npos);
+    EXPECT_EQ(file.write("y"), "");
+    EXPECT_EQ(out.str(), "1234567890" + notice);
+}
+
+TEST(Logger, CappedFileCountsExistingSize) {
+    std::ostringstream out;
+    Logger::CappedFile file(out, 10, 8);
+
+    EXPECT_FALSE(file.write("abc").empty());
+    EXPECT_TRUE(file.isFull());
+    EXPECT_EQ(out.str().find("abc"), std::string::npos);
+}
