@@ -21,7 +21,8 @@ export namespace guiBridge {
         const ui::TextMeasure& measure,
         std::string_view fpsText,
         float topInset,
-        std::span<const menu::DrawCommand> menu
+        std::span<const menu::DrawCommand> menu,
+        std::optional<std::uint64_t> measureKey = std::nullopt
     );
 
     // 논리 좌표 x density, sRGB 색을 선형으로(스왑체인이 sRGB)
@@ -44,9 +45,10 @@ ui::DrawList guiBridge::compose(
     const ui::TextMeasure& measure,
     std::string_view fpsText,
     float topInset,
-    std::span<const menu::DrawCommand> menu
+    std::span<const menu::DrawCommand> menu,
+    std::optional<std::uint64_t> measureKey
 ) {
-    tree.layout(viewport, measure, topInset);
+    tree.layout(viewport, measure, topInset, measureKey);
     ui::DrawList out = tree.build();
 
     out.push_back(

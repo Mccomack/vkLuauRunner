@@ -82,10 +82,12 @@ export namespace ui {
         std::span<const NodeId> roots() const { return roots_; }
         std::size_t size() const { return alive_; }
 
+        // measureKey: measure 결과가 바뀌면 다른 값. 없으면 줄바꿈 캐시 안 함
         void layout(
             Vec2 viewport,
             const TextMeasure& measure,
-            float topInset = 0.0f
+            float topInset = 0.0f,
+            std::optional<std::uint64_t> measureKey = std::nullopt
         );
         DrawList build() const;
         // 없으면 null
@@ -93,9 +95,19 @@ export namespace ui {
         // build의 호버, 눌림 효과용
         void setPointer(NodeId hovered, NodeId pressed);
 
+        struct WrapCache {
+            std::string text;
+            float size = 0.0f;
+            float width = 0.0f;
+            std::uint64_t key = 0;
+            bool valid = false;
+            std::vector<std::pair<std::string, Vec2>> lines;
+        };
+
        private:
         struct Slot {
             Node node;
+            WrapCache wrap;
             Kind kind = Kind::Frame;
             NodeId parent;
             std::vector<NodeId> children;
@@ -240,14 +252,18 @@ namespace ui {
                     out.push_back(std::move(line));
                     line.clear();
                 }
-                // 한 줄에 최소 한 글자
-                while (!word.empty() && !fits(word)) {
-                    std::size_t cut = nextChar(word, 0);
-                    while (cut < word.size() &&
-                           fits(word.substr(0, nextChar(word, cut))))
-                        cut = nextChar(word, cut);
-                    out.emplace_back(word.substr(0, cut));
-                    word.remove_prefix(cut);
+                // 한 줄에 최소 한 글자. 남은 부분 전체를 다시 재면 제곱 비용
+                if (!word.empty() && !fits(word)) {
+                    for (;;) {
+                        std::size_t cut = nextChar(word, 0);
+                        while (cut < word.size() &&
+                               fits(word.substr(0, nextChar(word, cut))))
+                            cut = nextChar(word, cut);
+                        if (cut == word.size())
+                            break;
+                        out.emplace_back(word.substr(0, cut));
+                        word.remove_prefix(cut);
+                    }
                 }
                 line = std::string(word);
             }
@@ -255,17 +271,42 @@ namespace ui {
                 out.push_back(std::move(line));
         }
 
-        void layoutText(Node& n, const Rect& area, const TextMeasure& measure) {
+        void layoutText(
+            Node& n,
+            const Rect& area,
+            const TextMeasure& measure,
+            Tree::WrapCache& cache,
+            std::optional<std::uint64_t> key
+        ) {
             n.textLines.clear();
             if (n.textWrapped && !n.text.empty() && measure) {
+                bool hit = key && cache.valid && cache.key == *key &&
+                           cache.size == n.textSize &&
+                           cache.width == area.w && cache.text == n.text;
+                if (!hit) {
+                    cache.valid = false;
+                    cache.lines.clear();
+                    for (std::string& t :
+                         wrapText(n.text, n.textSize, area.w, measure)) {
+                        Vec2 m = measure(t, n.textSize);
+                        cache.lines.emplace_back(std::move(t), m);
+                    }
+                    if (key) {
+                        cache.text = n.text;
+                        cache.size = n.textSize;
+                        cache.width = area.w;
+                        cache.key = *key;
+                        cache.valid = true;
+                    }
+                }
                 float height = 0.0f;
-                for (std::string& t :
-                     wrapText(n.text, n.textSize, area.w, measure)) {
-                    Vec2 m = measure(t, n.textSize);
-                    n.textLines.push_back(
-                        {std::move(t), Rect{0.0f, height, m.x, m.y}}
-                    );
+                for (const auto& [t, m] : cache.lines) {
+                    n.textLines.push_back({t, Rect{0.0f, height, m.x, m.y}});
                     height += m.y;
+                }
+                if (!key) {
+                    cache.lines.clear();
+                    cache.lines.shrink_to_fit();
                 }
                 float top = place(
                     area.y, area.h, height, static_cast<int>(n.textAlignY)
@@ -399,6 +440,7 @@ namespace ui {
             s.children.clear();
             s.children.shrink_to_fit();
             s.node = Node{};
+            s.wrap = WrapCache{};
             s.parent = NodeId{};
             s.alive = false;
             s.generation++;
@@ -410,7 +452,8 @@ namespace ui {
     void Tree::layout(
         Vec2 viewport,
         const TextMeasure& measure,
-        float topInset
+        float topInset,
+        std::optional<std::uint64_t> measureKey
     ) {
         for (NodeId r : roots_) {
             Node& n = slots_[r.index].node;
@@ -425,7 +468,7 @@ namespace ui {
             Slot& s = slots_[cur.index];
             Rect area = inset(s.node.abs, s.node.padding);
             if (drawsText(s.kind))
-                layoutText(s.node, area, measure);
+                layoutText(s.node, area, measure, s.wrap, measureKey);
             placeChildren(s, area);
             stack.insert(stack.end(), s.children.rbegin(), s.children.rend());
         }

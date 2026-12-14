@@ -377,6 +377,21 @@ TEST(UiWrapText, NonPositiveWidthOnlySplitsNewlines) {
     EXPECT_EQ(ui::wrapText("aa bb", 10, nan, fakeMeasure).size(), 1u);
 }
 
+TEST(UiWrapText, LongWordMeasuresLinearly) {
+    std::size_t measured = 0;
+    ui::TextMeasure counting = [&](std::string_view text, float size) {
+        measured += text.size();
+        return fakeMeasure(text, size);
+    };
+    const std::string word(2000, 'a');
+
+    auto lines = ui::wrapText(word, 10, 15, counting);
+
+    EXPECT_EQ(lines.size(), 667u);
+    EXPECT_EQ(lines.back(), "aa");
+    EXPECT_LT(measured, word.size() * 10);
+}
+
 TEST(UiWrapText, CollapsesRepeatedSpaces) {
     auto lines = ui::wrapText("  aa   bb ", 10, 100, fakeMeasure);
     EXPECT_EQ(lines, (std::vector<std::string>{"aa bb"}));
@@ -409,6 +424,92 @@ TEST_F(UiModifierTest, WrappedTextUsesPaddedWidth) {
     tree.node(label).padding = {.left = {0, 20}};
     layout();
     EXPECT_EQ(drawn(DrawKind::Text).size(), 2u);
+}
+
+TEST_F(UiModifierTest, WrapCacheSkipsMeasureUntilAnInputChanges) {
+    int calls = 0;
+    ui::TextMeasure counting = [&](std::string_view text, float size) {
+        calls++;
+        return fakeMeasure(text, size);
+    };
+    NodeId label = box(root, 30, 100, Kind::Text);
+    tree.node(label).text = "aa bb ccc";
+    tree.node(label).textSize = 10;
+    tree.node(label).textWrapped = true;
+
+    auto relayout = [&](std::uint64_t key, float w = 1000.0f) {
+        calls = 0;
+        tree.layout({w, 1000.0f}, counting, 0.0f, key);
+        return calls;
+    };
+
+    EXPECT_GT(relayout(1), 0);
+    EXPECT_EQ(relayout(1), 0);
+    auto texts = drawn(DrawKind::Text);
+    ASSERT_EQ(texts.size(), 2u);
+    EXPECT_EQ(texts[1].text, "ccc");
+
+    tree.node(label).text = "aa bb ccc d";
+    EXPECT_GT(relayout(1), 0);
+    EXPECT_EQ(relayout(1), 0);
+
+    tree.node(label).textSize = 5;
+    EXPECT_GT(relayout(1), 0);
+    EXPECT_EQ(relayout(1), 0);
+
+    tree.node(label).size = {{0, 60}, {0, 100}};
+    EXPECT_GT(relayout(1), 0);
+    EXPECT_EQ(relayout(1), 0);
+
+    EXPECT_GT(relayout(2), 0);
+    EXPECT_EQ(relayout(2), 0);
+
+    tree.node(root).padding = {.left = {0, 1}};
+    tree.node(label).size = {{1, 0}, {0, 100}};
+    EXPECT_GT(relayout(2, 500.0f), 0);
+    EXPECT_EQ(relayout(2, 500.0f), 0);
+}
+
+TEST_F(UiModifierTest, WrapCacheIsOffWithoutAKey) {
+    int calls = 0;
+    ui::TextMeasure counting = [&](std::string_view text, float size) {
+        calls++;
+        return fakeMeasure(text, size);
+    };
+    NodeId label = box(root, 30, 100, Kind::Text);
+    tree.node(label).text = "aa bb ccc";
+    tree.node(label).textSize = 10;
+    tree.node(label).textWrapped = true;
+
+    tree.layout({1000, 1000}, counting);
+    int first = calls;
+    tree.layout({1000, 1000}, counting);
+    EXPECT_EQ(calls, first * 2);
+
+    tree.layout({1000, 1000}, counting, 0.0f, 7);
+    calls = 0;
+    tree.layout({1000, 1000}, counting);
+    EXPECT_EQ(calls, first);
+}
+
+TEST_F(UiModifierTest, WrapCacheDoesNotLeakIntoARecycledSlot) {
+    ui::TextMeasure m = fakeMeasure;
+    NodeId label = box(root, 30, 100, Kind::Text);
+    tree.node(label).text = "aa bb ccc";
+    tree.node(label).textSize = 10;
+    tree.node(label).textWrapped = true;
+    tree.layout({1000, 1000}, m, 0.0f, 1);
+    tree.destroy(label);
+
+    NodeId again = box(root, 30, 100, Kind::Text);
+    ASSERT_EQ(again.index, label.index);
+    tree.node(again).text = "zz";
+    tree.node(again).textSize = 10;
+    tree.node(again).textWrapped = true;
+    tree.layout({1000, 1000}, m, 0.0f, 1);
+    auto texts = drawn(DrawKind::Text);
+    ASSERT_EQ(texts.size(), 1u);
+    EXPECT_EQ(texts[0].text, "zz");
 }
 
 TEST_F(UiModifierTest, UnwrappedTextStaysOneCommand) {
