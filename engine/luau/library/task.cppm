@@ -10,8 +10,19 @@ import logger;
 import std;
 
 namespace luau::library {
-    void task_resume(lua_State* th, int nargs) {
-        luau::resumeThread(th, nargs);
+    void task_resume(lua_State* th, int nargs, lua_State* from = nullptr) {
+        luau::resumeThread(th, nargs, from);
+    }
+
+    // 상한: duration 변환과 now() 더하기의 오버플로 방지 (약 31년)
+    constexpr double kMaxDelaySec = 1e9;
+
+    TaskScheduler::Clock::duration task_delay(double sec) {
+        if (!(sec > 0))  // 음수, NaN은 0
+            sec = 0;
+        return std::chrono::duration_cast<TaskScheduler::Clock::duration>(
+            std::chrono::duration<double>(std::min(sec, kMaxDelaySec))
+        );
     }
 
     // 스레드는 L 맨 위에 남음
@@ -44,9 +55,6 @@ namespace luau::library {
         int nargs,
         double sec
     ) {
-        if (!(sec > 0))  // 음수, NaN은 0
-            sec = 0;
-
         int ref = lua_ref(L, -1);  // 예약 중 GC 방지
 
         lua_createtable(L, nargs, 0);
@@ -57,10 +65,8 @@ namespace luau::library {
         int args = lua_ref(L, -1);
         lua_pop(L, 1);
 
-        TaskScheduler::getInstance().postDelayed(
-            std::chrono::duration_cast<TaskScheduler::Clock::duration>(
-                std::chrono::duration<double>(sec)
-            ),
+        schedulerOf(L).postDelayed(
+            task_delay(sec),
             [th, ref, args, nargs] {
                 if (lua_costatus(lua_mainthread(th), th) == LUA_COSUS &&
                     lua_checkstack(th, nargs + 1)) {
@@ -86,7 +92,7 @@ namespace luau::library {
             lua_pushvalue(L, i);
         lua_xmove(L, th, nargs);
 
-        task_resume(th, nargs);
+        task_resume(th, nargs, L);
 
         return 1;
     }
@@ -137,8 +143,6 @@ namespace luau::library {
 
     int task_lwait(lua_State* L) {
         double sec = luaL_optnumber(L, 1, 0.0);
-        if (!(sec > 0))  // 음수, NaN은 0
-            sec = 0;
 
         if (!lua_isyieldable(L))
             luaL_error(L, "task.wait: cannot yield from here");
@@ -153,10 +157,8 @@ namespace luau::library {
 
         auto start = TaskScheduler::Clock::now();
 
-        TaskScheduler::getInstance().postDelayed(
-            std::chrono::duration_cast<TaskScheduler::Clock::duration>(
-                std::chrono::duration<double>(sec)
-            ),
+        schedulerOf(L).postDelayed(
+            task_delay(sec),
             [L, ref, start, fn] {
                 if (luau::takeWait(L, ref) && lua_status(L) == LUA_YIELD &&
                     task_frameFunc(L) == fn) {

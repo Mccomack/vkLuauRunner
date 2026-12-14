@@ -27,7 +27,18 @@ namespace {
 
     struct ObjectHandle {
         const luau::objRegInfo* info;
+        std::shared_ptr<void> keepAlive;
     };
+
+    std::string metatableName(const luau::objRegInfo& info) {
+        return std::format(
+            "luau.object.{}@{}", info.name, static_cast<const void*>(&info)
+        );
+    }
+
+    void destroyObjectHandle(lua_State*, void* p) {
+        std::destroy_at(static_cast<ObjectHandle*>(p));
+    }
 
     luau::ObjectResolver objectResolver = nullptr;
 
@@ -87,6 +98,21 @@ namespace {
             lua_pushnumber(L, static_cast<double>(v));
     }
 
+    // [min, max + 1): 큰 정수형도 double 변환 뒤 경계가 2의 거듭제곱이라 정확
+    template <typename T>
+    constexpr bool integerInRange(double d) {
+        return d >= static_cast<double>(std::numeric_limits<T>::min()) &&
+               d < static_cast<double>(std::numeric_limits<T>::max()) + 1.0;
+    }
+
+    static_assert(integerInRange<unsigned>(0.0));
+    static_assert(integerInRange<unsigned>(4294967295.0));
+    static_assert(!integerInRange<unsigned>(-1.0));
+    static_assert(!integerInRange<unsigned>(4294967296.0));
+    static_assert(integerInRange<int>(-2147483648.0));
+    static_assert(!integerInRange<int>(2147483648.0));
+    static_assert(!integerInRange<long long>(9223372036854775808.0));
+
     template <typename T>
     T checkValue(lua_State* L, int idx) {
         if constexpr (std::is_same_v<T, std::string>) {
@@ -105,9 +131,7 @@ namespace {
                 if (d != std::trunc(d))
                     luaL_error(L, "expected an integer, got %f", d);
 
-                // 부호 있는 정수 범위: [min, -min)
-                double lo = static_cast<double>(std::numeric_limits<T>::min());
-                if (!(d >= lo && d < -lo))
+                if (!integerInRange<T>(d))
                     luaL_error(L, "integer out of range: %f", d);
             }
 
@@ -259,10 +283,12 @@ void luau::setObjectResolver(ObjectResolver resolver) {
     objectResolver = resolver;
 }
 
-void luau::pushObject(lua_State* L, const luau::objRegInfo& info) {
-    const std::string mtName = std::format(
-        "luau.object.{}@{}", info.name, static_cast<const void*>(&info)
-    );
+void luau::pushObject(
+    lua_State* L,
+    const luau::objRegInfo& info,
+    std::shared_ptr<void> keepAlive
+) {
+    const std::string mtName = metatableName(info);
 
     if (luaL_newmetatable(L, mtName.c_str())) {
         lua_newtable(L);
@@ -310,14 +336,22 @@ void luau::pushObject(lua_State* L, const luau::objRegInfo& info) {
         lua_setreadonly(L, -1, true);
     }
 
-    auto* h = static_cast<ObjectHandle*>(
-        lua_newuserdatatagged(L, sizeof(ObjectHandle), kObjectTag)
+    lua_setuserdatadtor(L, kObjectTag, destroyObjectHandle);
+    std::construct_at(
+        static_cast<ObjectHandle*>(
+            lua_newuserdatatagged(L, sizeof(ObjectHandle), kObjectTag)
+        ),
+        ObjectHandle{&info, std::move(keepAlive)}
     );
-    h->info = &info;
 
     lua_pushvalue(L, -2);
     lua_setmetatable(L, -2);
     lua_remove(L, -2);
+}
+
+void luau::forgetObject(lua_State* L, const luau::objRegInfo& info) {
+    lua_pushnil(L);
+    lua_setfield(L, LUA_REGISTRYINDEX, metatableName(info).c_str());
 }
 
 void luau::registerObject(lua_State* L, const luau::objRegInfo& info) {

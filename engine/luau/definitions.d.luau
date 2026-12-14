@@ -332,6 +332,16 @@ declare function warn(...: any): ()
 declare function printError(...: any): ()
 declare function require(path: string): any
 
+-- breakpoint: 프로파일러가 허용된 빌드에서만 이번 프레임 끝에 앱 정지
+declare debug: {
+    info: ((thread: thread, level: number, options: string) -> ...any)
+        & ((level: number, options: string) -> ...any)
+        & ((func: (...any) -> ...any, options: string) -> ...any),
+    traceback: ((message: string?, level: number?) -> string)
+        & ((thread: thread, message: string?, level: number?) -> string),
+    breakpoint: () -> (),
+}
+
 -- declare class test
 --     function somemethod(): string
 --     function toMoneyFace(str: string): string
@@ -490,7 +500,8 @@ declare extern type Window extends Instance with
     function Close(self, force: boolean?): ()
     function BindOnClose(self, handler: (() -> boolean?)?): ()
 
-    Render: Event<number>
+    OnPreRender: Event<number>
+    OnRender: Event<number>
     Resized: Event<number, number>
     Moved: Event<number, number>
     FocusChanged: Event<boolean>
@@ -850,7 +861,7 @@ declare Process: {
     Spawn: (command: { string }, options: SpawnOptions?) -> Child,
 }
 
-export type IpcValue = nil | boolean | number | string | { [string | number]: IpcValue }
+export type IpcValue = nil | boolean | number | string | buffer | vector | { [string | number]: IpcValue }
 
 export type Channel = {
     Name: string,
@@ -860,6 +871,35 @@ export type Channel = {
 
 declare Ipc: {
     Channel: (name: string) -> Channel,
+}
+
+-- Worker: 스크립트마다 별도 스레드와 State. 값은 복사로만 오감
+export type WorkerValue = nil | boolean | number | string | buffer | vector | { [string | number]: WorkerValue }
+
+export type WorkerHandle = {
+    Name: string,
+    Path: string,
+    Running: boolean,
+
+    -- 끝난 워커면 false
+    Send: (self: WorkerHandle, value: WorkerValue) -> boolean,
+    Terminate: (self: WorkerHandle) -> (),
+
+    OnMessage: Event<WorkerValue>,
+    OnError: Event<string, string>,
+    -- 0 정상, 1 오류, 2 Terminate
+    OnExit: Event<number>,
+}
+
+declare Worker: {
+    new: (path: string) -> WorkerHandle,
+}
+
+-- 워커 안에서만 값이 있음
+declare Parent: {
+    Send: (self: any, value: WorkerValue) -> (),
+    Close: (self: any) -> (),
+    OnMessage: Event<WorkerValue>,
 }
 
 -- 게임패드, 터치

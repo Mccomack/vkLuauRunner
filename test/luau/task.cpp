@@ -715,3 +715,56 @@ TEST(Coroutine, NestedResumeDepthMatchesBuiltin) {
     EXPECT_EQ(count(expected, "C stack overflow"), 2u) << expected;
     EXPECT_EQ(actual, expected);
 }
+
+TEST(Task, NestedSpawnStopsAtCStackLimit) {
+    Fixture f;
+
+    testing::internal::CaptureStdout();
+    luau::run::runLuau(
+        **f.env,
+        "local n = 0 "
+        "local function f() n += 1 task.spawn(f) end "
+        "f() print('depth=' .. n)"
+    );
+    std::string out = testing::internal::GetCapturedStdout();
+
+    EXPECT_THAT(out, testing::HasSubstr("C stack overflow"));
+    EXPECT_THAT(out, testing::HasSubstr("depth="));
+}
+
+TEST(Task, HugeDelaysDoNotOverflowAndRunEarly) {
+    Fixture f;
+
+    luau::run::runLuau(
+        **f.env,
+        "task.delay(math.huge, function() print('early') end) "
+        "task.delay(1e300, function() print('early') end) "
+        "task.spawn(function() task.wait(math.huge) print('early') end)"
+    );
+
+    testing::internal::CaptureStdout();
+    f.pump(100ms);
+    std::string out = testing::internal::GetCapturedStdout();
+
+    EXPECT_THAT(out, testing::Not(testing::HasSubstr("early")));
+    EXPECT_TRUE(luau::TaskScheduler::getInstance().hasPending());
+}
+
+TEST(Task, WaitingThreadOutlivesItsEnvironment) {
+    Fixture f;
+
+    luau::run::runLuau(**f.env, "task.wait(0.01) printSecurityLevel()");
+    f.env = nullptr;
+    f.holder.reset();
+
+    testing::internal::CaptureStdout();
+    f.pump();
+    std::string out = testing::internal::GetCapturedStdout();
+
+    EXPECT_THAT(
+        out,
+        testing::HasSubstr(std::format(
+            "Current level: {}", static_cast<int>(luau::SecurityType::eDefault)
+        ))
+    );
+}

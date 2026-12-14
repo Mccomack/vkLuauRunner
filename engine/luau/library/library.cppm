@@ -8,6 +8,8 @@ export import :library.task;
 export import :library.platform;
 export import :library.process;
 export import :library.ipc;
+export import :library.value;
+export import :library.worker;
 import :common;
 
 import std;
@@ -29,4 +31,5 @@ void luau::library::registerDefaultLibraries(lua_State* L) {
     luau::library::registerPlatform(L, ::os::os);
     luau::library::registerProcess(L);
     luau::ipc::registerIpc(L);
+    luau::worker::registerWorker(L);
 }

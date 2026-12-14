@@ -9,9 +9,26 @@ import vfs;
 
 import std;
 
+export namespace luau::global {
+    struct ScriptLocation {
+        // 찾을 때 기준이 된 VFS: 호출한 모듈 폴더, 없으면 스레드 기본
+        VFS vfs;
+        std::string path;
+    };
+
+    // name에 suffixes를 차례로 붙여 첫 파일. require와 Worker.new가 공유
+    std::optional<ScriptLocation> resolveScript(
+        lua_State* L,
+        const VFS& base,
+        const std::string& name,
+        std::span<const std::string_view> suffixes
+    );
+}
+
 namespace {
     constexpr const char* kModulesKey = "__vkluau_modules";
     constexpr const char* kContextsKey = "__vkluau_module_contexts";
+    constexpr const char* kDirsKey = "__vkluau_module_dirs";
     constexpr int kContextTag = 90;
 
     char loadingMarker;
@@ -30,6 +47,37 @@ namespace {
         static_cast<luau::environmentContext*>(p)->~environmentContext();
     }
 
+    // 모듈 안에서 정의된 함수가 부르면 그 모듈의 폴더
+    std::optional<VFS> callerModuleVfs(lua_State* L, const VFS& vfs) {
+        lua_Debug ar{};
+        const char* source = nullptr;
+        for (int level = 1; lua_getinfo(L, level, "s", &ar); level++) {
+            if (std::strcmp(ar.what, "C") != 0) {
+                source = ar.source;
+                break;
+            }
+        }
+        if (!source)
+            return std::nullopt;
+
+        const std::string dirKey =
+            std::format("{}|{}", vfs.backendId(), source);
+        std::optional<VFS> out;
+        lua_getfield(L, LUA_REGISTRYINDEX, kDirsKey);
+        if (lua_istable(L, -1)) {
+            lua_pushlstring(L, dirKey.data(), dirKey.size());
+            lua_rawget(L, -2);
+            if (const char* dir = lua_tostring(L, -1)) {
+                out.emplace(vfs);
+                if (!out->moveTo(dir))
+                    out.reset();
+            }
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+        return out;
+    }
+
     // 성공: true + 결과 L 맨 위, 실패: false + err
     // luaL_error 금지 (std::string 소멸자 건너뜀)
     bool requireImpl(lua_State* L, const std::string& name, std::string& err) {
@@ -40,25 +88,26 @@ namespace {
             return false;
         }
 
-        VFS& vfs = *ctx->vfs;
-
-        std::optional<std::string> found;
-        if (!name.empty()) {
-            for (const char* suffix :
-                 {".luau", ".lua", "/init.luau", "/init.lua"}) {
-                auto r = vfs.resolve(name + suffix);
-                if (r && vfs.isFile(*r)) {
-                    found = std::move(r);
-                    break;
-                }
-            }
-        }
-        if (!found) {
+        static constexpr std::string_view kSuffixes[] = {
+            ".luau", ".lua", "/init.luau", "/init.lua"
+        };
+        auto location =
+            luau::global::resolveScript(L, *ctx->vfs, name, kSuffixes);
+        if (!location) {
             err = "module '" + name + "' not found";
             return false;
         }
+        const VFS& vfs = location->vfs;
+        const std::string* found = &location->path;
 
-        const std::string key = *found;
+        // 레벨, 능력, backend가 다르면 따로 실행
+        const std::string key = std::format(
+            "{}|{}|{}|{}",
+            static_cast<int>(ctx->secType),
+            ctx->capabilities,
+            vfs.backendId(),
+            *found
+        );
 
         pushRegistryTable(L, kModulesKey);
         const int mods = lua_gettop(L);
@@ -131,16 +180,24 @@ namespace {
         }
         lua_setthreaddata(th, mctx);
 
+        const std::string chunkName = "@" + found->substr(1);
+        pushRegistryTable(L, kDirsKey);
+        const std::string dirKey =
+            std::format("{}|{}", vfs.backendId(), chunkName);
+        lua_pushlstring(L, dirKey.data(), dirKey.size());
+        lua_pushlstring(L, dir.data(), dir.size());
+        lua_rawset(L, -3);
+        lua_pop(L, 1);
+
         auto source = vfs.readFile(*found);
         if (!source)
             return fail("cannot read module '" + name + "'");
 
         std::string loadErr;
-        if (!luau::run::loadLuau(
-                th, *source, "@" + found->substr(1), loadErr
-            ))
+        if (!luau::run::loadLuau(th, *source, chunkName, loadErr))
             return fail("cannot load module '" + name + "': " + loadErr);
 
+        luau::ResumeSpan span(th, 0);
         int status = lua_resume(th, L, 0);
 
         if (status == LUA_YIELD)
@@ -178,6 +235,25 @@ namespace {
 
 export namespace luau::global {
     int lrequire(lua_State* L);
+}
+
+std::optional<luau::global::ScriptLocation> luau::global::resolveScript(
+    lua_State* L,
+    const VFS& base,
+    const std::string& name,
+    std::span<const std::string_view> suffixes
+) {
+    if (name.empty())
+        return std::nullopt;
+
+    std::optional<VFS> moduleVfs = callerModuleVfs(L, base);
+    const VFS& vfs = moduleVfs ? *moduleVfs : base;
+    for (std::string_view suffix : suffixes) {
+        auto r = vfs.resolve(name + std::string(suffix));
+        if (r && vfs.isFile(*r))
+            return ScriptLocation{vfs, std::move(*r)};
+    }
+    return std::nullopt;
 }
 
 int luau::global::lrequire(lua_State* L) {

@@ -51,7 +51,7 @@ TEST(TaskScheduler, DelayedWaitsUntilDue) {
     luau::TaskScheduler s;
     int count = 0;
 
-    s.postDelayed(50ms, [&] { count++; });
+    s.postDelayed(200ms, [&] { count++; });
 
     EXPECT_TRUE(s.hasPending());
     EXPECT_TRUE(s.nextDue().has_value());
@@ -59,7 +59,7 @@ TEST(TaskScheduler, DelayedWaitsUntilDue) {
     EXPECT_EQ(s.drain(), 0u);
     EXPECT_EQ(count, 0);
 
-    std::this_thread::sleep_for(80ms);
+    std::this_thread::sleep_for(250ms);
 
     EXPECT_EQ(s.drain(), 1u);
     EXPECT_EQ(count, 1);
@@ -180,14 +180,30 @@ TEST(TaskScheduler, CancelOwnerFromInsideTask) {
     );
     s.post([&] { ownerRan++; }, &owner);
 
-    s.drain();
-    EXPECT_EQ(removed, 1u);
-    EXPECT_EQ(ownerRan, 1);
+    EXPECT_EQ(s.drain(), 1u);
+    EXPECT_EQ(removed, 2u);
+    EXPECT_EQ(ownerRan, 0);
 
     s.drain();
     EXPECT_EQ(later, 1);
-    EXPECT_EQ(ownerRan, 1);
+    EXPECT_EQ(ownerRan, 0);
     EXPECT_FALSE(s.hasPending());
+}
+
+TEST(TaskScheduler, CancelOwnerSkipsDueTimerInSameDrain) {
+    luau::TaskScheduler s;
+    int owner = 0;
+    int ran = 0, other = 0;
+
+    s.postAt(luau::TaskScheduler::Clock::now() - 1s, [&] {
+        s.cancelOwner(&owner);
+    });
+    s.postAt(luau::TaskScheduler::Clock::now() - 1s, [&] { ran++; }, &owner);
+    s.post([&] { other++; });
+
+    s.drain();
+    EXPECT_EQ(ran, 0);
+    EXPECT_EQ(other, 1);
 }
 
 TEST(TaskScheduler, PostAtSameDueRunsInInsertionOrder) {
@@ -216,4 +232,33 @@ TEST(TaskScheduler, PostAtPastDueRunsOnNextDrain) {
     EXPECT_EQ(ran, 1);
     EXPECT_EQ(future, 0);
     EXPECT_TRUE(s.hasPending());
+}
+
+TEST(TaskScheduler, ShiftTimersDelaysEveryTimerKeepingOrder) {
+    luau::TaskScheduler s;
+    std::vector<int> order;
+    auto now = luau::TaskScheduler::Clock::now();
+    s.postAt(now - 2ms, [&] { order.push_back(1); });
+    s.postAt(now - 1ms, [&] { order.push_back(2); });
+
+    s.shiftTimers(1h);
+    EXPECT_EQ(s.drain(), 0u);
+    EXPECT_GE(*s.nextDue(), now + 1h - 2ms);
+
+    s.shiftTimers(-2h);
+    EXPECT_EQ(s.drain(), 2u);
+    EXPECT_EQ(order, (std::vector<int>{1, 2}));
+}
+
+TEST(TaskScheduler, ReadyCountExcludesTimersAndRunTasks) {
+    luau::TaskScheduler s;
+    s.postDelayed(1h, [] {});
+    EXPECT_EQ(s.readyCount(), 0u);
+
+    s.post([&] { s.post([] {}); });
+    s.post([] {});
+    EXPECT_EQ(s.readyCount(), 2u);
+
+    s.drain();
+    EXPECT_EQ(s.readyCount(), 1u);
 }

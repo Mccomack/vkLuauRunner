@@ -480,3 +480,39 @@ TEST(Require, FailsWithoutVfsOrBelowDefaultLevel) {
         }
     }
 }
+
+TEST(Require, ModuleFunctionResolvesFromItsOwnFolder) {
+    Fixture f;
+    f.writeScript(
+        "lib/loader.luau",
+        "return { load = function() return require('util') end }"
+    );
+
+    EXPECT_THAT(
+        f.run("print('got=' .. require('lib/loader').load())"),
+        testing::HasSubstr("got=util:3")
+    );
+    EXPECT_THAT(
+        f.run(
+            "local ok, v = pcall(require('lib/loader').load) "
+            "print('pcall=' .. tostring(v))"
+        ),
+        testing::HasSubstr("pcall=util:3")
+    );
+    EXPECT_THAT(f.error("require('util')"), testing::HasSubstr("not found"));
+}
+
+TEST(Require, CacheIsPerSecurityLevel) {
+    Fixture f;
+
+    std::string out = f.run("require('counter') require('counter')");
+
+    luau::Environment plugin(f.main, luau::SecurityType::ePlugin);
+    luau::sandbox(plugin);
+    plugin.envData->vfs = f.vfs;
+    testing::internal::CaptureStdout();
+    luau::run::runLuau(*plugin, "require('counter') require('counter')");
+    out += testing::internal::GetCapturedStdout();
+
+    EXPECT_EQ(count(out, "loadingcounter"), 2u);
+}

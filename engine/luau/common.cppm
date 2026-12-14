@@ -11,9 +11,11 @@ module;
 
 export module luau:common;
 export import :object._enum;
+import :taskScheduler;
 import property;
 import ui;
 import logger;
+import profiler;
 import vfs;
 
 import std;
@@ -40,6 +42,19 @@ namespace luau {
         std::span<const std::string> names,
         std::vector<std::string>& unknown
     );
+
+    // lua_callbacks(L)->userdata. State보다 오래 살아야 함
+    export struct Host {
+        TaskScheduler* scheduler = nullptr;
+        std::function<void(const std::string& message, const std::string& trace)>
+            errorSink;
+        std::atomic<bool> terminate{false};
+    };
+
+    export void setHost(lua_State* L, Host* host);
+    export Host* hostOf(lua_State* L);
+    // 호스트나 스케줄러가 없으면 메인 스케줄러
+    export TaskScheduler& schedulerOf(lua_State* L);
 
     struct environmentContext {
         SecurityType secType = SecurityType::eNone;
@@ -103,8 +118,24 @@ namespace luau {
 
     // State 수명 복사본. 같은 내용이면 같은 포인터, 없으면 nullptr
     environmentContext* internContext(lua_State* L);
+    // 스레드가 끝나도 State가 닫힐 때까지 유지
+    environmentContext* newContext(
+        lua_State* L,
+        const environmentContext& init
+    );
 
-    void resumeThread(lua_State* th, int nargs);
+    // from: 동기 중첩 재개 시 C 호출 깊이를 이어받을 호출 쪽
+    void resumeThread(lua_State* th, int nargs, lua_State* from = nullptr);
+
+    // 재개 한 번의 프로파일러 구간. 이름은 기록 중일 때만 만듦
+    // 이름 예: dir/a.luau:12 f
+    // 생성 시점에 th가 재개 가능 상태이고 인자가 th 맨 위에 있어야 함
+    class ResumeSpan {
+        std::optional<profiler::Scope> scope;
+
+       public:
+        ResumeSpan(lua_State* th, int nargs);
+    };
 
     // task.wait 대기 표시. resumeThread 재개 뒤엔 false
     // onCancel은 cancelWait가 부름. 대기가 끝나면 부르지 않고 버림
@@ -113,15 +144,24 @@ namespace luau {
     // task.cancel 용. 표시를 지우고 onCancel 실행
     void cancelWait(lua_State* th);
 
-    // resumeThread 경유만 감시. GC되면 호출 안 됨(unwatchThread로 정리)
+    // resumeThread 경유만 감시. GC되면 호출 없이 지움
     using ThreadDone = std::function<void(lua_State* th, int status)>;
     void watchThread(lua_State* th, ThreadDone done);
     void unwatchThread(lua_State* th);
+    // 스레드 해제 시 (userthread 콜백). 같은 주소의 새 스레드 오인 방지
+    void forgetThread(lua_State* th);
 
     using StateCloseHook = std::function<void(lua_State* main)>;
-    void addStateCloseHook(const void* key, StateCloseHook hook);
+    // anyThread: 자기 스케줄러가 있는 격리 State의 닫기에서도 실행. 그 State의
+    // 스레드에서 불리므로 공유 자료는 직접 잠가야 함
+    void addStateCloseHook(
+        const void* key,
+        StateCloseHook hook,
+        bool anyThread = false
+    );
     void removeStateCloseHook(const void* key);
-    void runStateCloseHooks(lua_State* main);
+    void runStateCloseHooks(lua_State* main, bool isolated = false);
+    void forgetWaitsOf(lua_State* main);
 
     void markMutableGlobal(std::string_view name);
     std::vector<std::string> mutableGlobalNames();
@@ -142,7 +182,15 @@ namespace luau {
     // objInfo는 State 수명 동안 유지
     export void registerObject(lua_State* L, const objRegInfo& objInfo);
     // 전역 등록 없이 userdata만 스택 맨 위에 올림. 수명 조건은 같음
-    export void pushObject(lua_State* L, const objRegInfo& objInfo);
+    // keepAlive: userdata가 GC될 때까지 objInfo 소유자를 붙잡음
+    // 소유자가 사라질 객체는 forgetObject 필수: 주소 재사용 시 낡은 메타테이블
+    export void pushObject(
+        lua_State* L,
+        const objRegInfo& objInfo,
+        std::shared_ptr<void> keepAlive = {}
+    );
+    // pushObject가 레지스트리에 둔 메타테이블을 뺌. 올린 userdata는 유지
+    export void forgetObject(lua_State* L, const objRegInfo& objInfo);
 }
 
 namespace {
@@ -287,14 +335,21 @@ namespace {
         std::unordered_map<lua_State*, luau::ThreadDone> map;
     };
 
+    // 해제 안 함: 정적 State의 lua_close가 종료 중에 forgetThread 호출
     ThreadWatchers& threadWatchers() {
-        static ThreadWatchers w;
-        return w;
+        static auto* w = new ThreadWatchers;
+        return *w;
     }
+
+    struct CloseHook {
+        const void* key;
+        luau::StateCloseHook fn;
+        bool anyThread;
+    };
 
     struct CloseHooks {
         std::mutex mutex;
-        std::vector<std::pair<const void*, luau::StateCloseHook>> hooks;
+        std::vector<CloseHook> hooks;
     };
 
     CloseHooks& closeHooks() {
@@ -307,11 +362,37 @@ namespace {
         std::function<void()> fn;
     };
 
-    // 메인 스레드에서만 접근
-    std::unordered_map<lua_State*, WaitCancel>& waitCancels() {
-        static std::unordered_map<lua_State*, WaitCancel> m;
-        return m;
+    struct WaitCancels {
+        std::mutex mutex;
+        std::unordered_map<lua_State*, WaitCancel> map;
+    };
+
+    // 해제 안 함(threadWatchers와 같은 이유). fn은 락 밖에서 파괴
+    WaitCancels& waitCancels() {
+        static auto* w = new WaitCancels;
+        return *w;
     }
+
+    void eraseWaitCancel(lua_State* th) {
+        WaitCancels& w = waitCancels();
+        decltype(w.map)::node_type dropped;
+        std::scoped_lock lock(w.mutex);
+        dropped = w.map.extract(th);
+    }
+}
+
+void luau::setHost(lua_State* L, Host* host) {
+    lua_callbacks(L)->userdata = host;
+}
+
+luau::Host* luau::hostOf(lua_State* L) {
+    return static_cast<Host*>(lua_callbacks(L)->userdata);
+}
+
+luau::TaskScheduler& luau::schedulerOf(lua_State* L) {
+    Host* host = hostOf(L);
+    return host && host->scheduler ? *host->scheduler
+                                   : TaskScheduler::getInstance();
 }
 
 void luau::watchThread(lua_State* th, ThreadDone done) {
@@ -326,29 +407,49 @@ void luau::unwatchThread(lua_State* th) {
     w.map.erase(th);
 }
 
-void luau::addStateCloseHook(const void* key, StateCloseHook hook) {
+void luau::forgetThread(lua_State* th) {
+    unwatchThread(th);
+    eraseWaitCancel(th);
+}
+
+void luau::addStateCloseHook(
+    const void* key,
+    StateCloseHook hook,
+    bool anyThread
+) {
     CloseHooks& h = closeHooks();
     std::scoped_lock lock(h.mutex);
-    h.hooks.emplace_back(key, std::move(hook));
+    h.hooks.push_back({key, std::move(hook), anyThread});
 }
 
 void luau::removeStateCloseHook(const void* key) {
     CloseHooks& h = closeHooks();
     std::scoped_lock lock(h.mutex);
-    std::erase_if(h.hooks, [&](const auto& e) { return e.first == key; });
+    std::erase_if(h.hooks, [&](const CloseHook& e) { return e.key == key; });
 }
 
-void luau::runStateCloseHooks(lua_State* main) {
-    std::erase_if(waitCancels(), [&](const auto& e) {
-        return e.second.main == main;
+void luau::forgetWaitsOf(lua_State* main) {
+    std::vector<WaitCancel> dropped;
+    WaitCancels& w = waitCancels();
+    std::scoped_lock lock(w.mutex);
+    std::erase_if(w.map, [&](auto& e) {
+        if (e.second.main != main)
+            return false;
+        dropped.push_back(std::move(e.second));
+        return true;
     });
+}
+
+void luau::runStateCloseHooks(lua_State* main, bool isolated) {
+    forgetWaitsOf(main);
 
     std::vector<StateCloseHook> copy;
     {
         CloseHooks& h = closeHooks();
         std::scoped_lock lock(h.mutex);
-        for (const auto& e : h.hooks)
-            copy.push_back(e.second);
+        for (const CloseHook& e : h.hooks)
+            if (!isolated || e.anyThread)
+                copy.push_back(e.fn);
     }
 
     for (const StateCloseHook& hook : copy)
@@ -370,7 +471,7 @@ namespace {
     }
 
     void clearWait(lua_State* th) {
-        waitCancels().erase(th);
+        eraseWaitCancel(th);
         if (!pushWaits(th))
             return;
         lua_pushthread(th);
@@ -392,17 +493,23 @@ void luau::markWait(lua_State* th, int token, std::function<void()> onCancel) {
     lua_rawset(th, -3);
     lua_pop(th, 1);
 
-    if (onCancel)
-        waitCancels()[th] = {lua_mainthread(th), std::move(onCancel)};
-    else
-        waitCancels().erase(th);
+    if (!onCancel) {
+        eraseWaitCancel(th);
+        return;
+    }
+    WaitCancel replaced{lua_mainthread(th), std::move(onCancel)};
+    WaitCancels& w = waitCancels();
+    std::scoped_lock lock(w.mutex);
+    std::swap(w.map[th], replaced);
 }
 
 void luau::cancelWait(lua_State* th) {
     std::function<void()> fn;
-    if (auto it = waitCancels().find(th); it != waitCancels().end()) {
-        fn = std::move(it->second.fn);
-        waitCancels().erase(it);
+    {
+        WaitCancels& w = waitCancels();
+        std::scoped_lock lock(w.mutex);
+        if (auto node = w.map.extract(th))
+            fn = std::move(node.mapped().fn);
     }
     clearWait(th);
     if (fn)
@@ -422,11 +529,92 @@ bool luau::takeWait(lua_State* th, int token) {
     return current;
 }
 
-void luau::resumeThread(lua_State* th, int nargs) {
+namespace {
+    constexpr std::string_view kUnnamedScript = "(script)";
+    // 영구 보관: Span이 string_view만 가짐. 한도 뒤엔 공통 이름
+    constexpr std::size_t kMaxInterned = 4096;
+
+    struct NameHash {
+        using is_transparent = void;
+        std::size_t operator()(std::string_view s) const {
+            return std::hash<std::string_view>{}(s);
+        }
+    };
+
+    std::string_view internName(std::string_view name) {
+        static std::mutex mutex;
+        static std::unordered_set<std::string, NameHash, std::equal_to<>> names;
+        std::scoped_lock lock(mutex);
+        if (auto it = names.find(name); it != names.end())
+            return *it;
+        if (names.size() >= kMaxInterned)
+            return kUnnamedScript;
+        return *names.emplace(name).first;
+    }
+
+    std::string_view lastTwoComponents(std::string_view path) {
+        std::size_t last = path.rfind('/');
+        if (last == std::string_view::npos || last == 0)
+            return path;
+        std::size_t prev = path.rfind('/', last - 1);
+        return prev == std::string_view::npos ? path : path.substr(prev + 1);
+    }
+
+    // 막 시작할 함수: 새 스레드는 인자 아래, yield한 스레드는 가장 바깥 프레임
+    bool baseFunctionInfo(lua_State* th, int nargs, lua_Debug& ar) {
+        if (lua_status(th) == LUA_YIELD) {
+            int level = 0;
+            while (lua_getinfo(th, level + 1, "s", &ar))
+                level++;
+            return lua_getinfo(th, level, "sn", &ar);
+        }
+        if (lua_gettop(th) <= nargs || !lua_isfunction(th, -nargs - 1))
+            return false;
+        return lua_getinfo(th, -nargs - 1, "sn", &ar);
+    }
+
+    std::string_view resumeName(lua_State* th, int nargs) {
+        lua_Debug ar;
+        if (!baseFunctionInfo(th, nargs, ar) || !ar.short_src)
+            return kUnnamedScript;
+        std::array<char, 383> buf;
+        std::size_t size = 0;
+        auto append = [&](std::string_view part) {
+            part = part.substr(0, buf.size() - size);
+            std::ranges::copy(part, buf.begin() + size);
+            size += part.size();
+        };
+        append(lastTwoComponents(ar.short_src));
+        const bool lua = ar.what && std::string_view(ar.what) != "C";
+        if (lua && ar.linedefined > 0) {
+            std::array<char, 16> digits;
+            auto end = std::to_chars(
+                digits.data(), digits.data() + digits.size(), ar.linedefined
+            );
+            append(":");
+            append({digits.data(), end.ptr});
+        }
+        if (ar.name) {
+            append(" ");
+            append(ar.name);
+        }
+        return internName({buf.data(), size});
+    }
+}
+
+luau::ResumeSpan::ResumeSpan(lua_State* th, int nargs) {
+    if (profiler::recording())
+        scope.emplace(resumeName(th, nargs), true);
+}
+
+void luau::resumeThread(lua_State* th, int nargs, lua_State* from) {
     // 인자보다 위에서 push, pop
     clearWait(th);
 
-    int status = lua_resume(th, nullptr, nargs);
+    // 오류로 빠져도 닫힘
+    ResumeSpan span(th, nargs);
+
+    int status = lua_resume(th, from, nargs);
 
     if (status == LUA_YIELD || status == LUA_BREAK)
         return;
@@ -436,7 +624,12 @@ void luau::resumeThread(lua_State* th, int nargs) {
         std::string err = msg ? msg : "unknown error";
         const char* trace = lua_debugtrace(th);
 
-        Logger::Log(err + "\n" + (trace ? trace : ""), "Error");
+        std::string traceback = trace ? trace : "";
+        Host* host = hostOf(th);
+        if (host && host->errorSink)
+            host->errorSink(err, traceback);
+        else
+            Logger::Log(err + "\n" + traceback, "Error");
     }
 
     ThreadDone done;
@@ -460,6 +653,23 @@ namespace {
     void destroyPooledContext(lua_State*, void* p) {
         std::destroy_at(static_cast<luau::environmentContext*>(p));
     }
+}
+
+luau::environmentContext* luau::newContext(
+    lua_State* L,
+    const environmentContext& init
+) {
+    luaL_checkstack(L, 1, "newContext");
+    lua_setuserdatadtor(L, kContextPoolTag, destroyPooledContext);
+    auto* c = std::construct_at(
+        static_cast<environmentContext*>(lua_newuserdatatagged(
+            L, sizeof(environmentContext), kContextPoolTag
+        )),
+        init
+    );
+    lua_ref(L, -1);
+    lua_pop(L, 1);
+    return c;
 }
 
 luau::environmentContext* luau::internContext(lua_State* L) {

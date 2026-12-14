@@ -5,6 +5,7 @@ module;
 export module luau:object.event;
 import :common;
 import :taskScheduler;
+import :library.task;
 import logger;
 import signal_safe;
 
@@ -43,6 +44,7 @@ export namespace luau {
     }
 
     // State 닫기 전 호출: 핸들러 제거. 함수 ref는 해제 안 함
+    // 그 State의 스케줄러에 묶인 Event만 정리
     void releaseEventsFor(lua_State* main);
 
     class Event {
@@ -53,8 +55,6 @@ export namespace luau {
 
        private:
         std::shared_ptr<Impl> impl;
-
-        void post(Pusher push) const;
 
         template <typename T>
         static constexpr bool isCString =
@@ -79,8 +79,21 @@ export namespace luau {
                 return Stored<T>(std::move(v));
         }
 
+        template <typename... Args>
+        static Pusher pusher(Args... args) {
+            std::tuple<Stored<Args>...> tup(store(std::move(args))...);
+            return [tup = std::move(tup)](lua_State* L) {
+                std::apply([L](const auto&... v) { (pushArg(L, v), ...); }, tup);
+                return static_cast<int>(sizeof...(Args));
+            };
+        }
+
+        static void post(const std::weak_ptr<Impl>& weak, Pusher push);
+
        public:
         Event();
+        // 연결, 실행은 scheduler를 drain하는 스레드에서만
+        explicit Event(TaskScheduler& scheduler);
         ~Event();
 
         Event(const Event&) = delete;
@@ -88,12 +101,15 @@ export namespace luau {
 
         template <typename... Args>
         void fire(Args... args) const {
-            post([tup = std::tuple<Stored<Args>...>(store(std::move(args))...)](
-                     lua_State* L
-                 ) {
-                std::apply([L](const auto&... v) { (pushArg(L, v), ...); }, tup);
-                return static_cast<int>(sizeof...(Args));
-            });
+            post(impl, pusher(std::move(args)...));
+        }
+
+        // 아무 스레드에서 호출 가능. Event가 사라진 뒤의 호출은 무시
+        template <typename... Args>
+        std::function<void(Args...)> firer() const {
+            return [weak = std::weak_ptr<Impl>(impl)](Args... args) {
+                post(weak, pusher(std::move(args)...));
+            };
         }
 
         // 핸들러 수 (실행 전 Wait 포함)
@@ -101,7 +117,7 @@ export namespace luau {
 
         // 메인 스레드, GC 소멸자 안 금지(lua_unref)
         void disconnectAll() const;
-        // 앞서 보낸 fire가 실행된 뒤 끊음
+        // 앞서 보낸 fire가 실행된 뒤 끊음. 새 Connect, Wait은 바로 거부
         void disconnectAllLater() const;
 
         // State마다 하나만: objRegInfo::events 경유로만 호출
@@ -113,15 +129,12 @@ export namespace luau {
         ) const;
     };
 
-    // 연결이 e보다 먼저 끊겨야 함
     template <typename... Args>
     typename SafeSignal<Args...>::Connection relay(
         SafeSignal<Args...>& signal,
         const Event& e
     ) {
-        return signal.connect([&e](Args... args) {
-            e.fire(std::move(args)...);
-        });
+        return signal.connect(e.firer<Args...>());
     }
 }
 
@@ -133,11 +146,19 @@ struct luau::Event::Impl {
         lua_State* main = nullptr;
         int ref = 0;
         environmentContext* ctx = nullptr;
+        // Wait: 다른 yield로 넘어간 스레드를 재개하지 않도록 비교
+        const void* frame = nullptr;
     };
 
-    // 메인 스레드에서만 접근
+    // 생성 뒤 불변
+    TaskScheduler* scheduler = nullptr;
+
+    // scheduler를 drain하는 스레드에서만 접근
     std::vector<Handler> handlers;
     bool tracked = false;
+    // 다른 스레드의 firer가 잠시 잡은 Impl이 소멸 뒤에 실행되지 않도록
+    bool destroyed = false;
+    std::atomic<bool> closed{false};
 
     // 다른 스레드에서 fire: 원자적
     std::atomic<std::uint64_t> nextId{1};
@@ -183,41 +204,59 @@ struct luau::Event::Impl {
             if (!has(h.id))
                 continue;
 
-            if (h.isThread) {
-                lua_getref(h.main, h.ref);
-                lua_State* th = lua_tothread(h.main, -1);
-                lua_pop(h.main, 1);
+            // 예외가 나도 main 스택을 되돌리고 남은 핸들러 계속
+            const int top = lua_gettop(h.main);
+            try {
+                if (h.isThread) {
+                    lua_getref(h.main, h.ref);
+                    lua_State* th = lua_tothread(h.main, -1);
+                    lua_pop(h.main, 1);
 
-                if (lua_status(th) == LUA_YIELD) {
-                    int n = push(th);
-                    luau::resumeThread(th, n);
+                    if (lua_status(th) == LUA_YIELD &&
+                        luau::takeWait(th, h.ref) &&
+                        luau::library::task_frameFunc(th) == h.frame) {
+                        int n = push(th);
+                        luau::resumeThread(th, n);
+                    }
+
+                    remove(h.id);
+                    continue;
                 }
 
-                remove(h.id);
-                continue;
+                lua_State* th = lua_newthread(h.main);
+                lua_setthreaddata(th, h.ctx);
+
+                lua_getref(h.main, h.ref);
+                lua_xmove(h.main, th, 1);
+
+                if (h.once)
+                    remove(h.id);
+
+                int n = push(th);
+                luau::resumeThread(th, n);
+
+                lua_pop(h.main, 1);
+            } catch (const std::exception& e) {
+                lua_settop(h.main, top);
+                if (h.isThread)
+                    remove(h.id);
+                Logger::Log(e.what(), "Error");
             }
-
-            lua_State* th = lua_newthread(h.main);
-            lua_setthreaddata(th, h.ctx);
-
-            lua_getref(h.main, h.ref);
-            lua_xmove(h.main, th, 1);
-
-            if (h.once)
-                remove(h.id);
-
-            int n = push(th);
-            luau::resumeThread(th, n);
-
-            lua_pop(h.main, 1);
         }
     }
 };
 
 luau::Event::Event()
-    : impl(std::make_shared<Impl>()) {}
+    : Event(TaskScheduler::getInstance()) {}
 
-luau::Event::~Event() = default;
+luau::Event::Event(TaskScheduler& scheduler)
+    : impl(std::make_shared<Impl>()) {
+    impl->scheduler = &scheduler;
+}
+
+luau::Event::~Event() {
+    impl->destroyed = true;
+}
 
 std::size_t luau::Event::handlerCount() const {
     return impl->count.load();
@@ -229,10 +268,11 @@ void luau::Event::disconnectAll() const {
 }
 
 void luau::Event::disconnectAllLater() const {
+    impl->closed = true;
     if (impl->count.load() == 0)
         return;
 
-    TaskScheduler::getInstance().post(
+    impl->scheduler->post(
         [weak = std::weak_ptr<Impl>(impl), limit = impl->nextId.load()] {
             auto self = weak.lock();
             if (!self)
@@ -247,15 +287,21 @@ void luau::Event::disconnectAllLater() const {
     );
 }
 
-void luau::Event::post(Pusher push) const {
-    if (impl->count.load() == 0)
-        return;
+void luau::Event::post(const std::weak_ptr<Impl>& weak, Pusher push) {
+    std::uint64_t limit;
+    TaskScheduler* scheduler;
+    {
+        auto self = weak.lock();
+        if (!self || self->count.load() == 0)
+            return;
+        limit = self->nextId.load();
+        scheduler = self->scheduler;
+    }
 
-    TaskScheduler::getInstance().post(
-        [weak = std::weak_ptr<Impl>(impl),
-         limit = impl->nextId.load(),
-         push = std::move(push)] {
-            if (auto self = weak.lock())
+    scheduler->post(
+        [weak, limit, push = std::move(push)] {
+            auto self = weak.lock();
+            if (self && !self->destroyed)
                 self->dispatch(limit, push);
         }
     );
@@ -281,11 +327,12 @@ namespace {
 }
 
 void luau::releaseEventsFor(lua_State* main) {
+    TaskScheduler* scheduler = &schedulerOf(main);
     std::vector<std::shared_ptr<Event::Impl>> alive;
     {
         std::scoped_lock lock(liveMutex);
         for (const auto& w : liveImpls())
-            if (auto impl = w.lock())
+            if (auto impl = w.lock(); impl && impl->scheduler == scheduler)
                 alive.push_back(std::move(impl));
     }
 
@@ -357,8 +404,12 @@ namespace {
         }
 
         auto impl = h.impl.lock();
-        if (!impl)
+        if (!impl || impl->closed)
             luaL_error(L, "event '%s' is no longer valid", h.name.c_str());
+        if (impl->scheduler != &luau::schedulerOf(L))
+            luaL_error(
+                L, "event '%s' belongs to another thread", h.name.c_str()
+            );
         return impl;
     }
 
@@ -462,9 +513,11 @@ namespace {
         hd.ref = lua_ref(L, -1);
         lua_pop(L, 1);
         hd.ctx = luau::internContext(L);
+        hd.frame = luau::library::task_frameFunc(L);
 
         track(impl);
         impl->add(hd);
+        luau::markWait(L, hd.ref);
 
         return lua_yield(L, 0);
     }

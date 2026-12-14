@@ -6,6 +6,12 @@ import luau;
 using namespace std::chrono_literals;
 using luau::SecurityType;
 
+#ifdef _WIN32
+#define POSIX_ONLY() GTEST_SKIP() << "POSIX commands"
+#else
+#define POSIX_ONLY() static_cast<void>(0)
+#endif
+
 namespace {
     // Logger 접두어("<시각> [파일:줄]: ") 제거
     std::string strip(const std::string& s) {
@@ -127,6 +133,7 @@ TEST(Process, SetEnvAndGetEnv) {
 }
 
 TEST(Process, SpawnedChildInheritsSetEnv) {
+    POSIX_ONLY();
     Fixture f;
     f.run(R"(
         Process.SetEnv("VKLR_PROCESS_INHERIT", "yes")
@@ -138,6 +145,7 @@ TEST(Process, SpawnedChildInheritsSetEnv) {
 }
 
 TEST(Process, EchoDeliversOutputThenExit) {
+    POSIX_ONLY();
     Fixture f;
     EXPECT_EQ(
         f.run(R"(
@@ -154,6 +162,7 @@ TEST(Process, EchoDeliversOutputThenExit) {
 }
 
 TEST(Process, HandlerConnectedLateInSameRunGetsFirstOutput) {
+    POSIX_ONLY();
     Fixture f;
     f.run(R"(
         local c = Process.Spawn({"/bin/echo", "early"})
@@ -165,6 +174,7 @@ TEST(Process, HandlerConnectedLateInSameRunGetsFirstOutput) {
 }
 
 TEST(Process, ExitCodeFromShell) {
+    POSIX_ONLY();
     Fixture f;
     f.run(R"(
         local c = Process.Spawn({"/bin/sh", "-c", "exit 3"})
@@ -174,6 +184,7 @@ TEST(Process, ExitCodeFromShell) {
 }
 
 TEST(Process, ArgumentsAreNotShellInterpreted) {
+    POSIX_ONLY();
     Fixture f;
     f.run(R"(
         local c = Process.Spawn({"/bin/echo", "$HOME; rm -rf x | `id`"})
@@ -183,6 +194,7 @@ TEST(Process, ArgumentsAreNotShellInterpreted) {
 }
 
 TEST(Process, StderrIsSeparateUnlessMerged) {
+    POSIX_ONLY();
     Fixture f;
     f.run(R"(
         local c = Process.Spawn({"/bin/sh", "-c", "echo out; echo err 1>&2"})
@@ -208,6 +220,7 @@ TEST(Process, StderrIsSeparateUnlessMerged) {
 }
 
 TEST(Process, StdinRoundTripThroughCat) {
+    POSIX_ONLY();
     Fixture f;
     f.run(R"(
         local c = Process.Spawn({"/bin/cat"}, { Stdin = true })
@@ -221,6 +234,7 @@ TEST(Process, StdinRoundTripThroughCat) {
 }
 
 TEST(Process, WriteErrors) {
+    POSIX_ONLY();
     Fixture f;
     EXPECT_NE(
         f.error(R"(Process.Spawn({"/bin/echo"}):Write("x"))").find("Stdin = true"),
@@ -238,6 +252,7 @@ TEST(Process, WriteErrors) {
 }
 
 TEST(Process, KillTerminatesChild) {
+    POSIX_ONLY();
     Fixture f;
     f.run(R"(
         local c = Process.Spawn({"/bin/sleep", "30"})
@@ -288,6 +303,7 @@ TEST(Process, InvalidSpawnArguments) {
 }
 
 TEST(Process, CwdAndEnvOptions) {
+    POSIX_ONLY();
     Fixture f;
     std::string dir =
         std::filesystem::canonical(std::filesystem::temp_directory_path()).string();
@@ -308,6 +324,7 @@ TEST(Process, CwdAndEnvOptions) {
 }
 
 TEST(Process, ClosingStateKillsRunningChildren) {
+    POSIX_ONLY();
     auto f = std::make_unique<Fixture>();
     f->run(R"(
         for i = 1, 3 do
@@ -325,6 +342,7 @@ TEST(Process, ClosingStateKillsRunningChildren) {
 }
 
 TEST(Process, CollectedHandleStillDeliversExit) {
+    POSIX_ONLY();
     Fixture f;
     f.run(R"(
         Process.Spawn({"/bin/sh", "-c", "sleep 0.2; exit 7"}).Exited:Connect(
@@ -335,6 +353,7 @@ TEST(Process, CollectedHandleStillDeliversExit) {
 }
 
 TEST(Process, OutputIsChunkedAndBackpressured) {
+    POSIX_ONLY();
     namespace limits = luau::library::process;
     constexpr int kTotal = 3'000'000;
 
@@ -367,6 +386,7 @@ TEST(Process, OutputIsChunkedAndBackpressured) {
 }
 
 TEST(Process, ChildIsReadOnly) {
+    POSIX_ONLY();
     Fixture f;
     EXPECT_NE(
         f.error(R"(Process.Spawn({"/bin/echo"}).Pid = 1)").find("read-only"),

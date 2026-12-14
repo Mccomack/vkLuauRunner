@@ -18,7 +18,7 @@ export namespace luau::library {
     // 전역 Process. 같은 State에 한 번만
     void registerProcess(lua_State* L);
 
-    // 자식 출력 중 메인 스레드가 아직 전달하지 않은 바이트 합
+    // 자식 출력 중 소유 State가 아직 전달하지 않은 바이트 합
     std::size_t processQueuedBytes();
     std::size_t processLiveChildren();
 
@@ -53,19 +53,26 @@ namespace {
     };
 
     struct Child {
+        // 소유 State의 스케줄러. 그 State가 닫히기 전에 IO 스레드 join
+        TaskScheduler* scheduler;
         SDL_Process* proc = nullptr;
         std::int64_t pid = 0;
         lua_State* main = nullptr;
         bool stdinPipe = false;
         bool mergeStderr = false;
 
-        // 메인 스레드에서만 접근
+        // 소유 State 스레드에서만 접근
         bool running = true;
         std::optional<int> exitCode;
         bool stdinClosedByScript = false;
 
         luau::Event output;
         luau::Event exited;
+
+        explicit Child(TaskScheduler& s)
+            : scheduler(&s),
+              output(s),
+              exited(s) {}
 
         // 아래는 m으로 보호. proc의 Wait, Kill도 m 안에서만
         std::mutex m;
@@ -81,7 +88,7 @@ namespace {
 
         ~Child() {
             shutdown();
-            TaskScheduler::getInstance().cancelOwner(this);
+            scheduler->cancelOwner(this);
             if (proc)
                 SDL_DestroyProcess(proc);
         }
@@ -94,7 +101,7 @@ namespace {
             cv.notify_one();
         }
 
-        // 메인 스레드. IO 스레드가 강제 종료와 회수 후 끝남
+        // 소유 State 스레드. IO 스레드가 강제 종료와 회수 후 끝남
         void shutdown() {
             {
                 std::scoped_lock lock(m);
@@ -126,18 +133,26 @@ namespace {
         void runIo(std::weak_ptr<Child> self);
     };
 
-    // 메인 스레드에서만 접근
+    // 모든 State가 공유. 항목의 Child는 소유 State 스레드에서만 사용
+    std::mutex childrenMutex;
+
     std::vector<std::shared_ptr<Child>>& children() {
         static std::vector<std::shared_ptr<Child>> v;
         return v;
     }
 
+    // getenv, setenv 동시 호출 보호. SDL 전역 환경의 지연 생성도 포함
+    std::mutex envMutex;
+
     void reap(const std::shared_ptr<Child>& c) {
-        auto& list = children();
-        auto it = std::ranges::find(list, c);
-        if (it == list.end())
-            return;
-        list.erase(it);
+        {
+            std::scoped_lock lock(childrenMutex);
+            auto& list = children();
+            auto it = std::ranges::find(list, c);
+            if (it == list.end())
+                return;
+            list.erase(it);
+        }
         if (c->io.joinable())
             c->io.join();
     }
@@ -156,7 +171,7 @@ namespace {
         std::string writing;
         std::vector<char> buf(limits::kChunkSize);
         auto idle = std::chrono::milliseconds(1);
-        auto& scheduler = TaskScheduler::getInstance();
+        TaskScheduler& scheduler = *this->scheduler;
 
         auto readFrom = [&](SDL_IOStream*& s, bool isStderr) {
             if (!s || queued.load() >= limits::kMaxQueuedBytes)
@@ -244,8 +259,16 @@ namespace {
                     exited.fire(code);
                     scheduler.post(
                         [self] {
-                            if (auto c = self.lock())
-                                reap(c);
+                            auto c = self.lock();
+                            if (!c)
+                                return;
+                            // 앞선 fire는 전달됨. 핸들러가 잡은 Child 순환 해제
+                            for (const luau::Event* e :
+                                 {&c->output, &c->exited}) {
+                                e->disconnectAll();
+                                e->disconnectAllLater();
+                            }
+                            reap(c);
                         },
                         this
                     );
@@ -278,23 +301,29 @@ namespace {
 
     // 창 없는 앱이 자식보다 먼저 끝나지 않게 예약 작업 유지
     void keepAlive(std::weak_ptr<Child> weak) {
-        TaskScheduler::getInstance().postDelayed(
+        auto c = weak.lock();
+        if (!c)
+            return;
+        c->scheduler->postDelayed(
             std::chrono::milliseconds(50),
             [weak] {
                 if (auto c = weak.lock(); c && c->running)
                     keepAlive(weak);
             },
-            weak.lock().get()
+            c.get()
         );
     }
 
     void closeChildrenOf(lua_State* main) {
-        auto& list = children();
         std::vector<std::shared_ptr<Child>> mine;
-        for (auto& c : list)
-            if (c->main == main)
-                mine.push_back(c);
-        std::erase_if(list, [&](const auto& c) { return c->main == main; });
+        {
+            std::scoped_lock lock(childrenMutex);
+            auto& list = children();
+            for (auto& c : list)
+                if (c->main == main)
+                    mine.push_back(c);
+            std::erase_if(list, [&](const auto& c) { return c->main == main; });
+        }
 
         for (auto& c : mine) {
             c->shutdown();
@@ -303,12 +332,11 @@ namespace {
     }
 
     void ensureCloseHook() {
-        static bool added = false;
-        if (added)
-            return;
-        added = true;
         static const int key = 0;
-        luau::addStateCloseHook(&key, closeChildrenOf);
+        [[maybe_unused]] static const bool added = [] {
+            luau::addStateCloseHook(&key, closeChildrenOf, true);
+            return true;
+        }();
     }
 
     bool hasNul(std::string_view s) {
@@ -412,6 +440,7 @@ namespace {
         if (!env)
             throw std::runtime_error(SDL_GetError());
 
+        std::unique_lock lock(envMutex);
         if (char** vars = SDL_GetEnvironmentVariables(SDL_GetEnvironment())) {
             for (char** p = vars; *p; p++) {
                 std::string_view entry(*p);
@@ -425,6 +454,7 @@ namespace {
             }
             SDL_free(vars);
         }
+        lock.unlock();
 
         for (const auto& [name, value] : spec.env) {
             if (value)
@@ -630,16 +660,21 @@ namespace {
         lua_setmetatable(L, -2);
     }
 
-    // luaL_error 금지: SpawnSpec의 std::string 소멸자가 건너뛰어짐
     int lSpawn(lua_State* L) {
         SpawnSpec spec = parseSpawn(L);
 
-        if (children().size() >= limits::kMaxChildren)
-            throw std::runtime_error("Process.Spawn: too many running children");
+        {
+            std::scoped_lock lock(childrenMutex);
+            if (children().size() >= limits::kMaxChildren)
+                throw std::runtime_error(
+                    "Process.Spawn: too many running children"
+                );
+        }
 
         SDL_Process* proc = startProcess(spec);
 
-        auto child = std::make_shared<Child>();
+        TaskScheduler& scheduler = luau::schedulerOf(L);
+        auto child = std::make_shared<Child>(scheduler);
         child->proc = proc;
         child->pid = SDL_GetNumberProperty(
             SDL_GetProcessProperties(proc), SDL_PROP_PROCESS_PID_NUMBER, 0
@@ -649,9 +684,12 @@ namespace {
         child->mergeStderr = spec.mergeStderr;
 
         ensureCloseHook();
-        children().push_back(child);
+        {
+            std::scoped_lock lock(childrenMutex);
+            children().push_back(child);
+        }
         // 지연 시작: 같은 실행 구간에서 Connect한 핸들러가 첫 출력부터 받음
-        TaskScheduler::getInstance().post(
+        scheduler.post(
             [weak = std::weak_ptr<Child>(child)] {
                 auto c = weak.lock();
                 if (!c)
@@ -673,28 +711,36 @@ namespace {
 
     int lGetEnv(lua_State* L) {
         const char* name = luaL_checkstring(L, 1);
-        const char* value =
-            SDL_GetEnvironmentVariable(SDL_GetEnvironment(), name);
+        std::optional<std::string> value;
+        {
+            std::scoped_lock lock(envMutex);
+            if (const char* v =
+                    SDL_GetEnvironmentVariable(SDL_GetEnvironment(), name))
+                value = v;
+        }
         if (value)
-            lua_pushstring(L, value);
+            lua_pushlstring(L, value->data(), value->size());
         else
             lua_pushnil(L);
         return 1;
     }
 
-    // luaL_error 금지: std::string 소멸자가 건너뛰어짐
     int lSetEnv(lua_State* L) {
         std::string name = checkedString(L, 1, "Process.SetEnv: name");
         validateEnvName(name);
 
+        std::optional<std::string> value;
+        if (!lua_isnoneornil(L, 2))
+            value = checkedString(L, 2, "Process.SetEnv: value");
+
         bool ok;
-        if (lua_isnoneornil(L, 2)) {
-            ok = SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), name.c_str());
-        } else {
-            std::string value = checkedString(L, 2, "Process.SetEnv: value");
-            ok = SDL_SetEnvironmentVariable(
-                SDL_GetEnvironment(), name.c_str(), value.c_str(), true
-            );
+        {
+            std::scoped_lock lock(envMutex);
+            SDL_Environment* env = SDL_GetEnvironment();
+            ok = value ? SDL_SetEnvironmentVariable(
+                             env, name.c_str(), value->c_str(), true
+                         )
+                       : SDL_UnsetEnvironmentVariable(env, name.c_str());
         }
         if (!ok)
             throw std::runtime_error(
@@ -729,6 +775,7 @@ void luau::library::setProcessId(std::int64_t pid) {
 }
 
 std::size_t luau::library::processQueuedBytes() {
+    std::scoped_lock lock(childrenMutex);
     std::size_t total = 0;
     for (const auto& c : children())
         total += c->queued.load();
@@ -736,6 +783,7 @@ std::size_t luau::library::processQueuedBytes() {
 }
 
 std::size_t luau::library::processLiveChildren() {
+    std::scoped_lock lock(childrenMutex);
     return children().size();
 }
 

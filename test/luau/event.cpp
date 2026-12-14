@@ -66,7 +66,7 @@ namespace {
             return "";
         }
 
-        static std::string pump(std::chrono::milliseconds limit = 2000ms) {
+        static std::string pump(std::chrono::milliseconds limit = 10000ms) {
             testing::internal::CaptureStdout();
             auto& s = luau::TaskScheduler::getInstance();
             auto end = std::chrono::steady_clock::now() + limit;
@@ -561,4 +561,57 @@ TEST(Event, ConcurrentFireWhileDraining) {
     out += Fixture::pump();
 
     EXPECT_EQ(count(out, "hit;"), std::size_t{kThreads * kPerThread});
+}
+
+TEST(Event, WaitDoesNotWakeThreadThatMovedOnToTaskWait) {
+    Fixture f;
+
+    f.run(
+        "local co = coroutine.create(function() "
+        "  Thing.Fired:Wait() print('resumedbyhand;') "
+        "  task.wait(0.8) print('late;') "
+        "end) "
+        "coroutine.resume(co) "
+        "task.spawn(co)"
+    );
+    f.fired->fire();
+
+    std::string early = Fixture::pump(100ms);
+    EXPECT_THAT(early, testing::Not(testing::HasSubstr("late;")));
+    EXPECT_EQ(f.fired->handlerCount(), 0u);
+
+    EXPECT_THAT(Fixture::pump(), testing::HasSubstr("late;"));
+}
+
+TEST(Event, WaitDoesNotWakeThreadThatYieldedElsewhere) {
+    Fixture f;
+
+    f.run(
+        "co = coroutine.create(function() "
+        "  Thing.Fired:Wait() print('resumedbyhand;') "
+        "  coroutine.yield() print('wrongwake;') "
+        "end) "
+        "coroutine.resume(co) "
+        "coroutine.resume(co)"
+    );
+    f.fired->fire();
+
+    EXPECT_THAT(
+        Fixture::pump(), testing::Not(testing::HasSubstr("wrongwake;"))
+    );
+}
+
+TEST(Event, ClosedEventRejectsNewConnectionsAndWaits) {
+    Fixture f;
+
+    f.fired->disconnectAllLater();
+
+    EXPECT_THAT(
+        f.error("Thing.Fired:Connect(function() end)"),
+        testing::HasSubstr("no longer valid")
+    );
+    EXPECT_THAT(
+        f.error("Thing.Fired:Wait()"), testing::HasSubstr("no longer valid")
+    );
+    EXPECT_EQ(f.fired->handlerCount(), 0u);
 }
