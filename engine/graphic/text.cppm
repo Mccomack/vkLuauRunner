@@ -430,6 +430,13 @@ graphic::text::TextVertex::getAttributeDescriptions() {
 }
 
 namespace {
+    constexpr float TAB_SPACES = 4.0f;
+
+    // 폰트에서 찾지 않음: 없으면 대체 폰트를 전부 읽고 '?'로 그려짐
+    bool isControl(char32_t cp) {
+        return cp < 0x20 || (cp >= 0x7F && cp < 0xA0);
+    }
+
     using FontBytes = std::shared_ptr<const std::vector<unsigned char>>;
 
     // 창마다 렌더러가 있어 수십 MB 시스템 폰트를 한 벌만 둠
@@ -806,7 +813,11 @@ float graphic::text::GlyphAtlas::advanceOf(char32_t codepoint) const {
         return it->second;
 
     float advance = 0.0f;
-    if (std::optional<float> own = rasterizer->advance(codepoint))
+    if (codepoint == U'\t')
+        advance = advanceOf(U' ') * TAB_SPACES;
+    else if (isControl(codepoint))
+        advance = 0.0f;
+    else if (std::optional<float> own = rasterizer->advance(codepoint))
         advance = *own;
     else if (std::optional<float> question = rasterizer->advance(U'?'))
         advance = *question;
@@ -1074,11 +1085,7 @@ void graphic::text::Renderer::uploadAtlasRows(
 
     commandBuffer.end();
 
-    vk::SubmitInfo submitInfo{
-        .commandBufferCount = 1, .pCommandBuffers = &*commandBuffer
-    };
-    queue.submit(submitInfo, nullptr);
-    queue.waitIdle();
+    graphic::submitAndWait(device, queue, commandBuffer);
 }
 
 void graphic::text::Renderer::flushAtlas(
@@ -1378,6 +1385,11 @@ void graphic::text::GlyphAtlas::layout(
         if (cp == U'\n') {
             cursorX = 0.0f;
             cursorY += lineHeight * metricScale;
+            continue;
+        }
+
+        if (isControl(cp)) {
+            cursorX += advanceOf(cp) * metricScale;
             continue;
         }
 

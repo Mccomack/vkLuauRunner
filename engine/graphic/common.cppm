@@ -99,6 +99,13 @@ export namespace graphic {
         vk::MemoryPropertyFlags properties
     );
 
+    // queue.waitIdle과 달리 같은 큐의 present는 기다리지 않음
+    void submitAndWait(
+        const vk::raii::Device& device,
+        const vk::raii::Queue& queue,
+        const vk::raii::CommandBuffer& commandBuffer
+    );
+
     vk::Viewport newViewport(vk::Extent2D swapchainExtent);
     vk::Rect2D newScissor(vk::Extent2D swapchainExtent);
 }
@@ -187,4 +194,19 @@ vk::Rect2D graphic::newScissor(vk::Extent2D swapchainExtent) {
     };
 
     return scissor;
+}
+
+void graphic::submitAndWait(
+    const vk::raii::Device& device,
+    const vk::raii::Queue& queue,
+    const vk::raii::CommandBuffer& commandBuffer
+) {
+    vk::raii::Fence fence(device, vk::FenceCreateInfo{});
+    queue.submit(
+        vk::SubmitInfo{
+            .commandBufferCount = 1, .pCommandBuffers = &*commandBuffer
+        },
+        *fence
+    );
+    std::ignore = device.waitForFences(*fence, vk::True, UINT64_MAX);
 }

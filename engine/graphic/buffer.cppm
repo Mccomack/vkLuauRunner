@@ -109,12 +109,7 @@ void graphic::buffer::copyBuffer(
 
     commandBuffer.end();
 
-    vk::SubmitInfo submitInfo{
-        .commandBufferCount = 1, .pCommandBuffers = &*commandBuffer
-    };
-
-    graphicsQueue.submit(submitInfo, nullptr);
-    graphicsQueue.waitIdle();
+    graphic::submitAndWait(device, graphicsQueue, commandBuffer);
 }
 
 graphic::Buffer graphic::buffer::createVertexBuffer(

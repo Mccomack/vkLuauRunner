@@ -220,6 +220,29 @@ TEST(GlyphAtlas, MeasureUsesAdvanceWithoutRasterizing) {
     );
 }
 
+TEST(GlyphAtlas, ControlCharsAreNotLookedUpOrDrawn) {
+    Fixture f;
+
+    auto v = f.layout("\r\x01\x7F");
+
+    EXPECT_TRUE(v.empty());
+    EXPECT_EQ(f.fake->count(U'\r'), 0u);
+    EXPECT_EQ(f.fake->count(0x01), 0u);
+    EXPECT_EQ(f.fake->count(0x7F), 0u);
+    EXPECT_FLOAT_EQ(f.atlas.measure("a\r\x01", 48.0f).x, 20.0f);
+}
+
+TEST(GlyphAtlas, TabAdvancesFourSpaces) {
+    Fixture f;
+
+    auto v = f.layout("\ta");
+
+    EXPECT_EQ(f.fake->count(U'\t'), 0u);
+    EXPECT_FLOAT_EQ(f.atlas.measure("\t", 48.0f).x, 80.0f);
+    ASSERT_EQ(v.size(), 4u);
+    EXPECT_FLOAT_EQ(v[0].pos.x, 80.0f);
+}
+
 TEST(GlyphAtlas, MissingGlyphUsesQuestionMarkAndIsAskedOnce) {
     Fixture f;
     f.fake->absent.insert(0xAC00);

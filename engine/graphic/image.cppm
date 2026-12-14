@@ -4,6 +4,7 @@ module;
 export module graphic:image;
 import :common;
 import :buffer;
+export import :imageSlots;
 import content;
 import vfs;
 import pngImage;
@@ -14,7 +15,7 @@ import std;
 import vulkan;
 
 export namespace graphic::image {
-    // 장치마다 하나. 앱 수명 동안 지우지 않음
+    // 장치마다 하나. 슬롯이 차면 LRU로 축출하고 GPU가 끝난 뒤 해제
     class Cache {
        public:
         static constexpr std::uint32_t MAX_IMAGES = 256;
@@ -29,10 +30,18 @@ export namespace graphic::image {
 
         const vk::raii::DescriptorSetLayout& layout() const { return setLayout; }
 
-        // 콘텐츠 루트 기준 PNG. 실패도 기억해 한 번만 로그. 큐 대기함
-        std::optional<std::uint32_t> load(std::string_view path);
+        // 콘텐츠 루트 기준 PNG. 실패 로그 한 번, 재시도 간격 증가. 큐 대기
+        std::optional<std::uint32_t> load(
+            std::string_view path,
+            std::uint64_t lastSubmitted,
+            const std::function<std::uint64_t()>& completedSerial
+        );
 
-        // 0은 흰 1x1
+        // completed 이하 제출이 끝났을 때 축출한 텍스처 해제
+        void collect(std::uint64_t completed);
+        bool hasPending() const { return slots.pending() > 0; }
+
+        // 0, 축출된 번호, 모르는 번호는 흰 1x1
         vk::DescriptorSet set(std::uint32_t index) const;
 
        private:
@@ -51,15 +60,25 @@ export namespace graphic::image {
         vk::raii::Sampler sampler = nullptr;
         vk::raii::DescriptorSetLayout setLayout = nullptr;
         vk::raii::DescriptorPool pool = nullptr;
-        // pool보다 먼저 해제
+        // pool보다 먼저 해제. 0은 흰색, slot + 1이 슬롯
         std::vector<Texture> textures;
-        std::unordered_map<std::string, std::optional<std::uint32_t>> byPath;
+        std::vector<std::string> keyOf;
+        SlotLru slots{MAX_IMAGES};
+        struct Entry {
+            std::optional<std::uint32_t> index;
+            std::chrono::steady_clock::time_point retryAt;
+            std::chrono::seconds retryDelay{0};
+        };
 
-        std::uint32_t upload(
+        // 키는 정규화한 경로: "a.png", "./a.png"가 슬롯 하나를 공유
+        std::unordered_map<std::string, Entry> byPath;
+
+        Texture upload(
             std::span<const std::uint8_t> rgba,
             std::uint32_t width,
             std::uint32_t height
         );
+        void allocateSet(Texture& tex);
     };
 }
 
@@ -147,44 +166,112 @@ graphic::image::Cache::Cache(
         }
     );
 
+    textures.resize(MAX_IMAGES + 1);
+    keyOf.resize(MAX_IMAGES + 1);
     const std::array<std::uint8_t, 4> white{255, 255, 255, 255};
-    upload(white, 1, 1);
+    textures[0] = upload(white, 1, 1);
+    allocateSet(textures[0]);
 }
 
-std::optional<std::uint32_t> graphic::image::Cache::load(std::string_view path) {
-    std::string key(path);
-    if (auto it = byPath.find(key); it != byPath.end())
-        return it->second;
+std::optional<std::uint32_t> graphic::image::Cache::load(
+    std::string_view path,
+    std::uint64_t lastSubmitted,
+    const std::function<std::uint64_t()>& completedSerial
+) {
+    using namespace std::chrono_literals;
+    constexpr std::chrono::seconds kMaxRetryDelay = 60s;
+
+    // std::filesystem::path 금지: Windows에서 UTF-8이 ANSI로 깨짐
+    std::string slashed(path);
+    std::ranges::replace(slashed, '\\', '/');
+    std::vector<std::string_view> parts;
+    for (auto part : std::views::split(slashed, '/')) {
+        std::string_view s(part.begin(), part.end());
+        if (s.empty() || s == ".")
+            continue;
+        if (s == ".." && !parts.empty() && parts.back() != "..")
+            parts.pop_back();
+        else
+            parts.push_back(s);
+    }
+    std::string key;
+    for (std::string_view s : parts) {
+        if (!key.empty())
+            key += '/';
+        key += s;
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    auto it = byPath.find(key);
+    if (it != byPath.end() && it->second.index) {
+        slots.touch(*it->second.index - 1);
+        return it->second.index;
+    }
+    if (it != byPath.end() && now < it->second.retryAt)
+        return std::nullopt;
+
+    std::optional<std::uint32_t> slot = slots.take();
+    if (!slot) {
+        // 축출한 슬롯이 해제되기 전에는 더 축출하지 않음: 매 프레임 비우지 않게
+        if (slots.pending() == 0) {
+            if (std::optional<std::uint32_t> victim = slots.evict(lastSubmitted))
+                byPath.erase(keyOf[*victim + 1]);
+        }
+        collect(completedSerial());
+        slot = slots.take();
+        // 앞 프레임이 아직 씀: 실패로 치지 않고 다음 그리기에서 다시
+        if (!slot)
+            return std::nullopt;
+    }
 
     std::optional<std::uint32_t> result;
     try {
-        if (textures.size() > MAX_IMAGES)
-            throw std::runtime_error(
-                std::format("at most {} images can be loaded", MAX_IMAGES)
-            );
         std::optional<std::string> bytes = VFS(content::root()).readFile(path);
         if (!bytes)
             throw std::runtime_error("file not found in content");
         png::Image img = png::decode(*bytes, MAX_SIDE);
-        result = upload(
+        Texture tex = upload(
             img.rgba,
             static_cast<std::uint32_t>(img.width),
             static_cast<std::uint32_t>(img.height)
         );
+        allocateSet(tex);
+        textures[*slot + 1] = std::move(tex);
+        keyOf[*slot + 1] = key;
+        result = *slot + 1;
     } catch (const std::exception& e) {
-        Logger::Log(std::format("cannot load image \"{}\": {}", key, e.what()), "Error");
+        slots.cancel(*slot);
+        if (it == byPath.end())
+            Logger::Log(std::format("cannot load image \"{}\": {}", key, e.what()), "Error");
     }
-    byPath.emplace(std::move(key), result);
+
+    if (it == byPath.end())
+        it = byPath.emplace(std::move(key), Entry{}).first;
+    Entry& entry = it->second;
+    entry.index = result;
+    if (!result) {
+        entry.retryDelay =
+            std::min(std::max(entry.retryDelay * 2, std::chrono::seconds(1)),
+                     kMaxRetryDelay);
+        entry.retryAt = now + entry.retryDelay;
+    }
     return result;
 }
 
+void graphic::image::Cache::collect(std::uint64_t completed) {
+    for (std::uint32_t slot : slots.reclaim(completed)) {
+        textures[slot + 1] = Texture{};
+        keyOf[slot + 1].clear();
+    }
+}
+
 vk::DescriptorSet graphic::image::Cache::set(std::uint32_t index) const {
-    if (index >= textures.size())
+    if (index == 0 || !slots.isLive(index - 1))
         index = 0;
     return *textures[index].set;
 }
 
-std::uint32_t graphic::image::Cache::upload(
+graphic::image::Cache::Texture graphic::image::Cache::upload(
     std::span<const std::uint8_t> rgba,
     std::uint32_t width,
     std::uint32_t height
@@ -286,11 +373,7 @@ std::uint32_t graphic::image::Cache::upload(
         vk::PipelineStageFlagBits::eFragmentShader
     );
     cmd.end();
-    queue.submit(
-        vk::SubmitInfo{.commandBufferCount = 1, .pCommandBuffers = &*cmd},
-        nullptr
-    );
-    queue.waitIdle();
+    graphic::submitAndWait(device, queue, cmd);
 
     tex.view = vk::raii::ImageView(
         device,
@@ -308,6 +391,10 @@ std::uint32_t graphic::image::Cache::upload(
         }
     );
 
+    return tex;
+}
+
+void graphic::image::Cache::allocateSet(Texture& tex) {
     tex.set = std::move(
         device
             .allocateDescriptorSets(
@@ -335,7 +422,4 @@ std::uint32_t graphic::image::Cache::upload(
         },
         {}
     );
-
-    textures.push_back(std::move(tex));
-    return static_cast<std::uint32_t>(textures.size() - 1);
 }
