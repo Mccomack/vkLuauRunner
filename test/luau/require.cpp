@@ -639,3 +639,61 @@ TEST(Require, PkgAliasPointsToNodeModules) {
         ) << name;
     }
 }
+
+namespace {
+    constexpr const char* kPackagePermissions =
+        "return table.concat({"
+        "tostring(hasPermission('require')), "
+        "tostring(hasPermission('instance')), "
+        "tostring(hasPermission('window')), "
+        "tostring(hasPermission('worker'))}, ',')";
+}
+
+TEST(Require, PackageGetsOnlyThePackageCapabilities) {
+    Fixture f;
+    f.writeScript("node_modules/@me/pkg/init.luau", kPackagePermissions);
+    f.writeScript("plain.luau", kPackagePermissions);
+
+    EXPECT_THAT(
+        f.run("print(require('@me/pkg'))"),
+        testing::HasSubstr("true,true,false,false")
+    );
+    EXPECT_THAT(
+        f.run("print(require('plain'))"),
+        testing::HasSubstr("true,true,true,true")
+    );
+}
+
+TEST(Require, DirectPathIntoNodeModulesIsStillAPackage) {
+    Fixture f;
+    f.writeScript("node_modules/@me/pkg/init.luau", kPackagePermissions);
+
+    EXPECT_THAT(
+        f.run("print(require('node_modules/@me/pkg/init'))"),
+        testing::HasSubstr("true,true,false,false")
+    );
+}
+
+TEST(Require, PackageSiblingsAndDependenciesStayWithinTheLimit) {
+    Fixture f;
+    f.writeScript(
+        "node_modules/@me/pkg/init.luau", "return require('./inner')"
+    );
+    f.writeScript("node_modules/@me/pkg/inner.luau", kPackagePermissions);
+
+    EXPECT_THAT(
+        f.run("print(require('@me/pkg'))"),
+        testing::HasSubstr("true,true,false,false")
+    );
+}
+
+TEST(Require, PackageCannotGainWhatTheCallerLacks) {
+    Fixture f;
+    f.writeScript("node_modules/@me/pkg/init.luau", kPackagePermissions);
+    f.main.__sharedEnvData->capabilities = luau::Capability::eRequire;
+
+    EXPECT_THAT(
+        f.run("print(require('@me/pkg'))"),
+        testing::HasSubstr("true,false,false,false")
+    );
+}

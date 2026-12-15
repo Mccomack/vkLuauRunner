@@ -734,9 +734,10 @@ namespace {
         s->source = std::move(*source);
         s->vfs = std::make_shared<VFS>(location->vfs);
         s->vfs->moveTo(file.parent_path().generic_string());
-        s->capabilities = requested
-                              ? luau::narrow(ctx->capabilities, *requested)
-                              : ctx->capabilities;
+        const luau::Capability inherited =
+            luau::global::capabilitiesFor(*location, ctx->capabilities);
+        s->capabilities =
+            requested ? luau::narrow(inherited, *requested) : inherited;
         s->group = group;
         s->parentScheduler = &luau::schedulerOf(L);
         s->parentMain = main;

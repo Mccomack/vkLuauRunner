@@ -62,6 +62,10 @@ namespace luau {
         kAllCapabilities &
         ~(Capability::eProcess | Capability::eEnv | Capability::eShortcut);
 
+    // node_modules 아래 스크립트의 상한. 계산과 UI 트리 구성까지만
+    inline constexpr Capability kPackageCapabilities =
+        Capability::eRequire | Capability::eInstance;
+
     export constexpr bool hasAll(Capability held, Capability required) {
         return (held & required) == required;
     }
