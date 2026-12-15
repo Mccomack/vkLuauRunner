@@ -1,6 +1,7 @@
 module;
 #include <lua.h>
 #include <lualib.h>
+#include <nlohmann/json.hpp>
 
 export module luau:global.require;
 import :common;
@@ -17,6 +18,7 @@ export namespace luau::global {
     };
 
     // name에 suffixes를 차례로 붙여 첫 파일. require와 Worker.new가 공유
+    // "@author/pkg", "@pkg/*"는 위로 올라가며 찾은 node_modules 안의 패키지
     std::optional<ScriptLocation> resolveScript(
         lua_State* L,
         const VFS& base,
@@ -32,6 +34,110 @@ namespace {
     constexpr int kContextTag = 90;
 
     char loadingMarker;
+
+    std::optional<std::string> firstFile(
+        const VFS& vfs,
+        const std::string& path,
+        std::span<const std::string_view> suffixes
+    ) {
+        for (std::string_view suffix : suffixes) {
+            auto r = vfs.resolve(path + std::string(suffix));
+            if (r && vfs.isFile(*r))
+                return r;
+        }
+        return std::nullopt;
+    }
+
+    struct PackageName {
+        std::string_view directory;  // node_modules 기준
+        std::string_view subpath;    // 없으면 빈 값
+    };
+
+    // "@pkg/"는 node_modules 별칭 (npmluau). 그 뒤는 scope 없는 이름도 허용
+    std::optional<PackageName> parsePackageName(std::string_view name) {
+        constexpr std::string_view kAlias = "@pkg/";
+        if (name.starts_with(kAlias))
+            name.remove_prefix(kAlias.size());
+        else if (!name.starts_with('@'))
+            return std::nullopt;
+
+        std::size_t scope = 0;
+        if (name.starts_with('@')) {
+            const auto slash = name.find('/');
+            if (slash == std::string_view::npos || slash < 2)
+                return std::nullopt;
+            scope = slash + 1;
+        }
+
+        const auto end = std::min(name.find('/', scope), name.size());
+        const std::string_view pkg = name.substr(scope, end - scope);
+        if (pkg.empty() || pkg == "." || pkg == "..")
+            return std::nullopt;
+
+        return PackageName{
+            name.substr(0, end),
+            end < name.size() ? name.substr(end + 1) : std::string_view{}
+        };
+    }
+
+    std::optional<std::string> packageMain(
+        const VFS& vfs, const std::string& directory
+    ) {
+        auto text = vfs.readFile(directory + "/package.json");
+        if (!text)
+            return std::nullopt;
+
+        auto json = nlohmann::json::parse(*text, nullptr, false);
+        if (!json.is_object())
+            return std::nullopt;
+
+        auto main = json.find("main");
+        if (main == json.end() || !main->is_string())
+            return std::nullopt;
+        return main->get<std::string>();
+    }
+
+    std::optional<std::string> packageFile(
+        const VFS& vfs,
+        const std::string& directory,
+        std::string_view subpath,
+        std::span<const std::string_view> suffixes
+    ) {
+        if (!subpath.empty())
+            return firstFile(
+                vfs, directory + "/" + std::string(subpath), suffixes
+            );
+
+        if (auto main = packageMain(vfs, directory)) {
+            const std::string path = directory + "/" + *main;
+            if (auto file = vfs.resolve(path); file && vfs.isFile(*file))
+                return file;
+            return firstFile(vfs, path, suffixes);
+        }
+        return firstFile(vfs, directory, suffixes);
+    }
+
+    // 가장 가까운 node_modules의 패키지가 우선
+    std::optional<std::string> findPackageFile(
+        VFS vfs,
+        std::string_view name,
+        std::span<const std::string_view> suffixes
+    ) {
+        auto package = parsePackageName(name);
+        if (!package)
+            return std::nullopt;
+
+        const std::string relative =
+            "node_modules/" + std::string(package->directory);
+        do {
+            auto directory = vfs.resolve(relative);
+            if (directory && vfs.isDirectory(*directory))
+                return packageFile(
+                    vfs, *directory, package->subpath, suffixes
+                );
+        } while (vfs.moveToParent());
+        return std::nullopt;
+    }
 
     void pushRegistryTable(lua_State* L, const char* key) {
         lua_getfield(L, LUA_REGISTRYINDEX, key);
@@ -248,12 +354,11 @@ std::optional<luau::global::ScriptLocation> luau::global::resolveScript(
 
     std::optional<VFS> moduleVfs = callerModuleVfs(L, base);
     const VFS& vfs = moduleVfs ? *moduleVfs : base;
-    for (std::string_view suffix : suffixes) {
-        auto r = vfs.resolve(name + std::string(suffix));
-        if (r && vfs.isFile(*r))
-            return ScriptLocation{vfs, std::move(*r)};
-    }
-    return std::nullopt;
+    auto path = name.starts_with('@') ? findPackageFile(vfs, name, suffixes)
+                                      : firstFile(vfs, name, suffixes);
+    if (!path)
+        return std::nullopt;
+    return ScriptLocation{vfs, std::move(*path)};
 }
 
 int luau::global::lrequire(lua_State* L) {

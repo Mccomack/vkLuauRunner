@@ -516,3 +516,123 @@ TEST(Require, CacheIsPerSecurityLevel) {
 
     EXPECT_EQ(count(out, "loadingcounter"), 2u);
 }
+
+namespace {
+    void writePackage(
+        Fixture& f,
+        const std::string& dir,
+        const std::string& entry,
+        const std::string& source
+    ) {
+        f.writeScript(dir + "/package.json", "{\"main\": \"" + entry + "\"}");
+        f.writeScript(dir + "/" + entry, source);
+    }
+}
+
+TEST(Require, ScopedPackageUsesPackageJsonMain) {
+    Fixture f;
+    writePackage(
+        f, "node_modules/@me/pkg", "src/init.luau",
+        "return 'main:' .. require('./other')"
+    );
+    f.writeScript("node_modules/@me/pkg/src/other.luau", "return 'sibling'");
+
+    EXPECT_THAT(
+        f.run("print(require('@me/pkg'))"),
+        testing::HasSubstr("main:sibling")
+    );
+}
+
+TEST(Require, ScopedPackageWithoutMainUsesInit) {
+    Fixture f;
+    f.writeScript("node_modules/@me/pkg/init.luau", "return 'pkginit'");
+
+    EXPECT_THAT(
+        f.run("print(require('@me/pkg'))"), testing::HasSubstr("pkginit")
+    );
+}
+
+TEST(Require, ScopedPackageSubpath) {
+    Fixture f;
+    f.writeScript("node_modules/@me/pkg/util/math.luau", "return 'submodule'");
+
+    EXPECT_THAT(
+        f.run("print(require('@me/pkg/util/math'))"),
+        testing::HasSubstr("submodule")
+    );
+}
+
+TEST(Require, ScopedPackageNearestNodeModulesWins) {
+    Fixture f;
+    writePackage(f, "node_modules/@me/dep", "init.luau", "return 'outer'");
+    writePackage(
+        f, "node_modules/@me/pkg", "src/init.luau",
+        "return require('@me/dep')"
+    );
+
+    EXPECT_THAT(
+        f.run("print(require('@me/pkg'))"), testing::HasSubstr("outer")
+    );
+
+    Fixture g;
+    writePackage(g, "node_modules/@me/dep", "init.luau", "return 'outer'");
+    writePackage(
+        g, "node_modules/@me/pkg", "src/init.luau",
+        "return require('@me/dep')"
+    );
+    writePackage(
+        g, "node_modules/@me/pkg/node_modules/@me/dep", "init.luau",
+        "return 'nested'"
+    );
+
+    EXPECT_THAT(
+        g.run("print(require('@me/pkg'))"), testing::HasSubstr("nested")
+    );
+}
+
+TEST(Require, ScopedPackageNotFound) {
+    Fixture f;
+    f.writeScript("node_modules/@me/pkg/init.luau", "return 1");
+    f.writeScript("node_modules/@me/broken/package.json", "{\"main\": 1");
+
+    for (const char* name :
+         {"@me/nope", "@me", "@/pkg", "@me/..", "@me/broken",
+          "@me/pkg/nope"}) {
+        EXPECT_THAT(
+            f.error(std::format("require('{}')", name)),
+            testing::HasSubstr("not found")
+        ) << name;
+    }
+}
+
+TEST(Require, ScopedPackageMainCannotEscapeRoot) {
+    Fixture f;
+    f.writeScript(
+        "node_modules/@me/pkg/package.json",
+        "{\"main\": \"../../../../../outside.luau\"}"
+    );
+
+    EXPECT_THAT(
+        f.error("require('@me/pkg')"), testing::HasSubstr("not found")
+    );
+}
+
+TEST(Require, PkgAliasPointsToNodeModules) {
+    Fixture f;
+    writePackage(f, "node_modules/@me/pkg", "src/init.luau", "return 'scoped'");
+    f.writeScript("node_modules/plain/init.luau", "return 'unscoped'");
+    f.writeScript("node_modules/plain/sub.luau", "return 'sub'");
+
+    EXPECT_THAT(
+        f.run("print(require('@pkg/@me/pkg'), require('@pkg/plain'), "
+              "require('@pkg/plain/sub'), "
+              "require('@pkg/@me/pkg') == require('@me/pkg'))"),
+        testing::HasSubstr("scoped\tunscoped\tsub\ttrue")
+    );
+    for (const char* name : {"@pkg/", "@pkg/..", "@pkg/@me", "@pkg/nope"}) {
+        EXPECT_THAT(
+            f.error(std::format("require('{}')", name)),
+            testing::HasSubstr("not found")
+        ) << name;
+    }
+}
