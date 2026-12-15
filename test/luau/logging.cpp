@@ -4,8 +4,11 @@ import std;
 import luau;
 
 namespace {
-    std::string run(const std::string& src, luau::SecurityType level) {
-        luau::State main(level);
+    std::string run(
+        const std::string& src,
+        luau::Capability caps = luau::kDefaultCapabilities
+    ) {
+        luau::State main(caps);
         luau::global::registerDefaultFunctions(*main);
         luau::sandbox(main);
         luau::Environment env(main);
@@ -23,27 +26,16 @@ namespace {
 }
 
 TEST(Logging, WarnWritesAtWarnLevelWithAllArguments) {
-    std::string out = run("warn('careful', 1, true)", luau::SecurityType::eDefault);
+    std::string out = run("warn('careful', 1, true)");
     EXPECT_THAT(out, testing::HasSubstr("Warn"));
     EXPECT_THAT(out, testing::HasSubstr("careful\t1\ttrue"));
 }
 
 TEST(Logging, PrintErrorWritesAtErrorLevelWithoutThrowing) {
-    std::string out = run("printError('bad', 2) print('after')", luau::SecurityType::eDefault);
+    std::string out = run("printError('bad', 2) print('after')");
     EXPECT_THAT(out, testing::HasSubstr("Error"));
     EXPECT_THAT(out, testing::HasSubstr("bad\t2"));
     EXPECT_THAT(out, testing::HasSubstr("after"));
-}
-
-TEST(SecurityLevel, ReturnsTheCallersLevel) {
-    EXPECT_THAT(
-        run("print(getSecurityLevel())", luau::SecurityType::eDefault),
-        testing::HasSubstr(std::to_string(static_cast<int>(luau::SecurityType::eDefault)))
-    );
-    EXPECT_THAT(
-        run("print(getSecurityLevel())", luau::SecurityType::eUntrusted),
-        testing::HasSubstr(std::to_string(static_cast<int>(luau::SecurityType::eUntrusted)))
-    );
 }
 
 namespace {
@@ -54,9 +46,9 @@ namespace {
 }
 
 TEST(Logging, EachFunctionWritesItsOwnLevel) {
-    std::string warn = run("warn('w')", luau::SecurityType::eDefault);
-    std::string error = run("printError('e')", luau::SecurityType::eDefault);
-    std::string plain = run("print('p')", luau::SecurityType::eDefault);
+    std::string warn = run("warn('w')");
+    std::string error = run("printError('e')");
+    std::string plain = run("print('p')");
 
     EXPECT_TRUE(hasLevel(warn, "Warn"));
     EXPECT_FALSE(hasLevel(warn, "Error"));
@@ -67,45 +59,42 @@ TEST(Logging, EachFunctionWritesItsOwnLevel) {
 }
 
 TEST(Logging, ZeroArgumentsWriteAnEmptyLineAtTheLevel) {
-    std::string warn = run("warn()", luau::SecurityType::eDefault);
+    std::string warn = run("warn()");
     EXPECT_TRUE(hasLevel(warn, "Warn"));
     EXPECT_THAT(warn, testing::EndsWith("]: \n"));
 
-    std::string error = run("printError()", luau::SecurityType::eDefault);
+    std::string error = run("printError()");
     EXPECT_TRUE(hasLevel(error, "Error"));
     EXPECT_THAT(error, testing::EndsWith("]: \n"));
 
-    EXPECT_THAT(run("print()", luau::SecurityType::eDefault), testing::EndsWith("]: \n"));
+    EXPECT_THAT(run("print()"), testing::EndsWith("]: \n"));
 }
 
 TEST(Logging, NilArgumentsAreStringified) {
-    std::string out = run("warn(nil, 'x')", luau::SecurityType::eDefault);
+    std::string out = run("warn(nil, 'x')");
     EXPECT_THAT(out, testing::HasSubstr("nil\tx"));
 }
 
-TEST(Logging, UntrustedScriptsKeepTheirLevels) {
+TEST(Logging, ScriptsWithoutCapabilitiesKeepTheirLevels) {
     std::string out =
-        run("warn('uw') printError('ue')", luau::SecurityType::eUntrusted);
+        run("warn('uw') printError('ue')", luau::Capability::eNone);
     EXPECT_TRUE(hasLevel(out, "Warn"));
     EXPECT_TRUE(hasLevel(out, "Error"));
     EXPECT_THAT(out, testing::HasSubstr("uw"));
     EXPECT_THAT(out, testing::HasSubstr("ue"));
 }
 
-TEST(SecurityLevel, ReturnsANumberAndIgnoresArguments) {
-    EXPECT_THAT(
-        run("print(type(getSecurityLevel('x', 1)))", luau::SecurityType::eDefault),
-        testing::HasSubstr("number")
-    );
-}
-
-TEST(SecurityLevel, CoroutinesSeeTheSameLevel) {
-    for (auto level :
-         {luau::SecurityType::eDefault, luau::SecurityType::eUntrusted}) {
+TEST(Permission, CoroutinesSeeTheSamePermissions) {
+    const std::pair<luau::Capability, std::string> cases[] = {
+        {luau::kDefaultCapabilities, "co=true"},
+        {luau::Capability::eNone, "co=false"},
+    };
+    for (const auto& [caps, expected] : cases) {
         EXPECT_THAT(
-            run("print('co=' .. coroutine.wrap(function() return getSecurityLevel() end)())",
-                level),
-            testing::HasSubstr("co=" + std::to_string(static_cast<int>(level)))
+            run("print('co=' .. tostring(coroutine.wrap(function() "
+                "return hasPermission('worker') end)()))",
+                caps),
+            testing::HasSubstr(expected)
         );
     }
 }

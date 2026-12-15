@@ -180,31 +180,11 @@ namespace luau::library {
     }
 
     constexpr std::array kTaskMethods{
-        luau::funcRegInfo{
-            .name = "spawn",
-            .reqLevel = luau::SecurityType::eNone,
-            .func = task_lspawn
-        },
-        luau::funcRegInfo{
-            .name = "defer",
-            .reqLevel = luau::SecurityType::eNone,
-            .func = task_ldefer
-        },
-        luau::funcRegInfo{
-            .name = "delay",
-            .reqLevel = luau::SecurityType::eNone,
-            .func = task_ldelay
-        },
-        luau::funcRegInfo{
-            .name = "cancel",
-            .reqLevel = luau::SecurityType::eNone,
-            .func = task_lcancel
-        },
-        luau::funcRegInfo{
-            .name = "wait",
-            .reqLevel = luau::SecurityType::eNone,
-            .func = task_lwait
-        }
+        luau::funcRegInfo{.name = "spawn", .func = task_lspawn},
+        luau::funcRegInfo{.name = "defer", .func = task_ldefer},
+        luau::funcRegInfo{.name = "delay", .func = task_ldelay},
+        luau::funcRegInfo{.name = "cancel", .func = task_lcancel},
+        luau::funcRegInfo{.name = "wait", .func = task_lwait}
     };
 
     constexpr luau::libRegInfo kTaskLibrary{

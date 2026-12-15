@@ -8,9 +8,9 @@ namespace {
     std::string run(
         const std::string& src,
         os::OS osName,
-        luau::SecurityType level = luau::SecurityType::eDefault
+        luau::Capability caps = luau::kDefaultCapabilities
     ) {
-        luau::State main(level);
+        luau::State main(caps);
         luau::global::registerDefaultFunctions(*main);
         luau::registerEnum(*main);
         luau::library::registerPlatform(*main, osName);
@@ -62,15 +62,15 @@ TEST(Platform, ReassigningTheGlobalOnlyShadowsItInThatScript) {
     EXPECT_THAT(run("print(Platform.OS)", os::Linux), testing::HasSubstr("Enum.OS.Linux"));
 }
 
-TEST(Platform, ReadableAtTheLowestSecurityLevel) {
+TEST(Platform, ReadableWithoutCapabilities) {
     EXPECT_THAT(
-        run("print(Platform.OS)", os::Windows, luau::SecurityType::eNone),
+        run("print(Platform.OS)", os::Windows, luau::Capability::eNone),
         testing::HasSubstr("Windows")
     );
 }
 
 TEST(Platform, DefaultLibrariesUseTheHostOs) {
-    luau::State main(luau::SecurityType::eDefault);
+    luau::State main(luau::kDefaultCapabilities);
     luau::global::registerDefaultFunctions(*main);
     luau::library::registerDefaultLibraries(*main);
     luau::sandbox(main);

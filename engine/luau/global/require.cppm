@@ -206,11 +206,10 @@ namespace {
         const VFS& vfs = location->vfs;
         const std::string* found = &location->path;
 
-        // 레벨, 능력, backend가 다르면 따로 실행
+        // 능력, backend가 다르면 따로 실행
         const std::string key = std::format(
-            "{}|{}|{}|{}",
-            static_cast<int>(ctx->secType),
-            ctx->capabilities,
+            "{}|{}|{}",
+            std::to_underlying(ctx->capabilities),
             vfs.backendId(),
             *found
         );
@@ -256,9 +255,8 @@ namespace {
         const std::string dir =
             std::filesystem::path(*found).parent_path().generic_string();
         const std::string poolKey = std::format(
-            "{}|{}|{}|{}",
-            static_cast<int>(ctx->secType),
-            ctx->capabilities,
+            "{}|{}|{}",
+            std::to_underlying(ctx->capabilities),
             vfs.backendId(),
             dir
         );
@@ -275,7 +273,6 @@ namespace {
             );
             mctx =
                 std::construct_at(static_cast<luau::environmentContext*>(mem));
-            mctx->secType = ctx->secType;
             mctx->capabilities = ctx->capabilities;
             mctx->vfs = std::make_shared<VFS>(vfs);
             mctx->vfs->moveTo(dir);

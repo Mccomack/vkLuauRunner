@@ -61,27 +61,26 @@ PowerObject::PowerObject(PowerBackend& impl)
         return power.info().state == PowerState::OnBattery;
     });
 
-    constexpr SecurityType kRead = SecurityType::eNone;
-    constexpr SecurityType kWrite = SecurityType::eEngineScript;
+    constexpr Capability kAny = Capability::eNone;
 
     regInfo.name = "Power";
     regInfo.instance = this;
 
     regInfo.methods = {
-        funcRegInfo{"GetInfo", kRead, lGetInfo},
+        funcRegInfo{"GetInfo", kAny, lGetInfo},
     };
 
     regInfo.properties = {
-        prop<EnumItem>{"State", kRead, kWrite, &state, true},
-        prop<int>{"Percent", kRead, kWrite, &percent, true},
-        prop<int>{"SecondsLeft", kRead, kWrite, &secondsLeft, true},
-        prop<bool>{"OnBattery", kRead, kWrite, &onBattery, true},
+        prop<EnumItem>{"State", kAny, kAny, &state, true},
+        prop<int>{"Percent", kAny, kAny, &percent, true},
+        prop<int>{"SecondsLeft", kAny, kAny, &secondsLeft, true},
+        prop<bool>{"OnBattery", kAny, kAny, &onBattery, true},
     };
 
     regInfo.events = {
-        eventProp{"Changed", kRead, &changedEvent},
-        eventProp{"Suspend", kRead, &suspendEvent},
-        eventProp{"Resume", kRead, &resumeEvent},
+        eventProp{"Changed", kAny, &changedEvent},
+        eventProp{"Suspend", kAny, &suspendEvent},
+        eventProp{"Resume", kAny, &resumeEvent},
     };
 }
 

@@ -288,15 +288,15 @@ struct DialogService::Pending {
 
 DialogService::DialogService(object::DialogBackend* backend)
     : backend(backend) {
-    constexpr SecurityType kLevel = SecurityType::eDefault;
+    constexpr Capability kCap = Capability::eDialog;
 
     regInfo.name = "Dialog";
     regInfo.instance = this;
     regInfo.methods = {
-        funcRegInfo{kMethodNames[kOpenFile], kLevel, lShow<kOpenFile>},
-        funcRegInfo{kMethodNames[kSaveFile], kLevel, lShow<kSaveFile>},
-        funcRegInfo{kMethodNames[kFolder], kLevel, lShow<kFolder>},
-        funcRegInfo{kMethodNames[kMessage], kLevel, lShow<kMessage>},
+        funcRegInfo{kMethodNames[kOpenFile], kCap, lShow<kOpenFile>},
+        funcRegInfo{kMethodNames[kSaveFile], kCap, lShow<kSaveFile>},
+        funcRegInfo{kMethodNames[kFolder], kCap, lShow<kFolder>},
+        funcRegInfo{kMethodNames[kMessage], kCap, lShow<kMessage>},
     };
 
     addStateCloseHook(this, [this](lua_State* main) { dropState(main); });

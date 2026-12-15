@@ -37,16 +37,8 @@ namespace luau::library {
     }
 
     constexpr std::array kTestMethods{
-        luau::funcRegInfo{
-            .name = "somemethod",
-            .reqLevel = luau::SecurityType::eNone,
-            .func = test_lsomemethod
-        },
-        luau::funcRegInfo{
-            .name = "toMoneyFace",
-            .reqLevel = luau::SecurityType::eNone,
-            .func = test_ltoMoneyFace
-        }
+        luau::funcRegInfo{.name = "somemethod", .func = test_lsomemethod},
+        luau::funcRegInfo{.name = "toMoneyFace", .func = test_ltoMoneyFace}
     };
 
     constexpr luau::libRegInfo kTestLibrary{

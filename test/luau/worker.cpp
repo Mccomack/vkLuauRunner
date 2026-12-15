@@ -12,7 +12,7 @@ import profilerView;
 namespace fs = std::filesystem;
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
-using luau::SecurityType;
+using luau::Capability;
 using testing::ElementsAre;
 using testing::HasSubstr;
 
@@ -40,7 +40,7 @@ namespace {
         std::unique_ptr<luau::State> main;
         std::vector<luau::Environment> scripts;
 
-        explicit Fixture(SecurityType level = SecurityType::eDefault) {
+        explicit Fixture(Capability caps = luau::kDefaultCapabilities) {
             static std::atomic<int> counter = 0;
             base = fs::temp_directory_path() /
                    std::format(
@@ -52,7 +52,7 @@ namespace {
             vfs = std::make_shared<VFS>(base / "root");
 
             luau::TaskScheduler::getInstance().drain();
-            main = std::make_unique<luau::State>(level);
+            main = std::make_unique<luau::State>(caps);
             lua_State* L = *main;
             luau::global::registerDefaultFunctions(L);
             luau::library::registerDefaultLibraries(L);
@@ -465,21 +465,25 @@ TEST(Worker, LiveWorkerCountIsLimited) {
     EXPECT_EQ(luau::worker::runningWorkers(*f.main), 256u);
 }
 
-TEST(Worker, UntrustedCannotCreateWorkers) {
-    Fixture f(SecurityType::eUntrusted);
+TEST(Worker, CannotCreateWorkersWithoutWorkerPermission) {
+    Fixture f(luau::kDefaultCapabilities & ~Capability::eWorker);
     f.write("echo.luau", kEcho);
     EXPECT_THAT(f.run("Worker.new('echo')"), HasSubstr("Cannot access"));
     EXPECT_EQ(luau::worker::runningWorkers(*f.main), 0u);
 }
 
-TEST(Worker, InheritsSecurityLevel) {
-    Fixture f(SecurityType::ePlugin);
-    f.write("level.luau", "Parent:Send(getSecurityLevel())");
+TEST(Worker, InheritsCallerPermissions) {
+    Fixture f(luau::kDefaultCapabilities | Capability::eEnv);
+    f.write(
+        "perm.luau",
+        "Parent:Send(tostring(hasPermission('env')) .. ' ' .. "
+        "tostring(hasPermission('process')))"
+    );
     ASSERT_EQ(f.run(R"(
-        Worker.new("level").OnMessage:Connect(function(v) record(v) end)
+        Worker.new("perm").OnMessage:Connect(function(v) record(v) end)
     )"), "");
     ASSERT_TRUE(f.waitLog(1));
-    EXPECT_EQ(f.log[0], std::to_string(static_cast<int>(SecurityType::ePlugin)));
+    EXPECT_EQ(f.log[0], "true false");
 }
 
 TEST(Worker, NestedWorkersRelayAndStopWithParent) {
@@ -517,7 +521,7 @@ TEST(Worker, NestedWorkersRelayAndStopWithParent) {
 }
 
 TEST(Worker, IpcAndEnvWorkInsideWorker) {
-    Fixture f(SecurityType::ePlugin);
+    Fixture f(luau::kDefaultCapabilities | Capability::eEnv);
     f.write("ipc.luau", R"(
         local c = Ipc.Channel("x")
         c.Message:Connect(function(v) Parent:Send("ipc " .. v) end)
@@ -536,7 +540,7 @@ TEST(Worker, IpcAndEnvWorkInsideWorker) {
 
 #ifndef _WIN32
 TEST(Worker, ProcessSpawnRunsOnWorkerScheduler) {
-    Fixture f(SecurityType::eEngineScript);
+    Fixture f(luau::kAllCapabilities);
     f.write("proc.luau", R"(
         local c = Process.Spawn({"/bin/sh", "-c", "echo out; exit 3"})
         local text = ""

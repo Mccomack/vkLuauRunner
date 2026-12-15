@@ -442,7 +442,7 @@ namespace {
         return 1;
     }
 
-    constexpr luau::SecurityType kAny = luau::SecurityType::eNone;
+    constexpr luau::Capability kAny = luau::Capability::eNone;
 
     constexpr luau::funcRegInfo kUDim[] = {{"new", kAny, udimNew}};
     constexpr luau::funcRegInfo kUDim2[] = {

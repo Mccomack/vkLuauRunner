@@ -48,11 +48,10 @@ class luau::State {
         };
     }
 
-    State(SecurityType secType, std::uint32_t capabilities = 0)
+    State(Capability capabilities)
         : State() {
-        __sharedEnvData = new struct environmentContext {
-            .secType = secType, .capabilities = capabilities
-        };
+        __sharedEnvData =
+            new struct environmentContext{.capabilities = capabilities};
     }
 
     State(const State&) = delete;
@@ -87,9 +86,9 @@ class luau::State {
     void registerFunction(
         std::string_view name,
         lua_CFunction func,
-        luau::SecurityType requiredLevel
+        Capability required
     ) const {
-        return luau::registerFunction(L, name, func, requiredLevel);
+        return luau::registerFunction(L, name, func, required);
     };
 
     ~State() {
@@ -113,18 +112,16 @@ class luau::Environment {
         : host(&_host),
           thread(lua_newthread(*_host)) {
         environmentContext init;
-        if (_host.__sharedEnvData) {
-            init.secType = _host.__sharedEnvData->secType;
+        if (_host.__sharedEnvData)
             init.capabilities = _host.__sharedEnvData->capabilities;
-        }
 
         // Environment보다 오래 사는 스레드, 예약 작업이 쓰므로 State 소유
         envData = newContext(*_host, init);
         lua_setthreaddata(thread, envData);
     };
-    Environment(State& _host, SecurityType _secType)
+    Environment(State& _host, Capability capabilities)
         : Environment(_host) {
-        envData->secType = _secType;
+        envData->capabilities = capabilities;
     };
 
     Environment(const Environment&) = delete;
@@ -156,9 +153,9 @@ class luau::Environment {
     void registerFunction(
         const std::string& name,
         lua_CFunction func,
-        luau::SecurityType requiredLevel
+        Capability required
     ) const {
-        return luau::registerFunction(thread, name, func, requiredLevel);
+        return luau::registerFunction(thread, name, func, required);
     };
 
     ~Environment() = default;

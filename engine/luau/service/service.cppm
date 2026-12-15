@@ -24,19 +24,18 @@ import std;
 export namespace luau::service {
     struct Requirement {
         std::string_view name;
-        SecurityType level = SecurityType::eNone;
         Capability cap = Capability::eNone;
     };
 
     // GetService가 검사. 멤버별 검사는 객체 쪽에 그대로 둠
     constexpr Requirement kServices[] = {
-        {"Clipboard", SecurityType::eDefault},
-        {"Power", SecurityType::eNone},
-        {"GlobalShortcut", SecurityType::ePlugin, Capability::eShortcut},
-        {"Gamepad", SecurityType::eNone},
-        {"Notification", SecurityType::eNone},
-        {"Log", SecurityType::eNone},
-        {"Dialog", SecurityType::eDefault},
-        {"Tray", SecurityType::eDefault},
+        {"Clipboard", Capability::eClipboard},
+        {"Power", Capability::eNone},
+        {"GlobalShortcut", Capability::eShortcut},
+        {"Gamepad", Capability::eInput},
+        {"Notification", Capability::eNone},
+        {"Log", Capability::eNone},
+        {"Dialog", Capability::eDialog},
+        {"Tray", Capability::eTray},
     };
 }

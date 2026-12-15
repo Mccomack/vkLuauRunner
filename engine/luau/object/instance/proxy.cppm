@@ -16,7 +16,6 @@ namespace luau::instance {
     Inst& checkInst(lua_State* L, int idx);
     // 파괴된 Instance, 닫힌 Window면 스크립트 오류
     Inst& checkLive(lua_State* L, int idx);
-    int currentLevel(lua_State* L);
     void pushClassMeta(lua_State* L, Class cls);
 }
 
@@ -61,12 +60,6 @@ namespace luau::instance {
                 L, "%s '%s' has been destroyed", nameOf(i.cls), i.name.c_str()
             );
         return i;
-    }
-
-    int currentLevel(lua_State* L) {
-        auto* env =
-            static_cast<luau::environmentContext*>(lua_getthreaddata(L));
-        return env ? static_cast<int>(env->secType) : 0;
     }
 
     void pushInst(lua_State* L, Inst& i) {

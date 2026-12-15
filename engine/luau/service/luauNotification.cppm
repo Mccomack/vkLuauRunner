@@ -48,8 +48,8 @@ NotificationObject::NotificationObject(notify::Center& c)
     : Notification(c) {
     supported.bindGet([this](const bool&) { return center.supported(); });
 
-    constexpr SecurityType kRead = SecurityType::eNone;
-    constexpr SecurityType kWrite = SecurityType::eDefault;
+    constexpr Capability kRead = Capability::eNone;
+    constexpr Capability kWrite = Capability::eNotification;
 
     regInfo.name = "Notification";
     regInfo.instance = this;

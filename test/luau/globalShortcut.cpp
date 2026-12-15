@@ -47,8 +47,11 @@ namespace {
         GlobalShortcutObject shortcuts{fake};
         std::unique_ptr<luau::State> main;
 
-        explicit Fixture(luau::SecurityType level = luau::SecurityType::ePlugin)
-            : main(std::make_unique<luau::State>(level)) {
+        explicit Fixture(
+            luau::Capability caps =
+                luau::kDefaultCapabilities | luau::Capability::eShortcut
+        )
+            : main(std::make_unique<luau::State>(caps)) {
             luau::global::registerDefaultFunctions(**main);
             luau::object::addService(**main, shortcuts.info());
             luau::sandbox(*main);
@@ -156,34 +159,37 @@ TEST(GlobalShortcut, SupportedIsReadOnly) {
 
     EXPECT_THAT(f.error("GlobalShortcut.Supported = false"), testing::HasSubstr("read-only"));
 
-    Fixture low(luau::SecurityType::eNone);
+    Fixture low(luau::Capability::eNone);
     EXPECT_THAT(
         low.error("GlobalShortcut.Supported = false", true),
         testing::HasSubstr("read-only")
     );
 }
 
-TEST(GlobalShortcut, ServiceNeedsPluginLevel) {
-    for (luau::SecurityType level : {luau::SecurityType::eNone, luau::SecurityType::eDefault})
+TEST(GlobalShortcut, ServiceNeedsShortcutPermission) {
+    for (luau::Capability caps :
+         {luau::Capability::eNone, luau::kDefaultCapabilities})
         EXPECT_THAT(
-            Fixture(level).error("print('unreached')"),
+            Fixture(caps).error("print('unreached')"),
             testing::AllOf(
                 testing::HasSubstr("Cannot get service 'GlobalShortcut'"),
-                testing::HasSubstr("required level: 3"),
                 testing::HasSubstr("permission: \"shortcut\"")
             )
-        ) << static_cast<int>(level);
+        ) << static_cast<std::uint32_t>(caps);
 }
 
-TEST(GlobalShortcut, MethodsNeedPluginLevel) {
-    Fixture normal(luau::SecurityType::eDefault);
+TEST(GlobalShortcut, MethodsNeedShortcutPermission) {
+    Fixture normal(luau::kDefaultCapabilities);
     for (const char* call : {
              "GlobalShortcut:Register('Ctrl+Alt+K')",
              "GlobalShortcut:Unregister('Ctrl+Alt+K')",
              "GlobalShortcut:UnregisterAll()",
              "GlobalShortcut:IsRegistered('Ctrl+Alt+K')",
          })
-        EXPECT_THAT(normal.error(call, true), testing::HasSubstr("Cannot access")) << call;
+        EXPECT_THAT(
+            normal.error(call, true),
+            testing::HasSubstr("Cannot access. permission: \"shortcut\"")
+        ) << call;
 
     EXPECT_THAT(
         normal.error("GlobalShortcut.Triggered:Connect(function() end)", true),

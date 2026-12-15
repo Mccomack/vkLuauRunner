@@ -38,8 +38,8 @@ namespace {
         ClipboardObject clipboard{fake};
         std::unique_ptr<luau::State> main;
 
-        explicit Fixture(luau::SecurityType level = luau::SecurityType::eDefault)
-            : main(std::make_unique<luau::State>(level)) {
+        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities)
+            : main(std::make_unique<luau::State>(caps)) {
             luau::global::registerDefaultFunctions(**main);
             luau::object::addService(**main, clipboard.info());
             luau::sandbox(*main);
@@ -190,13 +190,13 @@ TEST(Clipboard, ChangedEventHasNoArguments) {
     EXPECT_THAT(Fixture::pump(), testing::HasSubstr("changed#0"));
 }
 
-TEST(Clipboard, EverythingNeedsDefaultLevel) {
-    Fixture low(luau::SecurityType::eUntrusted);
+TEST(Clipboard, EverythingNeedsClipboardCapability) {
+    Fixture low(luau::Capability::eNone);
     EXPECT_THAT(
         low.error("print('unreached')"),
         testing::AllOf(
             testing::HasSubstr("Cannot get service 'Clipboard'"),
-            testing::HasSubstr("required level: 2")
+            testing::HasSubstr("permission: \"clipboard\"")
         )
     );
 
@@ -209,7 +209,7 @@ TEST(Clipboard, EverythingNeedsDefaultLevel) {
 
     EXPECT_THAT(
         low.error("Clipboard.Changed:Connect(function() end)", true),
-        testing::HasSubstr("required level")
+        testing::HasSubstr("permission: \"clipboard\"")
     );
     EXPECT_EQ(low.fake.clip, "initial");
     EXPECT_EQ(low.fake.clears, 0);

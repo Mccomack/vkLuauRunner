@@ -28,15 +28,12 @@ export namespace luau::library {
         inline constexpr std::size_t kMaxStdinBytes = 8 * 1024 * 1024;
         inline constexpr std::size_t kMaxChildren = 64;
         inline constexpr std::size_t kMaxArgs = 4096;
-        inline constexpr SecurityType kEnvLevel = SecurityType::ePlugin;
-        inline constexpr SecurityType kSpawnLevel = SecurityType::eEngineScript;
         inline constexpr Capability kEnvCap = Capability::eEnv;
         inline constexpr Capability kSpawnCap = Capability::eProcess;
     }
 }
 
 namespace {
-    using luau::SecurityType;
     using luau::TaskScheduler;
     namespace limits = luau::library::process;
 
@@ -593,13 +590,9 @@ namespace {
             else
                 lua_pushnil(L);
         } else if (std::strcmp(key, "Output") == 0) {
-            c.output.pushLuau(
-                L, "Output", limits::kSpawnLevel, limits::kSpawnCap
-            );
+            c.output.pushLuau(L, "Output", limits::kSpawnCap);
         } else if (std::strcmp(key, "Exited") == 0) {
-            c.exited.pushLuau(
-                L, "Exited", limits::kSpawnLevel, limits::kSpawnCap
-            );
+            c.exited.pushLuau(L, "Exited", limits::kSpawnCap);
         } else {
             lua_pushstring(L, key);
             lua_rawget(L, lua_upvalueindex(1));
@@ -623,16 +616,13 @@ namespace {
 
         if (luaL_newmetatable(L, kChildMeta)) {
             static constexpr luau::funcRegInfo kMethods[] = {
-                {"Write", limits::kSpawnLevel, childWrite, limits::kSpawnCap},
-                {"CloseStdin",
-                 limits::kSpawnLevel,
-                 childCloseStdin,
-                 limits::kSpawnCap},
-                {"Kill", limits::kSpawnLevel, childKill, limits::kSpawnCap},
+                {"Write", limits::kSpawnCap, childWrite},
+                {"CloseStdin", limits::kSpawnCap, childCloseStdin},
+                {"Kill", limits::kSpawnCap, childKill},
             };
             lua_newtable(L);
             for (const auto& f : kMethods) {
-                lua_pushinteger(L, luau::encodeRequirement(f.reqLevel, f.cap));
+                lua_pushinteger(L, luau::encodeRequirement(f.cap));
                 lua_pushcfunction(L, f.func, f.name.data());
                 lua_pushcclosure(L, &luau::securityWrapper, f.name.data(), 2);
                 lua_setfield(L, -2, f.name.data());
@@ -789,14 +779,14 @@ std::size_t luau::library::processLiveChildren() {
 
 void luau::library::registerProcess(lua_State* L) {
     static constexpr funcRegInfo kMethods[] = {
-        {"GetEnv", limits::kEnvLevel, lGetEnv, limits::kEnvCap},
-        {"SetEnv", limits::kEnvLevel, lSetEnv, limits::kEnvCap},
-        {"Spawn", limits::kSpawnLevel, lSpawn, limits::kSpawnCap},
+        {"GetEnv", limits::kEnvCap, lGetEnv},
+        {"SetEnv", limits::kEnvCap, lSetEnv},
+        {"Spawn", limits::kSpawnCap, lSpawn},
     };
 
     lua_newtable(L);
     for (const auto& f : kMethods) {
-        lua_pushinteger(L, luau::encodeRequirement(f.reqLevel, f.cap));
+        lua_pushinteger(L, luau::encodeRequirement(f.cap));
         lua_pushcfunction(L, f.func, f.name.data());
         lua_pushcclosure(L, &luau::securityWrapper, f.name.data(), 2);
         lua_setfield(L, -2, f.name.data());

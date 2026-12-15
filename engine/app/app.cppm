@@ -301,7 +301,7 @@ class app::app {
         std::chrono::steady_clock::now();
 
     // scripts 먼저, luaState 나중에 해제
-    luau::State luaState{luau::SecurityType::eDefault};
+    luau::State luaState{luau::kDefaultCapabilities};
     std::vector<luau::Environment> scripts;
 
 
@@ -369,6 +369,7 @@ class app::app {
 
         std::vector<std::string> unknown;
         script.envData->capabilities =
+            luau::kDefaultCapabilities |
             luau::capabilitiesFromNames(manifest.permissions, unknown);
         for (const std::string& name : unknown)
             Logger::Log(

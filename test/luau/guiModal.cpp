@@ -20,7 +20,7 @@ namespace {
         std::optional<luau::Environment> holder;
 
         Fixture() {
-            main.emplace(luau::SecurityType::eDefault);
+            main.emplace(luau::kDefaultCapabilities);
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
             luau::object::registerInstanceLibrary(**main);
@@ -170,11 +170,11 @@ TEST(GuiModal, CheckedValues) {
     EXPECT_EQ(f.error("gui.DisplayOrder = -5"), "");
 }
 
-TEST(GuiModal, LowLevelReadsButCannotWrite) {
+TEST(GuiModal, WithoutCapabilitiesReadsButCannotWrite) {
     Fixture f;
     f.run("gui = Instance.new('ScreenGui') frame = Instance.new('Frame')");
 
-    luau::Environment low(*f.main, luau::SecurityType::eNone);
+    luau::Environment low(*f.main, luau::Capability::eNone);
     luau::sandbox(low);
     for (const char* name : {"gui", "frame"}) {
         lua_getglobal(**f.holder, name);

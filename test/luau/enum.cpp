@@ -11,7 +11,7 @@ using testing::HasSubstr;
 
 namespace {
     struct Fixture {
-        luau::State main{luau::SecurityType::eDefault};
+        luau::State main{luau::kDefaultCapabilities};
         std::optional<luau::Environment> env;
 
         // sandbox 전에 호출
@@ -54,8 +54,8 @@ namespace {
             .name = "Holder",
             .properties = {luau::prop<luau::EnumItem>{
                 "Mode",
-                luau::SecurityType::eNone,
-                luau::SecurityType::eNone,
+                luau::Capability::eNone,
+                luau::Capability::eNone,
                 &mode
             }},
         };
@@ -210,8 +210,8 @@ TEST(Enum, UnknownMembersAreErrors) {
     );
 }
 
-TEST(Enum, ReadableAtTheLowestSecurityLevel) {
-    luau::State main(luau::SecurityType::eNone);
+TEST(Enum, ReadableWithoutCapabilities) {
+    luau::State main(luau::Capability::eNone);
     luau::global::registerDefaultFunctions(*main);
     luau::library::registerDefaultLibraries(*main);
     luau::sandbox(main);

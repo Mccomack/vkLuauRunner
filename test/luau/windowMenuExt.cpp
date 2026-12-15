@@ -109,8 +109,8 @@ namespace {
         WindowObject window{fake};
         luau::State main;
 
-        explicit Fixture(luau::SecurityType level = luau::SecurityType::eDefault)
-            : main(level) {
+        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities)
+            : main(caps) {
             luau::global::registerDefaultFunctions(*main);
             luau::library::registerDefaultLibraries(*main);
             luau::object::registerValueTypes(*main);
@@ -289,8 +289,8 @@ TEST(WindowContextMenu, UnsupportedBackendIsAScriptError) {
     );
 }
 
-TEST(WindowContextMenu, NeedsDefaultLevel) {
-    Fixture low(luau::SecurityType::eUntrusted);
+TEST(WindowContextMenu, NeedsCapability) {
+    Fixture low(luau::Capability::eNone);
     EXPECT_THAT(
         low.error("Window:ShowContextMenu({ { Id = 'a', Title = 'A' } }, Vector2.new())"),
         testing::HasSubstr("Cannot access")

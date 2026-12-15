@@ -158,7 +158,7 @@ namespace {
         }
         if (luau::Event* e = findEvent(L, i, key)) {
             checkLive(L, 1);
-            e->pushLuau(L, key, luau::SecurityType::eNone);
+            e->pushLuau(L, key);
             return 1;
         }
         if (const NodeProp* p = findNodeProp(i.cls, key)) {
@@ -183,19 +183,9 @@ namespace {
         Inst& i = checkInst(L, 1);
         std::string_view key = checkKey(L);
 
-        int cur = currentLevel(L);
-        constexpr int required = static_cast<int>(luau::SecurityType::eDefault);
-        if (cur < required) {
-            std::string k(key);
-            luaL_error(
-                L,
-                "Cannot write property '%s'. required level: %d, current "
-                "level: %d. ",
-                k.c_str(),
-                required,
-                cur
-            );
-        }
+        constexpr luau::Capability kWrite = luau::Capability::eInstance;
+        if (!luau::canAccess(L, kWrite))
+            luau::accessDenied(L, kWrite, "write property", key);
         bool window = i.cls == Class::Window;
         checkLive(L, 1);
 
@@ -250,10 +240,19 @@ namespace {
         return 1;
     }
 
+    // 창 클래스는 Instance 능력 위에 창 능력도 필요
+    void requireWindowCapability(lua_State* L) {
+        constexpr luau::Capability kWindow = luau::Capability::eWindow;
+        if (!luau::canAccess(L, kWindow))
+            luau::accessDenied(L, kWindow);
+    }
+
     int lDestroy(lua_State* L) {
         Inst& i = checkInst(L, 1);
-        if (i.cls == Class::Window)
+        if (i.cls == Class::Window) {
+            requireWindowCapability(L);
             destroyWindow(i);
+        }
         else
             destroyInst(checkLive(L, 1));
         return 0;
@@ -261,8 +260,10 @@ namespace {
 
     int lClone(lua_State* L) {
         Inst& src = checkLive(L, 1);
-        if (src.cls == Class::Window)
+        if (src.cls == Class::Window) {
+            requireWindowCapability(L);
             return cloneWindow(L, src);
+        }
         Inst& copy = cloneInto(src, nullptr);
         pushInst(L, copy);
         return 1;
@@ -313,13 +314,13 @@ namespace {
     }
 
     constexpr luau::funcRegInfo kMethods[] = {
-        {"Destroy", luau::SecurityType::eDefault, lDestroy},
-        {"Clone", luau::SecurityType::eDefault, lClone},
-        {"GetChildren", luau::SecurityType::eNone, lGetChildren},
-        {"FindFirstChild", luau::SecurityType::eNone, lFindFirstChild},
-        {"IsA", luau::SecurityType::eNone, lIsA},
-        {"GetFullName", luau::SecurityType::eNone, lGetFullName},
-        {"IsDescendantOf", luau::SecurityType::eNone, lIsDescendantOf},
+        {"Destroy", luau::Capability::eInstance, lDestroy},
+        {"Clone", luau::Capability::eInstance, lClone},
+        {"GetChildren", luau::Capability::eNone, lGetChildren},
+        {"FindFirstChild", luau::Capability::eNone, lFindFirstChild},
+        {"IsA", luau::Capability::eNone, lIsA},
+        {"GetFullName", luau::Capability::eNone, lGetFullName},
+        {"IsDescendantOf", luau::Capability::eNone, lIsDescendantOf},
     };
 }
 
@@ -330,7 +331,7 @@ void luau::instance::pushClassMeta(lua_State* L, Class cls) {
 
     lua_newtable(L);
     auto add = [L](const luau::funcRegInfo& f) {
-        lua_pushinteger(L, static_cast<int>(f.reqLevel));
+        lua_pushinteger(L, luau::encodeRequirement(f.cap));
         lua_pushcfunction(L, f.func, f.name.data());
         lua_pushcclosure(L, &luau::securityWrapper, f.name.data(), 2);
         lua_setfield(L, -2, f.name.data());
@@ -397,6 +398,7 @@ namespace {
 
         Inst* i = nullptr;
         if (*cls == Class::Window) {
+            requireWindowCapability(L);
             i = &createWindow(L, hasProperties ? 2 : 0);
         } else {
             i = &newInst(bindingFor(L).store, *cls);
@@ -425,7 +427,7 @@ void luau::object::registerInstanceLibrary(lua_State* L) {
     luau::setObjectResolver(resolveWindow);
 
     static constexpr funcRegInfo kLib[] = {
-        {"new", SecurityType::eDefault, lNew},
+        {"new", Capability::eInstance, lNew},
     };
     luau::registerLibrary(L, libRegInfo{"Instance", kLib});
 }

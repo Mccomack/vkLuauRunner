@@ -324,9 +324,21 @@ declare Enum: Enums
 
 declare function add(v1: number, v2: number): number
 declare function security(): string
-declare function printSecurityLevel(): nil
-declare function getSecurityLevel(): number
-export type Permission = "process" | "env" | "shortcut"
+export type Permission =
+    "process"
+    | "env"
+    | "shortcut"
+    | "window"
+    | "clipboard"
+    | "notification"
+    | "dialog"
+    | "tray"
+    | "input"
+    | "worker"
+    | "ipc"
+    | "instance"
+    | "engine"
+    | "require"
 declare function hasPermission(name: Permission): boolean
 declare function warn(...: any): ()
 declare function printError(...: any): ()
@@ -891,8 +903,13 @@ export type WorkerHandle = {
     OnExit: Event<number>,
 }
 
+export type WorkerOptions = {
+    -- 호출자 능력과의 교집합. 없으면 호출자 능력 그대로
+    Permissions: { Permission }?,
+}
+
 declare Worker: {
-    new: (path: string) -> WorkerHandle,
+    new: (path: string, options: WorkerOptions?) -> WorkerHandle,
 }
 
 -- 워커 안에서만 값이 있음

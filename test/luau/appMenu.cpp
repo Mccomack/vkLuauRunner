@@ -41,8 +41,8 @@ namespace {
         Backend fake;
         luau::State main;
 
-        explicit Fixture(luau::SecurityType level = luau::SecurityType::eDefault)
-            : main(level) {
+        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities)
+            : main(caps) {
             luau::global::registerDefaultFunctions(*main);
             luau::library::registerDefaultLibraries(*main);
             luau::object::engine(*main).setBackend(&fake);
@@ -117,8 +117,8 @@ TEST(AppAboutMenu, BadTitlesAreScriptErrors) {
     EXPECT_TRUE(f.fake.aboutCalls.empty());
 }
 
-TEST(AppAboutMenu, NeedsDefaultLevel) {
-    Fixture<AboutBackend> low(luau::SecurityType::eUntrusted);
+TEST(AppAboutMenu, NeedsCapability) {
+    Fixture<AboutBackend> low(luau::Capability::eNone);
     EXPECT_THAT(low.error("engine:SetAboutMenuItem('About')"), testing::HasSubstr("Cannot access"));
     EXPECT_TRUE(low.fake.aboutCalls.empty());
 }

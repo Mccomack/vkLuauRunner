@@ -25,8 +25,8 @@ namespace {
         PowerObject power{fake};
         std::unique_ptr<luau::State> main;
 
-        explicit Fixture(luau::SecurityType level = luau::SecurityType::eDefault)
-            : main(std::make_unique<luau::State>(level)) {
+        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities)
+            : main(std::make_unique<luau::State>(caps)) {
             luau::global::registerDefaultFunctions(**main);
             luau::registerEnum(**main);
             luau::object::addService(**main, power.info());
@@ -129,8 +129,8 @@ TEST(Power, PropertiesAreReadOnly) {
         ) << name;
 }
 
-TEST(Power, AnyLevelCanRead) {
-    Fixture low(luau::SecurityType::eNone);
+TEST(Power, ReadableWithoutPermissions) {
+    Fixture low(luau::Capability::eNone);
     EXPECT_THAT(
         low.run(
             "print(Power.State, Power:GetInfo().Percent) "

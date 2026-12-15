@@ -95,8 +95,8 @@ TrayObject::TrayObject(TrayBackend& impl, std::string initialTooltip)
     });
     isDestroyed.bindGet([this](const bool&) { return !isAlive(); });
 
-    constexpr SecurityType kRead = SecurityType::eNone;
-    constexpr SecurityType kWrite = SecurityType::eDefault;
+    constexpr Capability kRead = Capability::eNone;
+    constexpr Capability kWrite = Capability::eTray;
 
     regInfo.name = "Tray";
     regInfo.instance = this;
@@ -336,7 +336,7 @@ TrayService::TrayService(Factory f)
     regInfo.name = "Tray";
     regInfo.instance = this;
     regInfo.methods = {
-        funcRegInfo{"Create", SecurityType::eDefault, lCreate},
+        funcRegInfo{"Create", Capability::eTray, lCreate},
     };
 }
 

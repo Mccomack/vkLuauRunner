@@ -4,7 +4,8 @@ import std;
 import luau;
 
 using namespace std::chrono_literals;
-using luau::SecurityType;
+using luau::Capability;
+using luau::kDefaultCapabilities;
 
 namespace {
     // Logger 접두어("<시각> [파일:줄]: ") 제거
@@ -17,8 +18,8 @@ namespace {
         std::unique_ptr<luau::State> main;
         std::vector<luau::Environment> scripts;
 
-        explicit Fixture(SecurityType level = SecurityType::eDefault)
-            : main(std::make_unique<luau::State>(level)) {
+        explicit Fixture(Capability caps = kDefaultCapabilities)
+            : main(std::make_unique<luau::State>(caps)) {
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
             luau::sandbox(*main);
@@ -216,8 +217,8 @@ TEST(Ipc, ChannelNameAndCountLimits) {
     EXPECT_EQ(f.error("Ipc.Channel('c2')"), "");
 }
 
-TEST(Ipc, RequiresDefaultLevel) {
-    Fixture f(SecurityType::eUntrusted);
+TEST(Ipc, RequiresIpcCapability) {
+    Fixture f(Capability::eNone);
     EXPECT_NE(f.error("Ipc.Channel('x')").find("Cannot access"), std::string::npos);
     EXPECT_EQ(luau::ipc::channelCount(**f.main), 0u);
 }

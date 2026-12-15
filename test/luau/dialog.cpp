@@ -13,7 +13,6 @@ using luau::object::FileDialogRequest;
 using luau::object::MessageDialogKind;
 using luau::object::MessageDialogRequest;
 using luau::object::WindowObject;
-using testing::AllOf;
 using testing::HasSubstr;
 using testing::Not;
 
@@ -51,7 +50,7 @@ namespace {
 
         explicit Fixture(bool withBackend = true)
             : service(withBackend ? &dialogs : nullptr) {
-            main.emplace(luau::SecurityType::eDefault);
+            main.emplace(luau::kDefaultCapabilities);
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
             luau::object::registerDefaultObjects(**main);
@@ -509,29 +508,33 @@ TEST(DialogService, WithoutBackendCallsFail) {
     );
 }
 
-TEST(DialogService, NeedsDefaultLevel) {
+TEST(DialogService, NeedsDialogCapability) {
     Fixture f;
-    for (auto level : {luau::SecurityType::eNone, luau::SecurityType::eUntrusted}) {
-        luau::Environment low(*f.main, level);
-        luau::sandbox(low);
-        lua_getglobal(**f.holder, "D");
-        lua_xmove(**f.holder, *low, 1);
-        lua_setglobal(*low, "D");
+    luau::Environment none(*f.main, luau::Capability::eNone);
+    luau::sandbox(none);
+    lua_getglobal(**f.holder, "D");
+    lua_xmove(**f.holder, *none, 1);
+    lua_setglobal(*none, "D");
 
-        auto run = [&](const std::string& src) -> std::string {
-            try {
-                return Fixture::runIn(*low, src);
-            } catch (const std::exception& e) {
-                return e.what();
-            }
-        };
-        EXPECT_THAT(
-            run("engine:GetService('Dialog')"),
-            AllOf(HasSubstr("Cannot get service 'Dialog'"), HasSubstr("required level: 2"))
-        );
-        EXPECT_THAT(run("D:ShowFolder(nil)"), HasSubstr("Cannot access"));
-        EXPECT_THAT(run("D:ShowMessage(nil, nil, function() end)"), HasSubstr("Cannot access"));
-    }
+    auto run = [&](const std::string& src) -> std::string {
+        try {
+            return Fixture::runIn(*none, src);
+        } catch (const std::exception& e) {
+            return e.what();
+        }
+    };
+    EXPECT_THAT(
+        run("engine:GetService('Dialog')"),
+        HasSubstr("Cannot get service 'Dialog'. permission: \"dialog\"")
+    );
+    EXPECT_THAT(
+        run("D:ShowFolder(nil)"),
+        HasSubstr("Cannot access. permission: \"dialog\"")
+    );
+    EXPECT_THAT(
+        run("D:ShowMessage(nil, nil, function() end)"),
+        HasSubstr("Cannot access. permission: \"dialog\"")
+    );
     EXPECT_TRUE(f.dialogs.files.empty());
     EXPECT_TRUE(f.dialogs.messages.empty());
 }

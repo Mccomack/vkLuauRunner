@@ -37,8 +37,8 @@ namespace {
         FakeBackend fake;
         std::unique_ptr<luau::State> main;
 
-        explicit Fixture(luau::SecurityType level = luau::SecurityType::eDefault)
-            : main(std::make_unique<luau::State>(level)) {
+        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities)
+            : main(std::make_unique<luau::State>(caps)) {
             luau::global::registerDefaultFunctions(**main);
             luau::registerEnum(**main);
             luau::object::engine(**main).setBackend(&fake);
@@ -129,8 +129,8 @@ TEST(EngineBackend, ClipboardReadsAndWrites) {
     EXPECT_EQ(f.fake.clip, "copied");
 }
 
-TEST(EngineBackend, QuitAndClipboardNeedDefaultLevel) {
-    Fixture low(luau::SecurityType::eUntrusted);
+TEST(EngineBackend, QuitAndClipboardNeedCapability) {
+    Fixture low(luau::Capability::eNone);
     EXPECT_THAT(low.error("engine:Quit()"), testing::HasSubstr("Cannot access"));
     EXPECT_THAT(low.error("print(engine.Clipboard)"), testing::HasSubstr("Cannot read property"));
     EXPECT_THAT(low.error("engine.Clipboard = 'x'"), testing::HasSubstr("Cannot write property"));
@@ -190,8 +190,8 @@ TEST(EngineBackend, EventsPassExactlyTheirOneArgument) {
     EXPECT_THAT(out, testing::HasSubstr("theme\t1\tLight\ttrue"));
 }
 
-TEST(EngineBackend, UntrustedScriptsCanReadInfoAndQueryLists) {
-    Fixture low(luau::SecurityType::eUntrusted);
+TEST(EngineBackend, ScriptsWithoutCapabilitiesCanReadInfoAndQueryLists) {
+    Fixture low(luau::Capability::eNone);
     low.fake.shown = {DisplayInfo{}};
 
     EXPECT_THAT(
@@ -244,7 +244,7 @@ TEST(EngineBackend, MethodsRejectOtherSelf) {
 
 TEST(EngineBackend, BackendCanBeAttachedAfterRegistrationAndSandbox) {
     FakeBackend fake;
-    luau::State main(luau::SecurityType::eDefault);
+    luau::State main(luau::kDefaultCapabilities);
     luau::global::registerDefaultFunctions(*main);
     luau::object::addService(*main, luau::service::logInfo());
     luau::sandbox(main);
@@ -258,7 +258,7 @@ TEST(EngineBackend, BackendCanBeAttachedAfterRegistrationAndSandbox) {
 }
 
 TEST(EngineBackend, WithoutBackendAppMembersAreScriptErrors) {
-    luau::State main(luau::SecurityType::eDefault);
+    luau::State main(luau::kDefaultCapabilities);
     luau::global::registerDefaultFunctions(*main);
     luau::object::registerEngine(*main);
     luau::sandbox(main);

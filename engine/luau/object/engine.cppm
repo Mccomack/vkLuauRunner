@@ -172,8 +172,8 @@ EngineObject::EngineObject() {
 
     deltaTime.bindGet([this](const double&) { return app().deltaTime(); });
 
-    constexpr SecurityType kRead = SecurityType::eNone;
-    constexpr SecurityType kWrite = SecurityType::eDefault;
+    constexpr Capability kRead = Capability::eNone;
+    constexpr Capability kWrite = Capability::eEngine;
 
     regInfo.name = "Engine";
     regInfo.instance = this;
@@ -193,7 +193,7 @@ EngineObject::EngineObject() {
         prop<bool>{"IsDebug", kRead, kWrite, &debug, true},
         prop<std::string>{"DataPath", kRead, kWrite, &dataPath, true},
         prop<EnumItem>{"Theme", kRead, kWrite, &theme, true},
-        prop<std::string>{"Clipboard", kWrite, kWrite, &clipboard},
+        prop<std::string>{"Clipboard", Capability::eClipboard, Capability::eClipboard, &clipboard},
         prop<double>{"DeltaTime", kRead, kWrite, &deltaTime, true},
     };
 

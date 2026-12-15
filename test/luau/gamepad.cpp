@@ -40,8 +40,8 @@ namespace {
         GamepadObject pad{fake};
         std::unique_ptr<luau::State> main;
 
-        explicit Fixture(luau::SecurityType level = luau::SecurityType::eDefault)
-            : main(std::make_unique<luau::State>(level)) {
+        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities)
+            : main(std::make_unique<luau::State>(caps)) {
             luau::global::registerDefaultFunctions(**main);
             luau::registerEnum(**main);
             luau::object::addService(**main, pad.info());
@@ -208,14 +208,26 @@ TEST(Gamepad, RumbleRejectsOutOfRangeWithoutCallingBackend) {
     EXPECT_EQ(f.fake.rumbles.size(), 1u);
 }
 
-TEST(Gamepad, RumbleNeedsDefaultLevelButReadsDoNot) {
-    Fixture low(luau::SecurityType::eUntrusted);
+TEST(Gamepad, EverythingNeedsInput) {
+    Fixture low(luau::Capability::eNone);
     low.fake.pads = {{1, "Pad", gamepadType::Standard}};
-    EXPECT_THAT(low.error("Gamepad:Rumble(1, 1, 1, 100)"), testing::HasSubstr("Cannot access"));
-    EXPECT_THAT(low.error("Gamepad.Deadzone = 0.3"), testing::HasSubstr("Cannot write property"));
+    for (const char* script : {
+             "Gamepad:Rumble(1, 1, 1, 100)",
+             "Gamepad:GetConnected()",
+             "Gamepad:IsButtonDown(1, Enum.GamepadButton.South)",
+             "print(Gamepad.Deadzone)",
+             "Gamepad.Deadzone = 0.3",
+         })
+        EXPECT_THAT(
+            low.error(script),
+            testing::HasSubstr("Cannot get service 'Gamepad'. permission: \"input\"")
+        ) << script;
     EXPECT_TRUE(low.fake.rumbles.empty());
+
+    Fixture input(luau::Capability::eInput);
+    input.fake.pads = {{1, "Pad", gamepadType::Standard}};
     EXPECT_THAT(
-        low.run(
+        input.run(
             "print(#Gamepad:GetConnected(), Gamepad:IsButtonDown(1, Enum.GamepadButton.South), "
             "Gamepad:GetAxis(1, Enum.GamepadAxis.LeftX), Gamepad:GetRawAxis(1, Enum.GamepadAxis.LeftX), "
             "string.format('%.1f', Gamepad.Deadzone))"
@@ -254,9 +266,15 @@ TEST(GamepadEvents, CarryIdsNamesAndValues) {
     EXPECT_THAT(out, testing::HasSubstr("dis\t1\t3"));
 }
 
-TEST(GamepadEvents, UntrustedScriptsCanListen) {
-    Fixture low(luau::SecurityType::eUntrusted);
-    low.run("Gamepad.ButtonDown:Connect(function(id, b) print('got', id, b) end)");
-    low.pad.notifyButton(2, gamepadButton::North, true);
+TEST(GamepadEvents, ListeningNeedsInput) {
+    Fixture none(luau::Capability::eNone);
+    EXPECT_THAT(
+        none.error("Gamepad.ButtonDown:Connect(function() end)"),
+        testing::HasSubstr("permission: \"input\"")
+    );
+
+    Fixture input(luau::Capability::eInput);
+    input.run("Gamepad.ButtonDown:Connect(function(id, b) print('got', id, b) end)");
+    input.pad.notifyButton(2, gamepadButton::North, true);
     EXPECT_THAT(Fixture::pump(), testing::HasSubstr("got\t2\tEnum.GamepadButton.North"));
 }

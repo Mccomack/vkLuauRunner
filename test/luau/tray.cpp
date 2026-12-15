@@ -53,7 +53,7 @@ namespace {
         std::optional<luau::State> main;
         std::optional<luau::Environment> holder;
 
-        explicit Fixture(luau::SecurityType level = luau::SecurityType::eDefault) {
+        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities) {
             root = std::filesystem::temp_directory_path() /
                    std::format(
                        "vklr-tray-{}-{}",
@@ -69,7 +69,7 @@ namespace {
                 return trays.emplace_back(s).object;
             });
 
-            main.emplace(level);
+            main.emplace(caps);
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
             luau::object::addService(**main, service.info());
@@ -370,9 +370,9 @@ TEST(Tray, ClosingStateDestroysTrays) {
     }
 }
 
-TEST(Tray, NewNeedsDefaultLevel) {
-    Fixture low(luau::SecurityType::eUntrusted);
-    EXPECT_THAT(low.error("Tray:Create()"), testing::HasSubstr("required level"));
+TEST(Tray, NewNeedsTrayCapability) {
+    Fixture low(luau::Capability::eNone);
+    EXPECT_THAT(low.error("Tray:Create()"), testing::HasSubstr("permission: \"tray\""));
     EXPECT_TRUE(low.trays.empty());
 }
 

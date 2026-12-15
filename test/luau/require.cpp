@@ -11,7 +11,7 @@ namespace {
     // base/root/scripts/...가 루트, base/outside.luau는 밖
     struct Fixture {
         fs::path base;
-        luau::State main{luau::SecurityType::eDefault};
+        luau::State main{luau::kDefaultCapabilities};
         std::optional<luau::Environment> holder;
 
         static void write(const fs::path& p, const std::string& s) {
@@ -56,9 +56,9 @@ namespace {
             luau::global::registerDefaultFunctions(*main);
             luau::library::registerDefaultLibraries(*main);
             main.registerFunction(
-                "pluginOnly",
+                "envOnly",
                 [](lua_State*) { return 0; },
-                luau::SecurityType::ePlugin
+                luau::Capability::eEnv
             );
             luau::sandbox(main);
 
@@ -304,7 +304,7 @@ TEST(Require, FailedModuleSpawnedThreadKeepsContext) {
         "spawner.luau",
         "task.delay(0.02, function() "
         "print('child=' .. tostring((pcall(security))) .. "
-        "' plugin=' .. tostring((pcall(pluginOnly))) .. "
+        "' env=' .. tostring((pcall(envOnly))) .. "
         "' req=' .. require('lib/util')) end) "
         "error('spawnerfail')"
     );
@@ -316,7 +316,7 @@ TEST(Require, FailedModuleSpawnedThreadKeepsContext) {
     out += f.pump(std::chrono::milliseconds(300));
 
     EXPECT_THAT(out, testing::HasSubstr("spawnerfail"));
-    EXPECT_THAT(out, testing::HasSubstr("child=true plugin=false req=util:3"));
+    EXPECT_THAT(out, testing::HasSubstr("child=true env=false req=util:3"));
 }
 
 TEST(Require, RepeatedFailuresDoNotGrowContextPool) {
@@ -359,12 +359,12 @@ TEST(Require, ModulesInDifferentFoldersGetDifferentContexts) {
     EXPECT_EQ(contextPool(*f.main).size(), 4u);
 }
 
-TEST(Require, ModuleInheritsCallerSecurityLevel) {
+TEST(Require, ModuleInheritsCallerPermissions) {
     Fixture f;
-    f.writeScript("elevate.luau", "return tostring((pcall(pluginOnly)))");
+    f.writeScript("elevate.luau", "return tostring((pcall(envOnly)))");
 
     std::string out = f.run(
-        "print('caller=' .. tostring((pcall(pluginOnly)))) "
+        "print('caller=' .. tostring((pcall(envOnly)))) "
         "print('module=' .. require('elevate'))"
     );
 
@@ -460,13 +460,14 @@ TEST(Require, ModuleGlobalsDoNotLeak) {
     EXPECT_THAT(out, testing::HasSubstr("leaked=nil"));
 }
 
-TEST(Require, FailsWithoutVfsOrBelowDefaultLevel) {
-    const std::pair<luau::SecurityType, std::string> cases[] = {
-        {luau::SecurityType::eDefault, "not available"},
-        {luau::SecurityType::eUntrusted, "Cannot access"},
+TEST(Require, FailsWithoutVfsOrRequirePermission) {
+    const std::pair<luau::Capability, std::string> cases[] = {
+        {luau::kDefaultCapabilities, "not available"},
+        {luau::kDefaultCapabilities & ~luau::Capability::eRequire,
+         "Cannot access. permission: \"require\""},
     };
-    for (const auto& [level, expected] : cases) {
-        luau::State main(level);
+    for (const auto& [caps, expected] : cases) {
+        luau::State main(caps);
         luau::global::registerDefaultFunctions(*main);
         luau::sandbox(main);
         luau::Environment env(main);
@@ -502,16 +503,18 @@ TEST(Require, ModuleFunctionResolvesFromItsOwnFolder) {
     EXPECT_THAT(f.error("require('util')"), testing::HasSubstr("not found"));
 }
 
-TEST(Require, CacheIsPerSecurityLevel) {
+TEST(Require, CacheIsPerPermissionSet) {
     Fixture f;
 
     std::string out = f.run("require('counter') require('counter')");
 
-    luau::Environment plugin(f.main, luau::SecurityType::ePlugin);
-    luau::sandbox(plugin);
-    plugin.envData->vfs = f.vfs;
+    luau::Environment withEnv(
+        f.main, luau::kDefaultCapabilities | luau::Capability::eEnv
+    );
+    luau::sandbox(withEnv);
+    withEnv.envData->vfs = f.vfs;
     testing::internal::CaptureStdout();
-    luau::run::runLuau(*plugin, "require('counter') require('counter')");
+    luau::run::runLuau(*withEnv, "require('counter') require('counter')");
     out += testing::internal::GetCapturedStdout();
 
     EXPECT_EQ(count(out, "loadingcounter"), 2u);

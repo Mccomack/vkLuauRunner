@@ -3,9 +3,9 @@ import luau;
 import std;
 
 export namespace luauHelper {
-    luau::Environment getEnv(const luau::SecurityType sec) {
-        static std::unordered_map<luau::SecurityType, luau::State> states;
-        auto [it, inserted] = states.try_emplace(sec, sec);
+    luau::Environment getEnv(const luau::Capability caps) {
+        static std::unordered_map<luau::Capability, luau::State> states;
+        auto [it, inserted] = states.try_emplace(caps, caps);
         if (inserted)
             luau::sandbox(it->second);
 

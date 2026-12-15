@@ -15,17 +15,15 @@ namespace {
         luau::State main;
         std::optional<luau::Environment> holder;
 
-        explicit Fixture(
-            luau::SecurityType level = luau::SecurityType::eDefault
-        )
-            : main(level) {
+        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities)
+            : main(caps) {
             luau::TaskScheduler::getInstance().drain();
 
             info = luau::objRegInfo{
                 .name = "Thing",
                 .events = {
-                    luau::eventProp{"Fired", luau::SecurityType::eNone, &*fired},
-                    luau::eventProp{"Guarded", luau::SecurityType::ePlugin, &guarded},
+                    luau::eventProp{"Fired", luau::Capability::eNone, &*fired},
+                    luau::eventProp{"Guarded", luau::Capability::eEnv, &guarded},
                 }
             };
 
@@ -340,18 +338,18 @@ TEST(Event, CancelledWaitIsSkipped) {
     EXPECT_EQ(f.fired->handlerCount(), 0u);
 }
 
-TEST(Event, ConnectLevelIsEnforced) {
-    Fixture low(luau::SecurityType::eDefault);
+TEST(Event, ConnectPermissionIsEnforced) {
+    Fixture low(luau::kDefaultCapabilities);
     EXPECT_THAT(
         low.error("Thing.Guarded:Connect(function() end)"),
-        testing::HasSubstr("Cannot connect")
+        testing::HasSubstr("Cannot connect to 'Guarded'. permission: \"env\"")
     );
     EXPECT_THAT(low.error("Thing.Guarded:Once(function() end)"), testing::HasSubstr("Cannot connect"));
     EXPECT_THAT(low.error("Thing.Guarded:Wait()"), testing::HasSubstr("Cannot connect"));
 
-    Fixture high(luau::SecurityType::ePlugin);
-    EXPECT_NO_THROW(high.run("Thing.Guarded:Connect(function() end)"));
-    EXPECT_EQ(high.guarded.handlerCount(), 1u);
+    Fixture granted(luau::kDefaultCapabilities | luau::Capability::eEnv);
+    EXPECT_NO_THROW(granted.run("Thing.Guarded:Connect(function() end)"));
+    EXPECT_EQ(granted.guarded.handlerCount(), 1u);
 }
 
 TEST(Event, FireFromAnotherThread) {
@@ -421,29 +419,27 @@ TEST(Event, ConnectRequiresFunction) {
 }
 
 TEST(Event, HandlerSurvivesItsEnvironmentBeingDestroyed) {
-    Fixture f(luau::SecurityType::eDefault);
+    Fixture f(luau::kDefaultCapabilities | luau::Capability::eEnv);
 
-    f.run("Thing.Fired:Connect(function() printSecurityLevel() end)");
+    f.run(
+        "Thing.Fired:Connect(function() "
+        "print('env=' .. tostring(hasPermission('env'))) end)"
+    );
     f.holder.reset();
     f.fired->fire();
 
-    EXPECT_THAT(
-        Fixture::pump(),
-        testing::HasSubstr(std::format(
-            "Current level: {}", static_cast<int>(luau::SecurityType::eDefault)
-        ))
-    );
+    EXPECT_THAT(Fixture::pump(), testing::HasSubstr("env=true"));
 }
 
 TEST(Event, ClosingStateDropsItsHandlersAndTasks) {
     luau::Event ev;
     luau::objRegInfo info{
         .name = "Thing",
-        .events = {luau::eventProp{"Fired", luau::SecurityType::eNone, &ev}}
+        .events = {luau::eventProp{"Fired", luau::Capability::eNone, &ev}}
     };
 
     {
-        luau::State main(luau::SecurityType::eDefault);
+        luau::State main(luau::kDefaultCapabilities);
         luau::global::registerDefaultFunctions(*main);
         luau::library::registerDefaultLibraries(*main);
         luau::registerObject(*main, info);
@@ -472,10 +468,10 @@ TEST(Event, TwoStatesDoNotAffectEachOther) {
     luau::Event ev;
     luau::objRegInfo info{
         .name = "Thing",
-        .events = {luau::eventProp{"Fired", luau::SecurityType::eNone, &ev}}
+        .events = {luau::eventProp{"Fired", luau::Capability::eNone, &ev}}
     };
 
-    luau::State a(luau::SecurityType::eDefault);
+    luau::State a(luau::kDefaultCapabilities);
     luau::global::registerDefaultFunctions(*a);
     luau::registerObject(*a, info);
     luau::sandbox(a);
@@ -483,7 +479,7 @@ TEST(Event, TwoStatesDoNotAffectEachOther) {
     luau::sandbox(envA);
 
     {
-        luau::State b(luau::SecurityType::eDefault);
+        luau::State b(luau::kDefaultCapabilities);
         luau::global::registerDefaultFunctions(*b);
         luau::registerObject(*b, info);
         luau::sandbox(b);

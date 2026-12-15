@@ -48,47 +48,44 @@ namespace {
         luau::State main;
         std::optional<luau::Environment> holder;
 
-        explicit Fixture(
-            luau::SecurityType level = luau::SecurityType::eDefault
-        )
-            : main(level) {
+        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities)
+            : main(caps) {
             info = luau::objRegInfo{
                 .name = "Thing",
                 .instance = &thing,
                 .methods =
                     {luau::funcRegInfo{
                          .name = "greet",
-                         .reqLevel = luau::SecurityType::eNone,
                          .func = thing_greet
                      },
                      luau::funcRegInfo{
                          .name = "privileged",
-                         .reqLevel = luau::SecurityType::ePlugin,
+                         .cap = luau::Capability::eEnv,
                          .func = thing_privileged
                      }},
                 .properties = {
-                    luau::prop<int>{"count", luau::SecurityType::eNone,
-                                    luau::SecurityType::eNone, &thing.count},
-                    luau::prop<std::string>{"label", luau::SecurityType::eNone,
-                                            luau::SecurityType::eNone,
+                    luau::prop<int>{"count", luau::Capability::eNone,
+                                    luau::Capability::eNone, &thing.count},
+                    luau::prop<std::string>{"label", luau::Capability::eNone,
+                                            luau::Capability::eNone,
                                             &thing.label},
-                    luau::prop<bool>{"flag", luau::SecurityType::eNone,
-                                     luau::SecurityType::eNone, &thing.flag},
-                    luau::prop<double>{"ratio", luau::SecurityType::eNone,
-                                       luau::SecurityType::eNone, &thing.ratio},
-                    luau::prop<short>{"small", luau::SecurityType::eNone,
-                                      luau::SecurityType::eNone, &thing.small},
-                    luau::prop<long long>{"big", luau::SecurityType::eNone,
-                                          luau::SecurityType::eNone,
+                    luau::prop<bool>{"flag", luau::Capability::eNone,
+                                     luau::Capability::eNone, &thing.flag},
+                    luau::prop<double>{"ratio", luau::Capability::eNone,
+                                       luau::Capability::eNone, &thing.ratio},
+                    luau::prop<short>{"small", luau::Capability::eNone,
+                                      luau::Capability::eNone, &thing.small},
+                    luau::prop<long long>{"big", luau::Capability::eNone,
+                                          luau::Capability::eNone,
                                           &thing.big},
-                    luau::prop<float>{"single", luau::SecurityType::eNone,
-                                      luau::SecurityType::eNone,
+                    luau::prop<float>{"single", luau::Capability::eNone,
+                                      luau::Capability::eNone,
                                       &thing.single},
-                    luau::prop<int>{"secretRead", luau::SecurityType::ePlugin,
-                                    luau::SecurityType::eNone,
+                    luau::prop<int>{"secretRead", luau::Capability::eEnv,
+                                    luau::Capability::eNone,
                                     &thing.secretRead},
-                    luau::prop<int>{"guardedWrite", luau::SecurityType::eNone,
-                                    luau::SecurityType::ePlugin,
+                    luau::prop<int>{"guardedWrite", luau::Capability::eNone,
+                                    luau::Capability::eEnv,
                                     &thing.guardedWrite},
                 }
             };
@@ -331,16 +328,28 @@ TEST(Object, FloatPropertySaturatesOutOfRange) {
     );
 }
 
-TEST(Object, ReadAndWriteLevelsAreEnforced) {
-    Fixture f(luau::SecurityType::eDefault);
+TEST(Object, ReadAndWritePermissionsAreEnforced) {
+    Fixture f(luau::kDefaultCapabilities);
 
-    EXPECT_THAT(f.error("print(Thing.secretRead)"), testing::HasSubstr("Cannot read"));
-    EXPECT_THAT(f.error("Thing.guardedWrite = 1"), testing::HasSubstr("Cannot write"));
+    EXPECT_THAT(
+        f.error("print(Thing.secretRead)"),
+        testing::AllOf(
+            testing::HasSubstr("Cannot read"),
+            testing::HasSubstr("permission: \"env\"")
+        )
+    );
+    EXPECT_THAT(
+        f.error("Thing.guardedWrite = 1"),
+        testing::AllOf(
+            testing::HasSubstr("Cannot write"),
+            testing::HasSubstr("permission: \"env\"")
+        )
+    );
     EXPECT_EQ(static_cast<int>(f.thing.guardedWrite), 9);
 }
 
-TEST(Object, HigherLevelCanAccess) {
-    Fixture f(luau::SecurityType::ePlugin);
+TEST(Object, GrantedPermissionCanAccess) {
+    Fixture f(luau::kDefaultCapabilities | luau::Capability::eEnv);
 
     EXPECT_THAT(f.run("print('v=' .. Thing.secretRead)"), testing::HasSubstr("v=7"));
     f.run("Thing.guardedWrite = 1");
@@ -378,12 +387,15 @@ TEST(Object, MethodWithoutSelfIsRejected) {
     EXPECT_THAT(f.error("Thing.greet({}, 'bob')"), testing::HasSubstr("object expected"));
 }
 
-TEST(Object, MethodSecurityLevelIsEnforced) {
-    Fixture low(luau::SecurityType::eDefault);
-    EXPECT_THAT(low.error("Thing:privileged()"), testing::HasSubstr("Cannot access"));
+TEST(Object, MethodPermissionIsEnforced) {
+    Fixture low(luau::kDefaultCapabilities);
+    EXPECT_THAT(
+        low.error("Thing:privileged()"),
+        testing::HasSubstr("Cannot access. permission: \"env\"")
+    );
 
-    Fixture high(luau::SecurityType::ePlugin);
-    EXPECT_THAT(high.run("print(Thing:privileged())"), testing::HasSubstr("ok"));
+    Fixture granted(luau::kDefaultCapabilities | luau::Capability::eEnv);
+    EXPECT_THAT(granted.run("print(Thing:privileged())"), testing::HasSubstr("ok"));
 }
 
 TEST(Object, TypeofAndTostring) {
@@ -403,7 +415,7 @@ TEST(Object, MetatableIsLocked) {
 
 TEST(Object, RegisteringOnAThreadIsVisibleOnlyThere) {
     Fixture f;
-    luau::State main(luau::SecurityType::eDefault);
+    luau::State main(luau::kDefaultCapabilities);
     luau::global::registerDefaultFunctions(*main);
     luau::library::registerDefaultLibraries(*main);
     luau::sandbox(main);
@@ -433,16 +445,15 @@ TEST(Object, ReregisteringSameNameWithNewInfoDoesNotMixInfos) {
         .instance = &next,
         .methods = {luau::funcRegInfo{
             .name = "greet",
-            .reqLevel = luau::SecurityType::eNone,
             .func = thing_hi
         }},
         .properties = {luau::prop<int>{
             "count",
-            luau::SecurityType::eNone,
-            luau::SecurityType::eNone,
+            luau::Capability::eNone,
+            luau::Capability::eNone,
             &next.count
         }},
-        .events = {luau::eventProp{"Moved", luau::SecurityType::eNone, &moved}}
+        .events = {luau::eventProp{"Moved", luau::Capability::eNone, &moved}}
     };
 
     luau::Environment env(f.main);
@@ -481,8 +492,8 @@ TEST(Object, ReregisteringSameNameWithNewInfoDoesNotMixInfos) {
     EXPECT_EQ(moved.handlerCount(), 1u);
 }
 
-TEST(Object, WorksInsideCoroutinesAndKeepsLevel) {
-    Fixture f(luau::SecurityType::eDefault);
+TEST(Object, WorksInsideCoroutinesAndKeepsPermissions) {
+    Fixture f(luau::kDefaultCapabilities);
 
     std::string out = f.run(
         "task.spawn(function() Thing.count = 8 print('v=' .. Thing.count) end)"

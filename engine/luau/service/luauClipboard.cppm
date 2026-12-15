@@ -44,23 +44,23 @@ using luau::object::ClipboardObject;
 
 ClipboardObject::ClipboardObject(ClipboardBackend& impl)
     : Clipboard(impl) {
-    constexpr SecurityType kLevel = SecurityType::eDefault;
+    constexpr Capability kCap = Capability::eClipboard;
 
     regInfo.name = "Clipboard";
     regInfo.instance = this;
 
     regInfo.methods = {
-        funcRegInfo{"HasText", kLevel, lHasText},
-        funcRegInfo{"GetText", kLevel, lGetText},
-        funcRegInfo{"SetText", kLevel, lSetText},
-        funcRegInfo{"Clear", kLevel, lClear},
-        funcRegInfo{"GetImage", kLevel, lGetImage},
-        funcRegInfo{"SetImage", kLevel, lSetImage},
-        funcRegInfo{"GetFormats", kLevel, lGetFormats},
+        funcRegInfo{"HasText", kCap, lHasText},
+        funcRegInfo{"GetText", kCap, lGetText},
+        funcRegInfo{"SetText", kCap, lSetText},
+        funcRegInfo{"Clear", kCap, lClear},
+        funcRegInfo{"GetImage", kCap, lGetImage},
+        funcRegInfo{"SetImage", kCap, lSetImage},
+        funcRegInfo{"GetFormats", kCap, lGetFormats},
     };
 
     regInfo.events = {
-        eventProp{"Changed", kLevel, &changedEvent},
+        eventProp{"Changed", kCap, &changedEvent},
     };
 }
 

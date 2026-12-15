@@ -4,7 +4,7 @@ import luau;
 import luauHelper;
 
 TEST(Luau, RunFromStr) {
-    luau::State main(luau::SecurityType::eDefault);
+    luau::State main(luau::kDefaultCapabilities);
     luau::global::registerDefaultFunctions(*main);
     luau::library::registerDefaultLibraries(*main);
     luau::object::registerDefaultObjects(*main);

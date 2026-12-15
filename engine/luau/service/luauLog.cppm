@@ -41,15 +41,15 @@ namespace {
 }
 
 const luau::objRegInfo& luau::service::logInfo() {
-    constexpr SecurityType kLevel = SecurityType::eNone;
+    constexpr Capability kAny = Capability::eNone;
 
     static const objRegInfo info{
         .name = "Log",
         .methods = {
-            funcRegInfo{"Debug", kLevel, lDebug},
-            funcRegInfo{"Info", kLevel, lInfo},
-            funcRegInfo{"Warn", kLevel, lWarn},
-            funcRegInfo{"Error", kLevel, lError},
+            funcRegInfo{"Debug", kAny, lDebug},
+            funcRegInfo{"Info", kAny, lInfo},
+            funcRegInfo{"Warn", kAny, lWarn},
+            funcRegInfo{"Error", kAny, lError},
         },
     };
     return info;

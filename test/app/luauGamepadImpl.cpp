@@ -37,7 +37,7 @@ namespace {
 
             impl = std::make_unique<LuauGamepadImpl>();
             object = std::make_unique<luau::object::GamepadObject>(*impl);
-            state = std::make_unique<luau::State>(luau::SecurityType::eDefault);
+            state = std::make_unique<luau::State>(luau::kDefaultCapabilities);
             luau::global::registerDefaultFunctions(**state);
             luau::registerEnum(**state);
             luau::object::addService(**state, object->info());

@@ -11,7 +11,7 @@ using namespace std::chrono_literals;
 
 namespace {
     struct Fixture {
-        luau::State main{luau::SecurityType::eDefault};
+        luau::State main{luau::kDefaultCapabilities};
         std::optional<luau::Environment> env;
 
         Fixture() {

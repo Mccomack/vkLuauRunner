@@ -94,13 +94,13 @@ namespace {
         std::optional<luau::State> main;
         std::optional<luau::Environment> holder;
 
-        explicit Fixture(luau::SecurityType level = luau::SecurityType::eDefault) {
+        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities) {
             WindowObject::setFactory([this](const WindowObject::Spec& s) -> auto& {
                 Spawned& made = spawned.emplace_back(s);
                 made.fake.rejectMenu = rejectMenus;
                 return made.object;
             });
-            main.emplace(level);
+            main.emplace(caps);
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
             luau::object::registerInstanceLibrary(**main);
@@ -355,6 +355,33 @@ TEST(WindowInstance, ClosingTheStateLeavesWindowsOpen) {
     EXPECT_FALSE(f.at(0).object.guiClosed());
 }
 
+TEST(WindowInstance, NewNeedsWindowCapabilityBesidesInstance) {
+    Fixture f(luau::kDefaultCapabilities & ~luau::Capability::eWindow);
+
+    EXPECT_THAT(
+        f.error("Instance.new('Window')"),
+        HasSubstr("permission: \"window\"")
+    );
+    EXPECT_TRUE(f.spawned.empty());
+    EXPECT_EQ(f.error("Instance.new('Frame')"), "");
+}
+
+TEST(WindowInstance, DestroyAndCloneNeedWindowCapabilityBesidesInstance) {
+    Fixture f;
+    f.run("win = Instance.new('Window') gui = Instance.new('ScreenGui')");
+
+    f.holder->envData->capabilities =
+        luau::kDefaultCapabilities & ~luau::Capability::eWindow;
+    EXPECT_THAT(f.error("win:Destroy()"), HasSubstr("permission: \"window\""));
+    EXPECT_THAT(f.error("win:Clone()"), HasSubstr("permission: \"window\""));
+    EXPECT_EQ(f.spawned.size(), 1u);
+    EXPECT_EQ(f.at(0).closes, 0);
+    EXPECT_EQ(f.error("gui:Destroy()"), "");
+
+    f.holder->envData->capabilities = luau::kDefaultCapabilities;
+    EXPECT_EQ(f.error("win:Destroy()"), "");
+}
+
 TEST(WindowInstance, CloneCopiesPropertiesAndDescendants) {
     Fixture f;
     std::string out = f.run(R"(
@@ -443,9 +470,9 @@ TEST(WindowInstance, FailedCloneLeavesNoWindow) {
     EXPECT_EQ(f.pump(), "");
 }
 
-TEST(WindowInstance, UntrustedCannotCreateOrDestroy) {
-    Fixture f(luau::SecurityType::eUntrusted);
-    EXPECT_THAT(f.error("Instance.new('Window')"), HasSubstr("required level"));
+TEST(WindowInstance, WithoutInstanceCapabilityCannotCreate) {
+    Fixture f(luau::Capability::eNone);
+    EXPECT_THAT(f.error("Instance.new('Window')"), HasSubstr("permission: \"instance\""));
     EXPECT_TRUE(f.spawned.empty());
 }
 

@@ -40,7 +40,7 @@ namespace {
     struct LuaWindow {
         testing_support::StubWindow stub;
         luau::object::WindowObject window{stub};
-        luau::State main{luau::SecurityType::eDefault};
+        luau::State main{luau::kDefaultCapabilities};
         std::optional<luau::Environment> env;
 
         LuaWindow() {

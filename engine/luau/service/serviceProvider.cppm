@@ -87,21 +87,8 @@ int ServiceProvider::push(lua_State* L, int nameIdx) {
             L, nameIdx, lua_pushfstring(L, "unknown service '%s'", name)
         );
 
-    if (!canAccess(L, r->level, r->cap)) {
-        auto* env = static_cast<environmentContext*>(lua_getthreaddata(L));
-        std::string_view perm = capabilityName(r->cap);
-        luaL_error(
-            L,
-            "Cannot get service '%s'. required level: %d, current level: "
-            "%d. %s%s%s",
-            name,
-            static_cast<int>(r->level),
-            env ? static_cast<int>(env->secType) : 0,
-            perm.empty() ? "" : "permission: \"",
-            perm.empty() ? "" : perm.data(),
-            perm.empty() ? "" : "\""
-        );
-    }
+    if (!canAccess(L, r->cap))
+        accessDenied(L, r->cap, "get service", r->name);
 
     lua_pushlightuserdata(L, this);
     lua_rawget(L, LUA_REGISTRYINDEX);

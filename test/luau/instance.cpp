@@ -21,8 +21,8 @@ namespace {
         std::optional<luau::State> main;
         std::optional<luau::Environment> holder;
 
-        explicit Fixture(luau::SecurityType level = luau::SecurityType::eDefault) {
-            main.emplace(level);
+        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities) {
+            main.emplace(caps);
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
             luau::object::registerInstanceLibrary(**main);
@@ -93,7 +93,7 @@ namespace {
         luau::Environment env;
 
         LowEnv(Fixture& f, std::initializer_list<const char*> globals)
-            : env(*f.main, luau::SecurityType::eNone) {
+            : env(*f.main, luau::Capability::eNone) {
             luau::sandbox(env);
             for (const char* name : globals) {
                 lua_getglobal(**f.holder, name);
@@ -452,7 +452,7 @@ TEST(Instance, CloneCopiesSubtree) {
     EXPECT_EQ(f.tree().node(f.tree().children(copy)[0]).text, "Go");
 }
 
-TEST(Instance, LowLevelReadsButCannotWriteOrCreate) {
+TEST(Instance, WithoutCapabilitiesReadsButCannotWriteOrCreate) {
     Fixture f;
     f.run(kSample);
 
@@ -764,7 +764,7 @@ TEST(UiModifiers, ValidationErrors) {
     EXPECT_THAT(f.error("Instance.new('UIStroke').Parent = Window"), HasSubstr("only a ScreenGui"));
 }
 
-TEST(UiModifiers, LowLevelCannotWriteModifierOrNewProperties) {
+TEST(UiModifiers, WithoutCapabilitiesCannotWriteModifierOrNewProperties) {
     Fixture f;
     f.run(kSample);
     f.run("stroke = Instance.new('UIStroke', { Parent = panel })");

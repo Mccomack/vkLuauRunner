@@ -16,7 +16,7 @@ import :library.platform;
 import :library.process;
 import :library.ipc;
 import :global.print;
-import :global.printSecurityLevel;
+import :global.permission;
 import :global.require;
 import profiler;
 import profilerPause;
@@ -29,7 +29,7 @@ import std;
 export namespace luau::worker {
     inline constexpr std::size_t kMaxWorkers = 256;
     inline constexpr std::size_t kMaxQueuedBytes = std::size_t{1} << 30;
-    inline constexpr SecurityType kLevel = SecurityType::eDefault;
+    inline constexpr Capability kCap = Capability::eWorker;
     inline constexpr value::Limits kLimits{
         .who = "Worker",
         .maxDepth = 32,
@@ -71,8 +71,7 @@ namespace {
         std::string path;
         std::string source;
         std::shared_ptr<VFS> vfs;
-        luau::SecurityType secType = luau::SecurityType::eNone;
-        std::uint32_t capabilities = 0;
+        luau::Capability capabilities = luau::Capability::eNone;
         std::shared_ptr<Group> group;
         TaskScheduler* parentScheduler = nullptr;
         lua_State* parentMain = nullptr;
@@ -305,28 +304,28 @@ namespace {
         info.name = "WorkerHandle";
         info.instance = this;
         info.methods = {
-            luau::funcRegInfo{"Send", worker::kLevel, handleSend},
-            luau::funcRegInfo{"Terminate", worker::kLevel, handleTerminate},
+            luau::funcRegInfo{"Send", worker::kCap, handleSend},
+            luau::funcRegInfo{"Terminate", worker::kCap, handleTerminate},
         };
         info.properties = {
             luau::prop<std::string>{
-                "Name", luau::SecurityType::eNone, worker::kLevel, &name, true
+                "Name", luau::Capability::eNone, worker::kCap, &name, true
             },
             luau::prop<std::string>{
-                "Path", luau::SecurityType::eNone, worker::kLevel, &path, true
+                "Path", luau::Capability::eNone, worker::kCap, &path, true
             },
             luau::prop<bool>{
                 "Running",
-                luau::SecurityType::eNone,
-                worker::kLevel,
+                luau::Capability::eNone,
+                worker::kCap,
                 &running,
                 true
             },
         };
         info.events = {
-            luau::eventProp{"OnMessage", worker::kLevel, &onMessage},
-            luau::eventProp{"OnError", worker::kLevel, &onError},
-            luau::eventProp{"OnExit", worker::kLevel, &onExit},
+            luau::eventProp{"OnMessage", worker::kCap, &onMessage},
+            luau::eventProp{"OnError", worker::kCap, &onError},
+            luau::eventProp{"OnExit", worker::kCap, &onExit},
         };
     }
 
@@ -388,11 +387,11 @@ namespace {
         info.name = "Parent";
         info.instance = this;
         info.methods = {
-            luau::funcRegInfo{"Send", worker::kLevel, parentSend},
-            luau::funcRegInfo{"Close", worker::kLevel, parentClose},
+            luau::funcRegInfo{"Send", luau::Capability::eNone, parentSend},
+            luau::funcRegInfo{"Close", luau::Capability::eNone, parentClose},
         };
         info.events = {
-            luau::eventProp{"OnMessage", worker::kLevel, &inbox},
+            luau::eventProp{"OnMessage", luau::Capability::eNone, &inbox},
         };
     }
 
@@ -412,19 +411,16 @@ namespace {
 
     void openWorkerLibraries(lua_State* L, WorkerContext& ctx) {
         static constexpr luau::funcRegInfo kGlobals[] = {
-            {"print", luau::SecurityType::eNone, luau::global::lprint},
-            {"warn", luau::SecurityType::eNone, luau::global::lwarn},
-            {"printError", luau::SecurityType::eNone, luau::global::lprintError},
-            {"getSecurityLevel",
-             luau::SecurityType::eNone,
-             luau::global::lgetSecurityLevel},
+            {"print", luau::Capability::eNone, luau::global::lprint},
+            {"warn", luau::Capability::eNone, luau::global::lwarn},
+            {"printError", luau::Capability::eNone, luau::global::lprintError},
             {"hasPermission",
-             luau::SecurityType::eNone,
+             luau::Capability::eNone,
              luau::global::lhasPermission},
-            {"require", luau::SecurityType::eDefault, luau::global::lrequire},
+            {"require", luau::Capability::eRequire, luau::global::lrequire},
         };
         for (const luau::funcRegInfo& f : kGlobals)
-            luau::registerFunction(L, f.name, f.func, f.reqLevel);
+            luau::registerFunction(L, f.name, f.func, f.cap);
 
         luau::registerLibrary(L, luau::library::kTaskLibrary);
         luau::registerEnum(L);
@@ -505,7 +501,7 @@ namespace {
                 reportError(s, msg, trace);
         };
 
-        luau::State state(s.secType, s.capabilities);
+        luau::State state(s.capabilities);
         lua_State* L = state;
         luau::setHost(L, &host);
         armInterrupt(L);
@@ -657,9 +653,49 @@ namespace {
         });
     }
 
+    // 옵션이나 Permissions가 없으면 nullopt
+    std::optional<luau::Capability> checkPermissions(lua_State* L, int idx) {
+        if (lua_isnoneornil(L, idx))
+            return std::nullopt;
+        luaL_checktype(L, idx, LUA_TTABLE);
+
+        lua_getfield(L, idx, "Permissions");
+        if (lua_isnil(L, -1)) {
+            lua_pop(L, 1);
+            return std::nullopt;
+        }
+        if (!lua_istable(L, -1))
+            luaL_argerror(L, idx, "Permissions must be an array of strings");
+
+        luau::Capability mask = luau::Capability::eNone;
+        const int n = lua_objlen(L, -1);
+        for (int i = 1; i <= n; i++) {
+            lua_rawgeti(L, -1, i);
+            if (lua_type(L, -1) != LUA_TSTRING)
+                luaL_argerror(
+                    L, idx, "Permissions must be an array of strings"
+                );
+            std::size_t len = 0;
+            const char* perm = lua_tolstring(L, -1, &len);
+            auto cap = luau::capabilityByName({perm, len});
+            if (!cap)
+                luaL_argerror(
+                    L,
+                    idx,
+                    lua_pushfstring(L, "unknown permission '%s'", perm)
+                );
+            mask |= *cap;
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+        return mask;
+    }
+
     int lNew(lua_State* L) {
         if (lua_type(L, 1) != LUA_TSTRING)
             throw std::invalid_argument("Worker.new: path must be a string");
+        const std::optional<luau::Capability> requested =
+            checkPermissions(L, 2);
         std::string name = lua_tostring(L, 1);
 
         auto* ctx =
@@ -698,8 +734,9 @@ namespace {
         s->source = std::move(*source);
         s->vfs = std::make_shared<VFS>(location->vfs);
         s->vfs->moveTo(file.parent_path().generic_string());
-        s->secType = ctx->secType;
-        s->capabilities = ctx->capabilities;
+        s->capabilities = requested
+                              ? luau::narrow(ctx->capabilities, *requested)
+                              : ctx->capabilities;
         s->group = group;
         s->parentScheduler = &luau::schedulerOf(L);
         s->parentMain = main;
@@ -744,7 +781,7 @@ void luau::worker::registerWorker(lua_State* L) {
     }();
 
     static constexpr funcRegInfo kMethods[] = {
-        {"new", kLevel, lNew},
+        {"new", kCap, lNew},
     };
     luau::registerLibrary(L, libRegInfo{"Worker", kMethods});
 }

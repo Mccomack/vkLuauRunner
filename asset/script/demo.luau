@@ -6,7 +6,7 @@ print(
 print(security())
 print("im not gonna die")
 
-printSecurityLevel()
+print(hasPermission("window"))
 
 print("adadfafs")
 
@@ -83,6 +83,6 @@ print(test.toMoneyFace(12134))
 
 -- printTable(_G, false, "_G", 0)
 
-print(printSecurityLevel())
+print(hasPermission("process"))
 
 return true

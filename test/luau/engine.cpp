@@ -6,7 +6,6 @@ import luau;
 import projinfo;
 
 using luau::Capability;
-using luau::SecurityType;
 using testing::AllOf;
 using testing::HasSubstr;
 
@@ -51,11 +50,8 @@ namespace {
         luau::object::ClipboardObject clipboardObject{clipboard};
         std::unique_ptr<luau::State> main;
 
-        explicit Fixture(
-            SecurityType level = SecurityType::eDefault,
-            std::uint32_t caps = 0
-        )
-            : main(std::make_unique<luau::State>(level, caps)) {
+        explicit Fixture(Capability caps = luau::kDefaultCapabilities)
+            : main(std::make_unique<luau::State>(caps)) {
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
             luau::object::registerDefaultObjects(**main);
@@ -177,13 +173,13 @@ TEST(Engine, EngineCannotBeModified) {
     EXPECT_THAT(f.error("engine.Power = 1"), HasSubstr("not a valid member"));
 }
 
-TEST(Engine, GetServiceChecksLevel) {
-    Fixture low(SecurityType::eUntrusted);
+TEST(Engine, GetServiceChecksPermission) {
+    Fixture low(luau::kDefaultCapabilities & ~Capability::eClipboard);
     EXPECT_THAT(
         low.error("engine:GetService('Clipboard')"),
         AllOf(
             HasSubstr("Cannot get service 'Clipboard'"),
-            HasSubstr("required level: 2, current level: 1")
+            HasSubstr("permission: \"clipboard\"")
         )
     );
     EXPECT_THAT(
@@ -191,7 +187,7 @@ TEST(Engine, GetServiceChecksLevel) {
         HasSubstr("42\tLog")
     );
 
-    Fixture none(SecurityType::eNone);
+    Fixture none(Capability::eNone);
     EXPECT_THAT(none.run("print(engine:GetService('Power').Percent)"), HasSubstr("42"));
 }
 
@@ -201,31 +197,20 @@ TEST(Engine, GlobalShortcutNeedsShortcutPermission) {
         plain.error("engine:GetService('GlobalShortcut')"),
         AllOf(
             HasSubstr("Cannot get service 'GlobalShortcut'"),
-            HasSubstr("required level: 3, current level: 2"),
             HasSubstr("permission: \"shortcut\"")
         )
     );
 
-    Fixture granted(
-        SecurityType::eDefault, static_cast<std::uint32_t>(Capability::eShortcut)
-    );
+    Fixture granted(luau::kDefaultCapabilities | Capability::eShortcut);
     EXPECT_THAT(
         granted.run("print(engine:GetService('GlobalShortcut'):Register('A'))"),
         HasSubstr("true")
     );
 
-    Fixture plugin(SecurityType::ePlugin);
+    Fixture onlyShortcut(Capability::eShortcut);
     EXPECT_THAT(
-        plugin.run("print(engine:GetService('GlobalShortcut').Supported)"),
+        onlyShortcut.run("print(engine:GetService('GlobalShortcut').Supported)"),
         HasSubstr("true")
-    );
-
-    Fixture untrusted(
-        SecurityType::eUntrusted, static_cast<std::uint32_t>(Capability::eShortcut)
-    );
-    EXPECT_THAT(
-        untrusted.error("engine:GetService('GlobalShortcut')"),
-        HasSubstr("Cannot get service")
     );
 }
 
@@ -256,7 +241,7 @@ TEST(Engine, LogWritesEachLevelLikePrint) {
     EXPECT_THAT(f.run("engine:GetService('Log'):Warn()"), testing::EndsWith("]: \n"));
 }
 
-TEST(Engine, LogNeedsMethodCallAndWorksAtAnyLevel) {
+TEST(Engine, LogNeedsMethodCallAndWorksWithoutPermissions) {
     Fixture f;
     EXPECT_THAT(f.error("engine:GetService('Log').Info('x')"), HasSubstr("invalid argument #1"));
     EXPECT_THAT(
@@ -264,12 +249,12 @@ TEST(Engine, LogNeedsMethodCallAndWorksAtAnyLevel) {
         HasSubstr("Log expected")
     );
 
-    Fixture none(SecurityType::eNone);
+    Fixture none(Capability::eNone);
     EXPECT_TRUE(hasLevel(none.run("engine:GetService('Log'):Warn('x')"), "Warn"));
 }
 
 TEST(Engine, DefaultObjectsProvideEngineWithLog) {
-    luau::State main(SecurityType::eDefault);
+    luau::State main(luau::kDefaultCapabilities);
     luau::global::registerDefaultFunctions(*main);
     luau::object::registerDefaultObjects(*main);
     luau::sandbox(main);
@@ -288,13 +273,13 @@ TEST(Engine, DefaultObjectsProvideEngineWithLog) {
 }
 
 TEST(Engine, AddRejectsUnknownServices) {
-    luau::State main(SecurityType::eDefault);
+    luau::State main(luau::kDefaultCapabilities);
     luau::objRegInfo bogus{.name = "Camera"};
     EXPECT_THROW(luau::object::addService(*main, bogus), std::invalid_argument);
 }
 
 namespace {
-    // Clipboard(eDefault)를 지연 생성하는 State 하나
+    // Clipboard를 지연 생성하는 State 하나
     struct LazyFixture {
         FakeClipboard clipboard;
         int made = 0;
@@ -308,7 +293,7 @@ namespace {
         std::unique_ptr<luau::State> main;
 
         LazyFixture()
-            : main(std::make_unique<luau::State>(SecurityType::eDefault)) {
+            : main(std::make_unique<luau::State>(luau::kDefaultCapabilities)) {
             addTo(**main);
             luau::sandbox(*main);
         }
@@ -318,8 +303,8 @@ namespace {
             luau::object::addService(L, "Clipboard", service.factory());
         }
 
-        std::string run(SecurityType level, const std::string& src) {
-            luau::Environment env(*main, level);
+        std::string run(Capability caps, const std::string& src) {
+            luau::Environment env(*main, caps);
             luau::sandbox(env);
             testing::internal::CaptureStdout();
             try {
@@ -340,17 +325,17 @@ TEST(Engine, LazyServiceIsCreatedOnceOnFirstGetService) {
 
     EXPECT_THAT(
         f.run(
-            SecurityType::eDefault,
+            luau::kDefaultCapabilities,
             "local a = engine:GetService('Clipboard') "
             "print(rawequal(a, engine:GetService('Clipboard')), a:GetText())"
         ),
         HasSubstr("true\tclip")
     );
-    f.run(SecurityType::eDefault, "engine:GetService('Clipboard')");
+    f.run(luau::kDefaultCapabilities, "engine:GetService('Clipboard')");
     EXPECT_EQ(f.made, 1);
     EXPECT_NE(f.service.find(), nullptr);
 
-    luau::State other(SecurityType::eDefault);
+    luau::State other(luau::kDefaultCapabilities);
     f.addTo(*other);
     luau::Environment env(other);
     luau::run::runLuau(*env, "assert(engine:GetService('Clipboard'))");
@@ -360,20 +345,20 @@ TEST(Engine, LazyServiceIsCreatedOnceOnFirstGetService) {
 TEST(Engine, RefusedGetServiceCreatesNothing) {
     LazyFixture f;
     EXPECT_THAT(
-        f.run(SecurityType::eUntrusted, "engine:GetService('Clipboard')"),
+        f.run(Capability::eNone, "engine:GetService('Clipboard')"),
         HasSubstr("Cannot get service 'Clipboard'")
     );
     EXPECT_EQ(f.made, 0);
     EXPECT_EQ(f.service.find(), nullptr);
 }
 
-TEST(Engine, CachedServiceIsStillRefusedToLowLevel) {
+TEST(Engine, CachedServiceIsStillRefusedWithoutPermission) {
     LazyFixture f;
-    f.run(SecurityType::eDefault, "engine:GetService('Clipboard')");
+    f.run(luau::kDefaultCapabilities, "engine:GetService('Clipboard')");
     ASSERT_EQ(f.made, 1);
 
     EXPECT_THAT(
-        f.run(SecurityType::eUntrusted, "engine:GetService('Clipboard')"),
+        f.run(Capability::eNone, "engine:GetService('Clipboard')"),
         HasSubstr("Cannot get service 'Clipboard'")
     );
 }
@@ -382,7 +367,7 @@ TEST(Engine, FailedFactoryIsScriptErrorAndRetries) {
     LazyFixture f;
     f.fail = true;
     EXPECT_THAT(
-        f.run(SecurityType::eDefault, "engine:GetService('Clipboard')"),
+        f.run(luau::kDefaultCapabilities, "engine:GetService('Clipboard')"),
         HasSubstr("clipboard backend is down")
     );
     EXPECT_EQ(f.service.find(), nullptr);
@@ -390,7 +375,7 @@ TEST(Engine, FailedFactoryIsScriptErrorAndRetries) {
     f.fail = false;
     EXPECT_THAT(
         f.run(
-            SecurityType::eDefault,
+            luau::kDefaultCapabilities,
             "print(engine:GetService('Clipboard'):HasText())"
         ),
         HasSubstr("true")

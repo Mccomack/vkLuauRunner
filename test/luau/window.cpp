@@ -150,9 +150,9 @@ namespace {
         std::optional<luau::Environment> holder;
 
         explicit Fixture(
-            luau::SecurityType level = luau::SecurityType::eDefault
+            luau::Capability caps = luau::kDefaultCapabilities
         )
-            : main(level) {
+            : main(caps) {
             window.setCloseTimeout(300ms);
             window.setOnClose([this] { closeCalls++; });
 
@@ -374,10 +374,12 @@ TEST(Window, Methods) {
     );
 }
 
-TEST(Window, SecurityLevels) {
-    Fixture low(luau::SecurityType::eUntrusted);
+TEST(Window, WithoutCapabilities) {
+    Fixture low(luau::Capability::eNone);
 
-    EXPECT_THAT(low.run("print('r=' .. Window.Title)"), testing::HasSubstr("r=Window"));
+    EXPECT_THAT(low.error("print(Window.Title)"), testing::HasSubstr("Cannot read property 'Title'"));
+    EXPECT_THAT(low.error("print(Window.MenuBarKind)"), testing::HasSubstr("Cannot read property"));
+    EXPECT_THAT(low.error("Window.Resized:Connect(function() end)"), testing::HasSubstr("permission: \"window\""));
     EXPECT_THAT(low.error("Window.Title = 'x'"), testing::HasSubstr("Cannot write"));
     EXPECT_THAT(low.error("Window:Maximize()"), testing::HasSubstr("Cannot access"));
     EXPECT_THAT(low.error("Window:Close()"), testing::HasSubstr("Cannot access"));
@@ -388,9 +390,36 @@ TEST(Window, SecurityLevels) {
     EXPECT_THAT(low.error("Window.AlwaysOnTop = true"), testing::HasSubstr("Cannot write property"));
     EXPECT_EQ(low.fake.t, "Window");
     EXPECT_TRUE(low.fake.cursor);
+}
+
+TEST(Window, StateNeedsWindowAndInputNeedsInput) {
+    Fixture stateOnly(luau::Capability::eWindow);
     EXPECT_THAT(
-        low.run("print(Window:IsKeyDown(Enum.Key.A), Window.MenuBarKind)"),
-        testing::HasSubstr("false\tEnum.MenuBarKind.Native")
+        stateOnly.run("print(Window.Title, Window.MenuBarKind)"),
+        testing::HasSubstr("Window\tEnum.MenuBarKind.Native")
+    );
+    EXPECT_THAT(
+        stateOnly.error("print(Window:IsKeyDown(Enum.Key.A))"),
+        testing::HasSubstr("permission: \"input\"")
+    );
+    EXPECT_THAT(
+        stateOnly.error("print(Window.MouseX)"),
+        testing::HasSubstr("Cannot read property 'MouseX'")
+    );
+    EXPECT_THAT(
+        stateOnly.error("Window.KeyDown:Connect(function() end)"),
+        testing::HasSubstr("permission: \"input\"")
+    );
+
+    Fixture inputOnly(luau::Capability::eInput);
+    EXPECT_THAT(
+        inputOnly.run("print(Window:IsKeyDown(Enum.Key.A))"),
+        testing::HasSubstr("false")
+    );
+    EXPECT_EQ(inputOnly.error("Window.KeyDown:Connect(function() end)"), "");
+    EXPECT_THAT(
+        inputOnly.error("print(Window.Title)"),
+        testing::HasSubstr("Cannot read property 'Title'")
     );
 }
 
@@ -580,14 +609,16 @@ TEST(Window, HandlerNotReturningFalseAllows) {
     }
 }
 
-TEST(Window, HandlerReceivesNoArgumentsAndKeepsSecurityLevel) {
-    Fixture f(luau::SecurityType::eDefault);
+TEST(Window, HandlerReceivesNoArgumentsAndKeepsCapabilities) {
+    Fixture f(luau::kDefaultCapabilities);
 
-    f.run("Window:BindOnClose(function(...) print('n=' .. select('#', ...)) printSecurityLevel() return false end)");
+    f.run(
+        "Window:BindOnClose(function(...) print('n=' .. select('#', ...)) "
+        "print('window=' .. tostring(hasPermission('window'))) return false end)"
+    );
     std::string out = f.request() + Fixture::pump();
     EXPECT_THAT(out, testing::HasSubstr("n=0"));
-    EXPECT_THAT(out, testing::HasSubstr(std::format(
-        "Current level: {}", static_cast<int>(luau::SecurityType::eDefault))));
+    EXPECT_THAT(out, testing::HasSubstr("window=true"));
 }
 
 TEST(Window, HandlerCanWaitBeforeAnswering) {
@@ -620,19 +651,18 @@ TEST(Window, HandlerCanWaitAndThenAllowBeforeTimeout) {
 }
 
 TEST(Window, HandlerSurvivesBinderEnvironmentDestroyed) {
-    Fixture f(luau::SecurityType::eDefault);
+    Fixture f(luau::kDefaultCapabilities);
 
-    f.holder.emplace(f.main, luau::SecurityType::ePlugin);
+    f.holder.emplace(f.main, luau::kDefaultCapabilities | luau::Capability::eEnv);
     luau::sandbox(*f.holder);
     f.runHere(
-        "Window:BindOnClose(function() printSecurityLevel() return false end)"
+        "Window:BindOnClose(function() print('env=' .. tostring(hasPermission('env'))) return false end)"
     );
     f.holder.reset();
     f.freshEnv();
 
     std::string out = f.request() + Fixture::pump();
-    EXPECT_THAT(out, testing::HasSubstr(std::format(
-        "Current level: {}", static_cast<int>(luau::SecurityType::ePlugin))));
+    EXPECT_THAT(out, testing::HasSubstr("env=true"));
     EXPECT_EQ(f.closeCalls, 0);
     EXPECT_FALSE(f.window.closePending());
 }
@@ -781,7 +811,7 @@ TEST(Window, ClosingStateDropsHandlerAndPendingRequest) {
     window.setOnClose([&] { closes++; });
 
     {
-        luau::State main(luau::SecurityType::eDefault);
+        luau::State main(luau::kDefaultCapabilities);
         luau::global::registerDefaultFunctions(*main);
         luau::library::registerDefaultLibraries(*main);
         luau::registerObject(*main, window.info());
@@ -808,7 +838,7 @@ TEST(Window, DestroyedWindowDoesNotLeaveDanglingWork) {
         WindowObject window(fake);
         window.setCloseTimeout(50ms);
 
-        luau::State main(luau::SecurityType::eDefault);
+        luau::State main(luau::kDefaultCapabilities);
         luau::global::registerDefaultFunctions(*main);
         luau::library::registerDefaultLibraries(*main);
         luau::registerObject(*main, window.info());
@@ -847,12 +877,11 @@ TEST(Window, MethodRejectsOtherObjectAsSelf) {
         .instance = &thing,
         .methods = {luau::funcRegInfo{
             .name = "greet",
-            .reqLevel = luau::SecurityType::eNone,
             .func = thingGreet
         }},
     };
 
-    luau::State main(luau::SecurityType::eDefault);
+    luau::State main(luau::kDefaultCapabilities);
     luau::global::registerDefaultFunctions(*main);
     luau::library::registerDefaultLibraries(*main);
     luau::registerObject(*main, window.info());
@@ -892,13 +921,13 @@ namespace {
 
     struct MultiFixture {
         std::list<Spawned> spawned;
-        luau::State main{luau::SecurityType::eDefault};
+        luau::State main{luau::kDefaultCapabilities};
         std::optional<luau::Environment> holder;
 
         explicit MultiFixture(
-            luau::SecurityType level = luau::SecurityType::eDefault
+            luau::Capability caps = luau::kDefaultCapabilities
         )
-            : main(level) {
+            : main(caps) {
             WindowObject::setFactory([this](const WindowObject::Spec& s) -> auto& {
                 return spawned.emplace_back(s).object;
             });
@@ -1327,13 +1356,23 @@ TEST(WindowTouch, TouchAndPenEventsCarryTheirArguments) {
     EXPECT_THAT(out, testing::HasSubstr("pu\t2\t13\t23"));
 }
 
-TEST(WindowTouch, UntrustedScriptsCanPollAndListen) {
-    Fixture low(luau::SecurityType::eUntrusted);
-    low.fake.fingers = {{1, 5, 6, 1}};
+TEST(WindowTouch, PollingAndListeningNeedInput) {
+    Fixture none(luau::Capability::eNone);
     EXPECT_THAT(
-        low.run("Window.TouchDown:Connect(function(id) print('touch', id) end) print('n=' .. #Window:GetTouches())"),
+        none.error("Window.TouchDown:Connect(function() end)"),
+        testing::HasSubstr("permission: \"input\"")
+    );
+    EXPECT_THAT(
+        none.error("print(#Window:GetTouches())"),
+        testing::HasSubstr("permission: \"input\"")
+    );
+
+    Fixture input(luau::Capability::eInput);
+    input.fake.fingers = {{1, 5, 6, 1}};
+    EXPECT_THAT(
+        input.run("Window.TouchDown:Connect(function(id) print('touch', id) end) print('n=' .. #Window:GetTouches())"),
         testing::HasSubstr("n=1")
     );
-    low.window.notifyTouchDown(1, 5, 6, 1);
+    input.window.notifyTouchDown(1, 5, 6, 1);
     EXPECT_THAT(Fixture::pump(), testing::HasSubstr("touch\t1"));
 }

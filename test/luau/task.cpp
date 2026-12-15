@@ -12,7 +12,7 @@ namespace {
     struct Fixture {
         luau::Event fired;
         luau::objRegInfo info;
-        luau::State main{luau::SecurityType::eDefault};
+        luau::State main{luau::kDefaultCapabilities};
         luau::Environment* env = nullptr;
         std::optional<luau::Environment> holder;
 
@@ -20,7 +20,7 @@ namespace {
             info = luau::objRegInfo{
                 .name = "Thing",
                 .events = {
-                    luau::eventProp{"Fired", luau::SecurityType::eNone, &fired}
+                    luau::eventProp{"Fired", luau::Capability::eNone, &fired}
                 }
             };
 
@@ -203,23 +203,20 @@ TEST(Task, TopLevelErrorThrows) {
     EXPECT_THROW(luau::run::runLuau(**f.env, "error('x')"), std::runtime_error);
 }
 
-TEST(Task, InheritsSecurityLevelAfterWait) {
+TEST(Task, InheritsPermissionsAfterWait) {
     Fixture f;
 
     luau::run::runLuau(
-        **f.env, "task.wait(0.005) printSecurityLevel()"
+        **f.env,
+        "task.wait(0.005) print('perm=' .. tostring(hasPermission('worker')) "
+        ".. ',' .. tostring(hasPermission('env')))"
     );
 
     testing::internal::CaptureStdout();
     f.pump();
     std::string out = testing::internal::GetCapturedStdout();
 
-    EXPECT_THAT(
-        out,
-        testing::HasSubstr(std::format(
-            "Current level: {}", static_cast<int>(luau::SecurityType::eDefault)
-        ))
-    );
+    EXPECT_THAT(out, testing::HasSubstr("perm=true,false"));
 }
 
 TEST(Task, DeferRunsAfterCurrentCode) {
@@ -338,13 +335,13 @@ TEST(Task, CancelRunningThreadErrors) {
     EXPECT_THAT(out, testing::HasSubstr("cannot cancel a running thread"));
 }
 
-TEST(Task, CoroutineOutlivesEnvironmentKeepsItsSecurityLevel) {
+TEST(Task, CoroutineOutlivesEnvironmentKeepsItsPermissions) {
     Fixture f;
 
     luau::run::runLuau(
         **f.env,
         "local co = coroutine.create(function() "
-        "print('coalive;' .. getSecurityLevel()) end) "
+        "print('coalive;' .. tostring(hasPermission('worker'))) end) "
         "task.delay(0.02, co)"
     );
     f.holder.reset();
@@ -353,7 +350,7 @@ TEST(Task, CoroutineOutlivesEnvironmentKeepsItsSecurityLevel) {
     testing::internal::CaptureStdout();
     f.pump();
     std::string out = testing::internal::GetCapturedStdout();
-    EXPECT_THAT(out, testing::HasSubstr("coalive;2"));
+    EXPECT_THAT(out, testing::HasSubstr("coalive;true"));
 }
 
 TEST(Task, ScheduledThreadSurvivesGC) {
@@ -753,7 +750,10 @@ TEST(Task, HugeDelaysDoNotOverflowAndRunEarly) {
 TEST(Task, WaitingThreadOutlivesItsEnvironment) {
     Fixture f;
 
-    luau::run::runLuau(**f.env, "task.wait(0.01) printSecurityLevel()");
+    luau::run::runLuau(
+        **f.env,
+        "task.wait(0.01) print('alive=' .. tostring(hasPermission('worker')))"
+    );
     f.env = nullptr;
     f.holder.reset();
 
@@ -761,10 +761,5 @@ TEST(Task, WaitingThreadOutlivesItsEnvironment) {
     f.pump();
     std::string out = testing::internal::GetCapturedStdout();
 
-    EXPECT_THAT(
-        out,
-        testing::HasSubstr(std::format(
-            "Current level: {}", static_cast<int>(luau::SecurityType::eDefault)
-        ))
-    );
+    EXPECT_THAT(out, testing::HasSubstr("alive=true"));
 }

@@ -4,7 +4,7 @@ import std;
 import luau;
 
 using namespace std::chrono_literals;
-using luau::SecurityType;
+using luau::Capability;
 
 #ifdef _WIN32
 #define POSIX_ONLY() GTEST_SKIP() << "POSIX commands"
@@ -22,8 +22,8 @@ namespace {
     struct Fixture {
         std::unique_ptr<luau::State> main;
 
-        explicit Fixture(SecurityType level = SecurityType::eEngineScript)
-            : main(std::make_unique<luau::State>(level)) {
+        explicit Fixture(Capability caps = luau::kAllCapabilities)
+            : main(std::make_unique<luau::State>(caps)) {
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
             luau::sandbox(*main);
@@ -77,35 +77,34 @@ namespace {
     }
 }
 
-TEST(Process, SpawnRequiresEngineScriptLevel) {
-    for (SecurityType level : {SecurityType::eDefault, SecurityType::ePlugin}) {
-        Fixture f(level);
-        EXPECT_NE(
-            f.error(R"(Process.Spawn({"/bin/echo", "x"}))").find("Cannot access"),
-            std::string::npos
-        );
-    }
+TEST(Process, SpawnRequiresProcessPermission) {
+    Fixture f(luau::kAllCapabilities & ~Capability::eProcess);
+    EXPECT_NE(
+        f.error(R"(Process.Spawn({"/bin/echo", "x"}))")
+            .find("Cannot access. permission: \"process\""),
+        std::string::npos
+    );
     EXPECT_EQ(luau::library::processLiveChildren(), 0u);
 }
 
-TEST(Process, EnvRequiresPluginLevel) {
-    Fixture low(SecurityType::eDefault);
+TEST(Process, EnvRequiresEnvPermission) {
+    Fixture low(luau::kDefaultCapabilities);
     EXPECT_NE(
-        low.error(R"(Process.GetEnv("PATH"))").find("Cannot access"),
+        low.error(R"(Process.GetEnv("PATH"))").find("permission: \"env\""),
         std::string::npos
     );
     EXPECT_NE(
-        low.error(R"(Process.SetEnv("A", "b"))").find("Cannot access"),
+        low.error(R"(Process.SetEnv("A", "b"))").find("permission: \"env\""),
         std::string::npos
     );
 
-    Fixture plugin(SecurityType::ePlugin);
-    EXPECT_EQ(plugin.run(R"(print(type(Process.GetEnv("PATH"))))"), "string\n");
+    Fixture withEnv(Capability::eEnv);
+    EXPECT_EQ(withEnv.run(R"(print(type(Process.GetEnv("PATH"))))"), "string\n");
 }
 
-TEST(Process, PidAndCwdReadableAtAnyLevel) {
+TEST(Process, PidAndCwdReadableWithoutPermissions) {
     luau::library::setProcessId(4321);
-    Fixture f(SecurityType::eNone);
+    Fixture f(Capability::eNone);
     std::string cwd = std::filesystem::current_path().string();
     EXPECT_EQ(
         f.run("print(Process.Pid) print(Process.Cwd)"),
@@ -117,7 +116,7 @@ TEST(Process, PidAndCwdReadableAtAnyLevel) {
 }
 
 TEST(Process, SetEnvAndGetEnv) {
-    Fixture f(SecurityType::ePlugin);
+    Fixture f(luau::kDefaultCapabilities | Capability::eEnv);
     EXPECT_EQ(
         f.run(R"(
             Process.SetEnv("VKLR_PROCESS_TEST", "abc")

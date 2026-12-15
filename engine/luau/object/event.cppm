@@ -124,7 +124,6 @@ export namespace luau {
         void pushLuau(
             lua_State* L,
             std::string_view name,
-            SecurityType connectLevel,
             Capability connectCap = Capability::eNone
         ) const;
     };
@@ -346,7 +345,6 @@ namespace {
 
     struct EventHandle {
         std::weak_ptr<luau::Event::Impl> impl;
-        luau::SecurityType connectLevel;
         luau::Capability connectCap;
         std::string name;
     };
@@ -381,27 +379,9 @@ namespace {
         return *h;
     }
 
-    int currentLevel(lua_State* L) {
-        auto* env =
-            static_cast<luau::environmentContext*>(lua_getthreaddata(L));
-        return env ? static_cast<int>(env->secType) : 0;
-    }
-
     std::shared_ptr<luau::Event::Impl> lockEvent(lua_State* L, EventHandle& h) {
-        if (!luau::canAccess(L, h.connectLevel, h.connectCap)) {
-            std::string_view perm = luau::capabilityName(h.connectCap);
-            luaL_error(
-                L,
-                "Cannot connect to '%s'. required level: %d, current level: "
-                "%d. %s%s%s",
-                h.name.c_str(),
-                static_cast<int>(h.connectLevel),
-                currentLevel(L),
-                perm.empty() ? "" : "permission: \"",
-                perm.empty() ? "" : perm.data(),
-                perm.empty() ? "" : "\""
-            );
-        }
+        if (!luau::canAccess(L, h.connectCap))
+            luau::accessDenied(L, h.connectCap, "connect to", h.name);
 
         auto impl = h.impl.lock();
         if (!impl || impl->closed)
@@ -526,7 +506,6 @@ namespace {
 void luau::Event::pushLuau(
     lua_State* L,
     std::string_view name,
-    SecurityType connectLevel,
     Capability connectCap
 ) const {
     lua_setuserdatadtor(L, kEventTag, destroyEventHandle);
@@ -534,7 +513,7 @@ void luau::Event::pushLuau(
         static_cast<EventHandle*>(
             lua_newuserdatatagged(L, sizeof(EventHandle), kEventTag)
         ),
-        EventHandle{impl, connectLevel, connectCap, std::string(name)}
+        EventHandle{impl, connectCap, std::string(name)}
     );
 
     if (luaL_newmetatable(L, "luau.Event")) {

@@ -60,28 +60,14 @@ namespace {
         return *h;
     }
 
-    int currentLevel(lua_State* L) {
-        auto* env =
-            static_cast<luau::environmentContext*>(lua_getthreaddata(L));
-        return env ? static_cast<int>(env->secType) : 0;
-    }
-
-    void requireLevel(
+    void requireCapability(
         lua_State* L,
-        luau::SecurityType required,
+        luau::Capability required,
         const char* what,
         const char* key
     ) {
-        int cur = currentLevel(L);
-        if (cur < static_cast<int>(required))
-            luaL_error(
-                L,
-                "Cannot %s '%s'. required level: %d, current level: %d. ",
-                what,
-                key,
-                static_cast<int>(required),
-                cur
-            );
+        if (!luau::canAccess(L, required))
+            luau::accessDenied(L, required, what, key);
     }
 
     template <typename T>
@@ -186,7 +172,7 @@ namespace {
         std::string_view key(k, len);
 
         bool isProp = withProperty(*h.info, key, [&](const auto& p) {
-            requireLevel(L, p.readLevel, "read property", k);
+            requireCapability(L, p.readCap, "read property", k);
             if (!p.value)
                 luaL_error(L, "property '%s' is not bound", k);
 
@@ -222,7 +208,7 @@ namespace {
         bool isProp = withProperty(*h.info, key, [&](const auto& p) {
             if (p.readOnly)
                 luaL_error(L, "property '%s' is read-only", k);
-            requireLevel(L, p.writeLevel, "write property", k);
+            requireCapability(L, p.writeCap, "write property", k);
             if (!p.value)
                 luaL_error(L, "property '%s' is not bound", k);
 
@@ -293,7 +279,7 @@ void luau::pushObject(
     if (luaL_newmetatable(L, mtName.c_str())) {
         lua_newtable(L);
         for (const luau::funcRegInfo& f : info.methods) {
-            lua_pushinteger(L, luau::encodeRequirement(f.reqLevel, f.cap));
+            lua_pushinteger(L, luau::encodeRequirement(f.cap));
             lua_pushcfunction(L, f.func, f.name.data());
             lua_pushcclosure(L, &luau::securityWrapper, f.name.data(), 2);
             lua_setfield(L, -2, f.name.data());
@@ -301,7 +287,7 @@ void luau::pushObject(
         for (const luau::eventProp& ev : info.events) {
             if (!ev.event)
                 continue;
-            ev.event->pushLuau(L, ev.name, ev.connectLevel, ev.connectCap);
+            ev.event->pushLuau(L, ev.name, ev.connectCap);
             lua_setfield(L, -2, ev.name.c_str());
         }
         lua_setreadonly(L, -1, true);

@@ -40,11 +40,11 @@ namespace {
         }
 
         explicit Fixture(
-            luau::SecurityType level = luau::SecurityType::eDefault,
+            luau::Capability caps = luau::kDefaultCapabilities,
             notify::Limits limits = {}
         )
             : center(make(fake), limits),
-              main(level) {
+              main(caps) {
             luau::global::registerDefaultFunctions(*main);
             luau::library::registerDefaultLibraries(*main);
             luau::object::addService(*main, object.info());
@@ -166,7 +166,7 @@ TEST(Notification, RateLimitIsScriptError) {
     notify::Limits limits;
     limits.burst = 2;
     limits.window = 10s;
-    Fixture f(luau::SecurityType::eDefault, limits);
+    Fixture f(luau::kDefaultCapabilities, limits);
 
     std::string out = f.run(
         "Notification:Show('a') Notification:Show('b') "
@@ -179,15 +179,15 @@ TEST(Notification, RateLimitIsScriptError) {
     EXPECT_EQ(f.fake->shown.size(), 2u);
 }
 
-TEST(Notification, ShowNeedsDefaultLevel) {
-    Fixture low(luau::SecurityType::eUntrusted);
+TEST(Notification, ShowNeedsNotificationCapability) {
+    Fixture low(luau::Capability::eNone);
 
     EXPECT_THAT(
         low.run("print('s=' .. tostring(Notification.Supported))"),
         testing::HasSubstr("s=true")
     );
-    EXPECT_THAT(low.error("Notification:Show('x')"), testing::HasSubstr("required level"));
-    EXPECT_THAT(low.error("Notification:Close(1)"), testing::HasSubstr("required level"));
+    EXPECT_THAT(low.error("Notification:Show('x')"), testing::HasSubstr("permission: \"notification\""));
+    EXPECT_THAT(low.error("Notification:Close(1)"), testing::HasSubstr("permission: \"notification\""));
     EXPECT_TRUE(low.fake->shown.empty());
 }
 
