@@ -158,7 +158,7 @@ class graphic::app {
     std::uint64_t completedSerial() const;
 
    public:
-    // Window::initVideo 뒤에 생성
+    // VideoSystem 뒤에 생성
     app() { initVulkan(); };
     ~app() { cleanup(); };
 

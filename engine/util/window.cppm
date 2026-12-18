@@ -65,12 +65,8 @@ export class Window {
     vk::raii::SurfaceKHR createSurface(
         const vk::raii::Instance& instance
     ) const;
-    // initVideo 뒤에만 호출. 창 없이도 쓸 수 있음
+    // VideoSystem이 살아 있는 동안에만 호출. 창 없이도 쓸 수 있음
     static std::span<const char*> getRequiredInstanceExtensions();
-
-    // 창이 없는 동안에도 Vulkan 인스턴스를 만들 수 있게 함. quitVideo와 짝
-    static void initVideo();
-    static void quitVideo();
 
     // 생 pixel 기준 화면 사이즈
     std::pair<uint32_t, uint32_t> getPixelSize() const {
@@ -193,6 +189,21 @@ export class Window {
     void focus() { SDL_RaiseWindow(window); }
 };
 
+// 창이 없는 동안에도 Vulkan 인스턴스를 만들 수 있게 함. 모든 창과 렌더러보다
+// 먼저 만들고 나중에 해제. 초기화 실패 시 std::runtime_error
+export class VideoSystem {
+   private:
+    static void initVideo();
+    static void quitVideo();
+
+   public:
+    VideoSystem() { initVideo(); }
+    ~VideoSystem() { quitVideo(); }
+
+    VideoSystem(const VideoSystem&) = delete;
+    VideoSystem& operator=(const VideoSystem&) = delete;
+};
+
 void Window::initSDL(uint32_t width, uint32_t height, bool visible) {
     SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
 
@@ -231,7 +242,7 @@ vk::raii::SurfaceKHR Window::createSurface(
     return vk::raii::SurfaceKHR(instance, surface);
 }
 
-void Window::initVideo() {
+void VideoSystem::initVideo() {
     SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
 
     if (!SDL_Init(SDL_INIT_VIDEO))
@@ -244,7 +255,7 @@ void Window::initVideo() {
     }
 }
 
-void Window::quitVideo() {
+void VideoSystem::quitVideo() {
     SDL_Vulkan_UnloadLibrary();
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
 }

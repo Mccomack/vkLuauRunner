@@ -8,7 +8,22 @@ import logger;
 
 import std;
 
-// 메인 스레드 전용. SDL_INIT_GAMEPAD 뒤에 만들고 SDL_QuitSubSystem 전에 파괴
+// 실패해도 게임패드 없이 계속
+export class GamepadSystem {
+   public:
+    GamepadSystem() {
+        if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
+            Logger::Log(
+                std::string("gamepad init failed: ") + SDL_GetError(), "Warn"
+            );
+    }
+    ~GamepadSystem() { SDL_QuitSubSystem(SDL_INIT_GAMEPAD); }
+
+    GamepadSystem(const GamepadSystem&) = delete;
+    GamepadSystem& operator=(const GamepadSystem&) = delete;
+};
+
+// 메인 스레드 전용. GamepadSystem 뒤에 만들고 먼저 파괴
 export class LuauGamepadImpl : public luau::object::GamepadBackend {
    private:
     input::gamepads state;

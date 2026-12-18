@@ -105,30 +105,15 @@ class app::app {
     static void beforeRender(app& obj);
     static void afterRender(app& obj);
 
-    // 모든 창보다 먼저 만들고 나중에 해제
-    struct Video {
-        Video() { Window::initVideo(); }
-        ~Video() { Window::quitVideo(); }
-    } video;
-
-    // 실패해도 게임패드 없이 계속. gamepadImpl보다 나중에 해제
-    struct GamepadSystem {
-        GamepadSystem() {
-            if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
-                Logger::Log(
-                    std::string("gamepad init failed: ") + SDL_GetError(),
-                    "Warn"
-                );
-        }
-        ~GamepadSystem() { SDL_QuitSubSystem(SDL_INIT_GAMEPAD); }
-    } gamepadSystem;
+    VideoSystem video;
+    // gamepadImpl보다 나중에 해제
+    GamepadSystem gamepadSystem;
 
     graphic::app renderer;
     input::handler inputHandler;
 
     int defaultFpsLimit = 60;
 
-    // F3, 메뉴 항목, 기록, debug.breakpoint()를 모두 막음
     const bool profilerAllowed = profiler::allowed(
         project::isDebugBuild,
         std::getenv("VKLR_PROFILER"),
