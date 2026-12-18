@@ -109,7 +109,7 @@ namespace luau::instance {
 
         auto [width, height] = WindowObject::checkSize(size);
         WindowObject& w = WindowObject::create(
-            WindowObject::Spec{title, width, height, visible}
+            L, WindowObject::Spec{title, width, height, visible}
         );
         Inst& i = adoptWindow(bindingFor(L).store, w);
         pushInst(L, i);
@@ -142,6 +142,7 @@ namespace luau::instance {
         }
         auto [width, height] = pixels;
         WindowObject& w = WindowObject::create(
+            L,
             WindowObject::Spec{
                 lua_tostring(L, 3), width, height, lua_toboolean(L, 5) != 0
             }

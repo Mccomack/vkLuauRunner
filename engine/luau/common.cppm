@@ -91,6 +91,15 @@ namespace luau {
         std::vector<std::string>& unknown
     );
 
+    export namespace object {
+        class WindowObject;
+        struct WindowSpec;
+        // 실패하면 예외, 스크립트에서 오류가 됨. 돌려준 객체는 State보다
+        // 오래 살아야 함
+        using WindowFactory =
+            std::function<WindowObject&(const WindowSpec&)>;
+    }
+
     // lua_callbacks(L)->userdata. State보다 오래 살아야 함
     export struct Host {
         TaskScheduler* scheduler = nullptr;
@@ -112,6 +121,10 @@ namespace luau {
         };
         std::optional<Resume> resume;
         std::uint32_t interruptCount = 0;
+
+        // Instance.new("Window")와 Clone이 부름. 비면 오류. 팩토리가 쓰는
+        // 자원보다 먼저 비울 것
+        object::WindowFactory windowFactory;
     };
 
     export void setHost(lua_State* L, Host* host);

@@ -124,19 +124,18 @@ export namespace luau::object {
         virtual void showContextMenu(const menu::Menu& menu, float x, float y) = 0;
     };
 
+    struct WindowSpec {
+        std::string title = "Window";
+        int width = 800;
+        int height = 600;
+        bool visible = true;
+    };
+
     class WindowObject : public GuiWindow {
        public:
         using Clock = TaskScheduler::Clock;
-
-        struct Spec {
-            std::string title = "Window";
-            int width = 800;
-            int height = 600;
-            bool visible = true;
-        };
-
-        // 실패하면 예외, 스크립트에서 오류가 됨. 돌려준 객체는 State보다 오래 살아야 함
-        using Factory = std::function<WindowObject&(const Spec&)>;
+        using Spec = WindowSpec;
+        using Factory = WindowFactory;
 
        private:
         LuauWindow& win;
@@ -217,8 +216,6 @@ export namespace luau::object {
         GuiPointer pointer_;
         std::vector<std::pair<const void*, std::function<void()>>> guiHooks;
         void runGuiHooks();
-        // Instance.new("Window")와 Clone이 부름. 메인 스레드에서만 접근
-        static inline Factory factory;
         Clock::duration closeTimeout = std::chrono::seconds(30);
 
         void accept();
@@ -258,11 +255,8 @@ export namespace luau::object {
 
         void setCloseTimeout(Clock::duration d) { closeTimeout = d; }
 
-        // 빈 함수면 create는 오류. 팩토리가 쓰는 자원보다 먼저 비울 것
-        static void setFactory(Factory f) { factory = std::move(f); }
-
-        // 팩토리가 없거나 실패하면 예외
-        static WindowObject& create(const Spec& spec);
+        // L의 호스트에 팩토리가 없거나 실패하면 예외
+        static WindowObject& create(lua_State* L, const Spec& spec);
         // Size 규칙. 0 이하, 비유한, int 범위 밖은 std::invalid_argument
         static std::pair<int, int> checkSize(const ui::Vec2& size);
 
@@ -1041,10 +1035,11 @@ int WindowObject::lGetTouches(lua_State* L) {
     return 1;
 }
 
-WindowObject& WindowObject::create(const Spec& spec) {
-    if (!factory)
+WindowObject& WindowObject::create(lua_State* L, const Spec& spec) {
+    Host* host = hostOf(L);
+    if (!host || !host->windowFactory)
         throw std::runtime_error("Window is not available");
-    return factory(spec);
+    return host->windowFactory(spec);
 }
 
 std::pair<int, int> WindowObject::checkSize(const ui::Vec2& size) {

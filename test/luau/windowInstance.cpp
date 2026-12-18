@@ -91,16 +91,18 @@ namespace {
     struct Fixture {
         std::list<Spawned> spawned;
         bool rejectMenus = false;
+        luau::Host host;
         std::optional<luau::State> main;
         std::optional<luau::Environment> holder;
 
         explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities) {
-            WindowObject::setFactory([this](const WindowObject::Spec& s) -> auto& {
+            host.windowFactory = [this](const WindowObject::Spec& s) -> auto& {
                 Spawned& made = spawned.emplace_back(s);
                 made.fake.rejectMenu = rejectMenus;
                 return made.object;
-            });
+            };
             main.emplace(caps);
+            luau::setHost(**main, &host);
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
             luau::object::registerInstanceLibrary(**main);
@@ -113,7 +115,6 @@ namespace {
             holder.reset();
             main.reset();
             luau::TaskScheduler::getInstance().drain();
-            WindowObject::setFactory({});
         }
 
         // 전역을 나누는 새 스레드에서 실행

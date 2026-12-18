@@ -410,9 +410,9 @@ class app::app {
         desktop.install(*luaState);
 
         luau::object::registerInstanceLibrary(*luaState);
-        luau::object::WindowObject::setFactory(
-            [this](const auto& spec) -> auto& { return createWindow(spec); }
-        );
+        luaHost.windowFactory = [this](const auto& spec) -> auto& {
+            return createWindow(spec);
+        };
         luau::sandbox(luaState);
 
         scripts.reserve(1);
@@ -475,7 +475,7 @@ class app::app {
         for (Entry& s : entries)
             s.frames.stop();
 
-        luau::object::WindowObject::setFactory({});
+        luaHost.windowFactory = {};
 
         for (Entry& s : entries)
             if (s.window && !s.detached)

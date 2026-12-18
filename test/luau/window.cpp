@@ -921,6 +921,7 @@ namespace {
 
     struct MultiFixture {
         std::list<Spawned> spawned;
+        luau::Host host;
         luau::State main{luau::kDefaultCapabilities};
         std::optional<luau::Environment> holder;
 
@@ -928,9 +929,10 @@ namespace {
             luau::Capability caps = luau::kDefaultCapabilities
         )
             : main(caps) {
-            WindowObject::setFactory([this](const WindowObject::Spec& s) -> auto& {
+            host.windowFactory = [this](const WindowObject::Spec& s) -> auto& {
                 return spawned.emplace_back(s).object;
-            });
+            };
+            luau::setHost(*main, &host);
 
             luau::global::registerDefaultFunctions(*main);
             luau::library::registerDefaultLibraries(*main);
@@ -940,8 +942,6 @@ namespace {
             holder.emplace(main);
             luau::sandbox(*holder);
         }
-
-        ~MultiFixture() { WindowObject::setFactory({}); }
 
         std::string run(const std::string& src) {
             testing::internal::CaptureStdout();
@@ -1022,15 +1022,15 @@ TEST(WindowNew, InvalidCreationPropsCreateNothing) {
 
 TEST(WindowNew, FactoryFailureIsScriptError) {
     MultiFixture f;
-    WindowObject::setFactory([](const WindowObject::Spec&) -> WindowObject& {
+    f.host.windowFactory = [](const WindowObject::Spec&) -> WindowObject& {
         throw std::runtime_error("no gpu");
-    });
+    };
     EXPECT_THROW(f.run("Instance.new('Window')"), std::runtime_error);
 }
 
 TEST(WindowNew, WithoutFactoryIsScriptError) {
     MultiFixture f;
-    WindowObject::setFactory({});
+    f.host.windowFactory = {};
     EXPECT_THROW(f.run("Instance.new('Window')"), std::runtime_error);
 }
 
