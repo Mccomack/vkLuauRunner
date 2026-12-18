@@ -302,6 +302,32 @@ declare extern type EnumMessageKind_INTERNAL extends Enum with
     function GetEnumItems(self): { EnumMessageKind }
 end
 
+declare extern type EnumFsError extends EnumItem with
+end
+
+declare extern type EnumFsError_INTERNAL extends Enum with
+    NotFound: EnumFsError
+    Exists: EnumFsError
+    NotAFile: EnumFsError
+    NotADirectory: EnumFsError
+    NotEmpty: EnumFsError
+    TooLarge: EnumFsError
+    NoSpace: EnumFsError
+    Denied: EnumFsError
+    Io: EnumFsError
+    function GetEnumItems(self): { EnumFsError }
+end
+
+declare extern type EnumFsKind extends EnumItem with
+end
+
+declare extern type EnumFsKind_INTERNAL extends Enum with
+    File: EnumFsKind
+    Directory: EnumFsKind
+    Other: EnumFsKind
+    function GetEnumItems(self): { EnumFsKind }
+end
+
 declare extern type Enums with
     Key: EnumKey_INTERNAL
     MouseButton: EnumMouseButton_INTERNAL
@@ -318,6 +344,8 @@ declare extern type Enums with
     FillDirection: EnumFillDirection_INTERNAL
     SortOrder: EnumSortOrder_INTERNAL
     MessageKind: EnumMessageKind_INTERNAL
+    FsError: EnumFsError_INTERNAL
+    FsKind: EnumFsKind_INTERNAL
 end
 
 declare Enum: Enums
@@ -325,7 +353,9 @@ declare Enum: Enums
 declare function add(v1: number, v2: number): number
 declare function security(): string
 export type Permission =
-    "process"
+    "net"
+    | "listen"
+    | "process"
     | "env"
     | "shortcut"
     | "window"
@@ -339,6 +369,10 @@ export type Permission =
     | "instance"
     | "engine"
     | "require"
+    | "storage"
+    | "fs-read"
+    | "fs-write"
+    | "audio"
 declare function hasPermission(name: Permission): boolean
 declare function warn(...: any): ()
 declare function printError(...: any): ()
@@ -873,6 +907,151 @@ declare Process: {
     Spawn: (command: { string }, options: SpawnOptions?) -> Child,
 }
 
+-- Net (권한: net, listen). Async는 yield. 네트워크 실패는 nil, err
+type NetBytes = string | buffer
+type NetHeaders = { [string]: string }
+
+export type FetchOptions = {
+    Method: string?,
+    Headers: NetHeaders?,
+    Body: NetBytes?,
+    Timeout: number?,
+    MaxBytes: number?,
+    MaxRedirects: number?,
+}
+
+export type FetchResponse = {
+    Status: number,
+    Headers: NetHeaders,
+    Body: string,
+    Url: string,
+}
+
+export type WebSocket = {
+    Url: string,
+    Open: boolean,
+    Send: (self: WebSocket, data: NetBytes) -> boolean,
+    Close: (self: WebSocket, code: number?, reason: string?) -> (),
+    Message: Event<NetBytes>,
+    Closed: Event<number, string>,
+}
+
+export type NetConnection = {
+    RemoteHost: string,
+    RemotePort: number,
+    Open: boolean,
+    Write: (self: NetConnection, data: NetBytes) -> boolean,
+    Close: (self: NetConnection) -> (),
+    Data: Event<string>,
+    Closed: Event<string?>,
+}
+
+export type Listener = {
+    Port: number,
+    Close: (self: Listener) -> (),
+    Connection: Event<NetConnection>,
+}
+
+export type UdpSocket = {
+    Port: number,
+    Send: (self: UdpSocket, data: NetBytes, host: string, port: number) -> boolean,
+    Close: (self: UdpSocket) -> (),
+    Message: Event<string, string, number>,
+}
+
+export type HttpRequest = {
+    Method: string,
+    Path: string,
+    Query: { [string]: string },
+    Headers: NetHeaders,
+    Body: string,
+    RemoteHost: string,
+}
+
+export type HttpReply = {
+    Status: number?,
+    Headers: NetHeaders?,
+    Body: NetBytes?,
+}
+
+export type HttpServer = {
+    Port: number,
+    Close: (self: HttpServer) -> (),
+}
+
+export type ServeOptions = {
+    Port: number,
+    Host: string?,
+    WebSocket: ((socket: WebSocket, request: HttpRequest) -> ())?,
+}
+
+declare Net: {
+    FetchAsync: (url: string, options: FetchOptions?) -> (FetchResponse?, string?),
+    WebSocketAsync: (url: string, options: { Headers: NetHeaders?, Timeout: number? }?) -> (WebSocket?, string?),
+    ConnectAsync: (host: string, port: number, options: { Tls: boolean?, Timeout: number? }?) -> (NetConnection?, string?),
+    Listen: (options: { Port: number, Host: string? }) -> (Listener?, string?),
+    Udp: (options: { Port: number?, Host: string? }?) -> (UdpSocket?, string?),
+    Serve: (options: ServeOptions, handler: (request: HttpRequest) -> HttpReply) -> (HttpServer?, string?),
+}
+
+-- Fs (권한: storage, fs-read, fs-write). Async는 yield. 실패는 nil 또는 false, 오류, 메시지
+-- Fs는 절대 경로나 app:/, data:/ 경로. Fs.App, Fs.Data는 그 루트 기준 상대 경로
+export type FsEntry = {
+    Name: string,
+    -- 링크는 Other
+    Kind: EnumFsKind,
+}
+
+export type FsInfo = {
+    Kind: EnumFsKind,
+    Size: number,
+    -- 유닉스 초
+    Modified: number,
+}
+
+export type FsRoot = {
+    ReadAsync: (self: FsRoot, path: string) -> (string?, EnumFsError?, string?),
+    WriteAsync: (self: FsRoot, path: string, data: string | buffer) -> (boolean, EnumFsError?, string?),
+    AppendAsync: (self: FsRoot, path: string, data: string | buffer) -> (boolean, EnumFsError?, string?),
+    ListAsync: (self: FsRoot, path: string?) -> ({ FsEntry }?, EnumFsError?, string?),
+    StatAsync: (self: FsRoot, path: string) -> (FsInfo?, EnumFsError?, string?),
+    MakeDirAsync: (self: FsRoot, path: string) -> (boolean, EnumFsError?, string?),
+    RenameAsync: (self: FsRoot, from: string, to: string) -> (boolean, EnumFsError?, string?),
+    RemoveAsync: (self: FsRoot, path: string, options: { Recursive: boolean? }?) -> (boolean, EnumFsError?, string?),
+    -- 예: Fs.Data:Path("a.md") == "data:/a.md"
+    Path: (self: FsRoot, path: string) -> string,
+}
+
+declare Fs: {
+    App: FsRoot,
+    Data: FsRoot,
+    -- fs-read
+    HomePath: string,
+    TempPath: string,
+
+    ReadAsync: (self: any, path: string) -> (string?, EnumFsError?, string?),
+    WriteAsync: (self: any, path: string, data: string | buffer) -> (boolean, EnumFsError?, string?),
+    AppendAsync: (self: any, path: string, data: string | buffer) -> (boolean, EnumFsError?, string?),
+    ListAsync: (self: any, path: string) -> ({ FsEntry }?, EnumFsError?, string?),
+    StatAsync: (self: any, path: string) -> (FsInfo?, EnumFsError?, string?),
+    MakeDirAsync: (self: any, path: string) -> (boolean, EnumFsError?, string?),
+    RenameAsync: (self: any, from: string, to: string) -> (boolean, EnumFsError?, string?),
+    RemoveAsync: (self: any, path: string, options: { Recursive: boolean? }?) -> (boolean, EnumFsError?, string?),
+}
+
+-- 문자열만 다룸. 출력 구분자는 '/'
+declare Path: {
+    -- 첫 조각이 기준. 뒤의 절대, 접두어 조각과 기준 루트 위로 가는 ..는 오류
+    Join: (...string) -> string,
+    Parent: (path: string) -> string,
+    Name: (path: string) -> string,
+    -- 예: ".luau". 없으면 ""
+    Extension: (path: string) -> string,
+    IsAbsolute: (path: string) -> boolean,
+    -- 상대 경로만 Process.Cwd 기준 절대 경로로
+    Resolve: (path: string) -> string,
+}
+
 export type IpcValue = nil | boolean | number | string | buffer | vector | { [string | number]: IpcValue }
 
 export type Channel = {
@@ -1073,18 +1252,72 @@ export type MessageOptions = {
 
 -- 콜백을 주면 yield하지 않고 결과를 콜백으로 (docs/luau.md#대화상자)
 export type Dialog = {
-    ShowOpenFile: ((self: any, parent: Window?, options: OpenFileOptions?) -> { string }?)
+    ShowOpenFileAsync: ((self: any, parent: Window?, options: OpenFileOptions?) -> { string }?)
         & ((self: any, parent: Window?, options: OpenFileOptions?, callback: (paths: { string }?) -> ()) -> ())
         & ((self: any, parent: Window?, callback: (paths: { string }?) -> ()) -> ()),
-    ShowSaveFile: ((self: any, parent: Window?, options: FileDialogOptions?) -> string?)
+    ShowSaveFileAsync: ((self: any, parent: Window?, options: FileDialogOptions?) -> string?)
         & ((self: any, parent: Window?, options: FileDialogOptions?, callback: (path: string?) -> ()) -> ())
         & ((self: any, parent: Window?, callback: (path: string?) -> ()) -> ()),
-    ShowFolder: ((self: any, parent: Window?, options: FileDialogOptions?) -> string?)
+    ShowFolderAsync: ((self: any, parent: Window?, options: FileDialogOptions?) -> string?)
         & ((self: any, parent: Window?, options: FileDialogOptions?, callback: (path: string?) -> ()) -> ())
         & ((self: any, parent: Window?, callback: (path: string?) -> ()) -> ()),
-    ShowMessage: ((self: any, parent: Window?, options: MessageOptions?) -> (number, string))
+    ShowMessageAsync: ((self: any, parent: Window?, options: MessageOptions?) -> (number, string))
         & ((self: any, parent: Window?, options: MessageOptions?, callback: (button: number, label: string) -> ()) -> ())
         & ((self: any, parent: Window?, callback: (button: number, label: string) -> ()) -> ()),
+}
+
+-- 소리 재생 (권한: audio). 형식은 WAV, FLAC, MP3, OGG Vorbis, 모노나 스테레오
+-- 위치(Position)는 모노 소리에만 적용. 리스너가 기본 원점이 아니면 SetListener
+
+export type SoundId = number
+export type VoiceId = number
+
+export type SoundInfo = {
+    Duration: number,
+    Channels: number,
+    SampleRate: number,
+}
+
+export type LoadOptions = {
+    -- 디코딩한 PCM 크기 상한(바이트). 기본 256MB, 최대 2147483647
+    MaxBytes: number?,
+}
+
+export type PlayOptions = {
+    Volume: number?,
+    Speed: number?,
+    Loop: boolean?,
+    -- 거리 감쇠까지 거친 최종 gain의 하한과 상한. 기본은 0과 1: 1 넘게 키우려면 MaxGain을 올림
+    MinGain: number?,
+    MaxGain: number?,
+    Position: vector?,
+}
+
+export type VoiceOptions = {
+    Volume: number?,
+    Speed: number?,
+    Loop: boolean?,
+    MinGain: number?,
+    MaxGain: number?,
+    Position: (vector | false)?,
+}
+
+export type Audio = {
+    MasterVolume: number,
+    Available: boolean,
+
+    Load: (self: any, data: string | buffer, options: LoadOptions?) -> (SoundId?, string?),
+    Unload: (self: any, sound: SoundId) -> boolean,
+    GetSoundInfo: (self: any, sound: SoundId) -> SoundInfo?,
+    Play: (self: any, sound: SoundId, options: PlayOptions?) -> (VoiceId?, string?),
+    Stop: (self: any, voice: VoiceId) -> boolean,
+    Pause: (self: any, voice: VoiceId) -> boolean,
+    Resume: (self: any, voice: VoiceId) -> boolean,
+    IsPlaying: (self: any, voice: VoiceId) -> boolean,
+    SetVoice: (self: any, voice: VoiceId, options: VoiceOptions) -> boolean,
+    SetListener: (self: any, position: vector, forward: vector?, up: vector?) -> (),
+
+    Ended: Event<VoiceId>,
 }
 
 export type Engine = {
@@ -1095,7 +1328,8 @@ export type Engine = {
         & ((self: any, name: "Notification") -> Notification)
         & ((self: any, name: "Log") -> Log)
         & ((self: any, name: "Dialog") -> Dialog)
-        & ((self: any, name: "Tray") -> TrayService),
+        & ((self: any, name: "Tray") -> TrayService)
+        & ((self: any, name: "Audio") -> Audio),
 
     Name: string,
     Version: string,

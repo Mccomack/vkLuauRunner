@@ -388,3 +388,15 @@ TEST(ProfilerRecorder, FramesReturnsClampedRangeAndSummariesCarryTimes) {
     EXPECT_TRUE(r.frames(5, 4).empty());
     EXPECT_TRUE(r.frames(50, 60).empty());
 }
+
+TEST(ProfilerRecorder, RestartFrameClosesGapLeftByPause) {
+    Recorder r(8);
+    r.setEnabled(true, 0);
+    r.record(cpu("a", 10, 20));
+    r.endFrame(100);
+    r.restartFrame(500);
+    auto s = r.summaries();
+    ASSERT_EQ(s.size(), 1u);
+    EXPECT_EQ(s[0].endNs, 500);
+    EXPECT_EQ(s[0].startNs, 400);
+}

@@ -31,6 +31,12 @@ namespace luau {
         eInstance = 1u << 11,
         eEngine = 1u << 12,
         eRequire = 1u << 13,
+        eNet = 1u << 14,
+        eListen = 1u << 15,
+        eStorage = 1u << 16,
+        eFsRead = 1u << 17,
+        eFsWrite = 1u << 18,
+        eAudio = 1u << 19,
     };
 
     export constexpr Capability operator|(Capability a, Capability b) {
@@ -50,7 +56,7 @@ namespace luau {
     }
 
     export inline constexpr Capability kAllCapabilities =
-        static_cast<Capability>((1u << 14) - 1);
+        static_cast<Capability>((1u << 20) - 1);
 
     // 정의된 비트 밖은 0
     export constexpr Capability operator~(Capability a) {
@@ -60,7 +66,9 @@ namespace luau {
 
     export inline constexpr Capability kDefaultCapabilities =
         kAllCapabilities &
-        ~(Capability::eProcess | Capability::eEnv | Capability::eShortcut);
+        ~(Capability::eProcess | Capability::eEnv | Capability::eShortcut |
+          Capability::eNet | Capability::eListen | Capability::eFsRead |
+          Capability::eFsWrite);
 
     // node_modules 아래 스크립트의 상한. 계산과 UI 트리 구성까지만
     inline constexpr Capability kPackageCapabilities =
@@ -89,10 +97,32 @@ namespace luau {
         std::function<void(const std::string& message, const std::string& trace)>
             errorSink;
         std::atomic<bool> terminate{false};
+
+        // 0이면 제한 없음. 아래는 전부 State의 스레드에서만 접근
+        std::chrono::milliseconds resumeLimit{0};
+        // 마감을 넘기면 호출. false거나 비어 있으면 재개를 끊음
+        std::function<bool(std::chrono::milliseconds ran)> keepRunning;
+
+        struct Resume {
+            std::chrono::steady_clock::time_point start;
+            std::chrono::steady_clock::time_point deadline;
+            // 계속할 때마다 두 배: 긴 작업 중 반복 질문 방지
+            std::chrono::milliseconds grant;
+            bool stopped = false;
+        };
+        std::optional<Resume> resume;
+        std::uint32_t interruptCount = 0;
     };
 
     export void setHost(lua_State* L, Host* host);
     export Host* hostOf(lua_State* L);
+    // host를 설치하고 yield 없이 limit를 넘긴 재개를 keepRunning에 맡김
+    // interrupt 콜백을 차지하므로 워커 State에는 쓰지 말 것
+    export void limitResumeTime(
+        lua_State* L,
+        Host& host,
+        std::chrono::milliseconds limit
+    );
     // 호스트나 스케줄러가 없으면 메인 스케줄러
     export TaskScheduler& schedulerOf(lua_State* L);
 
@@ -100,6 +130,29 @@ namespace luau {
         Capability capabilities = Capability::eNone;
 
         std::shared_ptr<VFS> vfs;
+    };
+
+    struct threadContext;
+
+    // 스레드 데이터와 지연 호출 핸들러가 나눠 갖는 소유권
+    // refcount는 원자적이지 않음: State의 스레드에서만 접근
+    class ContextRef {
+        threadContext* p = nullptr;
+
+       public:
+        ContextRef() = default;
+        explicit ContextRef(threadContext* p);
+        ContextRef(const ContextRef& other);
+        ContextRef(ContextRef&& other) noexcept
+            : p(std::exchange(other.p, nullptr)) {}
+        ContextRef& operator=(ContextRef other) noexcept {
+            std::swap(p, other.p);
+            return *this;
+        }
+        ~ContextRef();
+
+        environmentContext* get() const;
+        threadContext* detach() { return std::exchange(p, nullptr); }
     };
 
     export struct funcRegInfo {
@@ -153,13 +206,17 @@ namespace luau {
         std::vector<eventProp> events;
     };
 
-    // State 수명 복사본. 같은 내용이면 같은 포인터, 없으면 nullptr
-    environmentContext* internContext(lua_State* L);
-    // 스레드가 끝나도 State가 닫힐 때까지 유지
-    environmentContext* newContext(
-        lua_State* L,
-        const environmentContext& init
-    );
+    // 소유자가 내용을 바꿀 수 있는 context
+    ContextRef newContext(const environmentContext& init);
+    // 내용이 바뀌지 않는 context
+    ContextRef newFrozenContext(const environmentContext& init);
+    // L의 현재 내용. Lua 할당 없음: userthread 콜백에서 호출 가능
+    ContextRef snapshotContext(lua_State* L);
+    // lua_setthreaddata 직접 호출 금지: refcount가 어긋남
+    void setContext(lua_State* th, ContextRef context);
+
+    // 살아 있는 context 수. 테스트용
+    export std::size_t liveContexts();
 
     // from: 동기 중첩 재개 시 C 호출 깊이를 이어받을 호출 쪽
     void resumeThread(lua_State* th, int nargs, lua_State* from = nullptr);
@@ -172,6 +229,18 @@ namespace luau {
 
        public:
         ResumeSpan(lua_State* th, int nargs);
+    };
+
+    // 가장 바깥 재개만 마감 시각을 정함. 중첩 재개는 같은 시각을 공유
+    class ResumeDeadline {
+        Host* armed = nullptr;
+
+       public:
+        explicit ResumeDeadline(lua_State* L);
+        ~ResumeDeadline();
+
+        ResumeDeadline(const ResumeDeadline&) = delete;
+        ResumeDeadline& operator=(const ResumeDeadline&) = delete;
     };
 
     // task.wait 대기 표시. resumeThread 재개 뒤엔 false
@@ -261,6 +330,12 @@ namespace {
         {"instance", luau::Capability::eInstance},
         {"engine", luau::Capability::eEngine},
         {"require", luau::Capability::eRequire},
+        {"net", luau::Capability::eNet},
+        {"listen", luau::Capability::eListen},
+        {"storage", luau::Capability::eStorage},
+        {"fs-read", luau::Capability::eFsRead},
+        {"fs-write", luau::Capability::eFsWrite},
+        {"audio", luau::Capability::eAudio},
     };
 
     // 예: "window", "tray"
@@ -461,6 +536,87 @@ void luau::setHost(lua_State* L, Host* host) {
 
 luau::Host* luau::hostOf(lua_State* L) {
     return static_cast<Host*>(lua_callbacks(L)->userdata);
+}
+
+namespace {
+    // safepoint마다 시계를 읽지 않기 위한 간격
+    constexpr std::uint32_t kInterruptsPerClockRead = 64;
+    // 끊는 오류를 pcall로 받은 스크립트의 정리 시간
+    constexpr auto kStopGrace = std::chrono::milliseconds(250);
+
+    bool grantMoreTime(luau::Host& host) {
+        luau::Host::Resume& resume = *host.resume;
+        if (resume.stopped || !host.keepRunning)
+            return false;
+
+        const auto ran = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - resume.start
+        );
+        // 예외의 Luau 프레임 통과 금지
+        try {
+            if (!host.keepRunning(ran))
+                return false;
+        } catch (...) {
+            return false;
+        }
+
+        resume.grant *= 2;
+        resume.deadline = std::chrono::steady_clock::now() + resume.grant;
+        return true;
+    }
+
+    // 유예 뒤에는 safepoint마다 던짐: pcall이 잡아도 바깥에서 다시 걸림
+    void interruptOverdueResume(lua_State* L, int gc) {
+        if (gc >= 0)
+            return;
+        luau::Host* host = luau::hostOf(L);
+        if (!host || !host->resume)
+            return;
+        if (host->interruptCount++ % kInterruptsPerClockRead != 0)
+            return;
+        if (std::chrono::steady_clock::now() < host->resume->deadline)
+            return;
+        if (grantMoreTime(*host))
+            return;
+        luau::Host::Resume& resume = *host->resume;
+        if (resume.stopped) {
+            host->interruptCount = 0;
+        } else {
+            resume.stopped = true;
+            resume.deadline = std::chrono::steady_clock::now() + kStopGrace;
+        }
+        lua_rawcheckstack(L, 1);
+        luaL_error(
+            L,
+            "script stopped after running for more than %d ms without yielding",
+            static_cast<int>(host->resumeLimit.count())
+        );
+    }
+}
+
+void luau::limitResumeTime(
+    lua_State* L,
+    Host& host,
+    std::chrono::milliseconds limit
+) {
+    host.resumeLimit = limit;
+    setHost(L, &host);
+    lua_callbacks(L)->interrupt = interruptOverdueResume;
+}
+
+luau::ResumeDeadline::ResumeDeadline(lua_State* L) {
+    Host* host = hostOf(L);
+    if (!host || host->resumeLimit.count() <= 0 || host->resume)
+        return;
+    const auto now = std::chrono::steady_clock::now();
+    host->resume = Host::Resume{now, now + host->resumeLimit, host->resumeLimit};
+    host->interruptCount = 1;
+    armed = host;
+}
+
+luau::ResumeDeadline::~ResumeDeadline() {
+    if (armed)
+        armed->resume.reset();
 }
 
 luau::TaskScheduler& luau::schedulerOf(lua_State* L) {
@@ -688,7 +844,11 @@ void luau::resumeThread(lua_State* th, int nargs, lua_State* from) {
     // 오류로 빠져도 닫힘
     ResumeSpan span(th, nargs);
 
-    int status = lua_resume(th, from, nargs);
+    int status;
+    {
+        ResumeDeadline deadline(th);
+        status = lua_resume(th, from, nargs);
+    }
 
     if (status == LUA_YIELD || status == LUA_BREAK)
         return;
@@ -721,68 +881,79 @@ void luau::resumeThread(lua_State* th, int nargs, lua_State* from) {
 }
 
 namespace {
-    constexpr const char* kContextPoolKey = "__vkluau_context_pool";
-    constexpr int kContextPoolTag = 94;
-
-    void destroyPooledContext(lua_State*, void* p) {
-        std::destroy_at(static_cast<luau::environmentContext*>(p));
-    }
+    std::atomic<std::size_t> liveContextCount{0};
 }
 
-luau::environmentContext* luau::newContext(
-    lua_State* L,
-    const environmentContext& init
-) {
-    luaL_checkstack(L, 1, "newContext");
-    lua_setuserdatadtor(L, kContextPoolTag, destroyPooledContext);
-    auto* c = std::construct_at(
-        static_cast<environmentContext*>(lua_newuserdatatagged(
-            L, sizeof(environmentContext), kContextPoolTag
-        )),
-        init
-    );
-    lua_ref(L, -1);
-    lua_pop(L, 1);
-    return c;
+struct luau::threadContext : luau::environmentContext {
+    std::size_t refs = 0;
+    bool frozen;
+    ContextRef snapshot;
+
+    threadContext(const environmentContext& init, bool frozen)
+        : environmentContext(init),
+          frozen(frozen) {
+        liveContextCount++;
+    }
+    ~threadContext() { liveContextCount--; }
+};
+
+std::size_t luau::liveContexts() {
+    return liveContextCount.load();
 }
 
-luau::environmentContext* luau::internContext(lua_State* L) {
-    auto* cur = static_cast<environmentContext*>(lua_getthreaddata(L));
-    if (!cur || !lua_checkstack(L, 3))
-        return cur;
+luau::ContextRef::ContextRef(threadContext* p)
+    : p(p) {
+    if (p)
+        p->refs++;
+}
 
-    lua_getfield(L, LUA_REGISTRYINDEX, kContextPoolKey);
-    if (lua_isnil(L, -1)) {
-        lua_pop(L, 1);
-        lua_newtable(L);
-        lua_pushvalue(L, -1);
-        lua_setfield(L, LUA_REGISTRYINDEX, kContextPoolKey);
-    }
-    const int pool = lua_gettop(L);
+luau::ContextRef::ContextRef(const ContextRef& other)
+    : ContextRef(other.p) {}
 
-    const int n = lua_objlen(L, pool);
-    for (int i = 1; i <= n; i++) {
-        lua_rawgeti(L, pool, i);
-        auto* c = static_cast<environmentContext*>(
-            lua_touserdatatagged(L, -1, kContextPoolTag)
+luau::ContextRef::~ContextRef() {
+    if (p && --p->refs == 0)
+        delete p;
+}
+
+luau::environmentContext* luau::ContextRef::get() const {
+    return p;
+}
+
+namespace {
+    luau::threadContext* contextOf(lua_State* L) {
+        return static_cast<luau::threadContext*>(
+            static_cast<luau::environmentContext*>(lua_getthreaddata(L))
         );
-        lua_pop(L, 1);
-
-        if (c && c->capabilities == cur->capabilities && c->vfs == cur->vfs) {
-            lua_pop(L, 1);
-            return c;
-        }
     }
+}
 
-    lua_setuserdatadtor(L, kContextPoolTag, destroyPooledContext);
-    auto* copy = std::construct_at(
-        static_cast<environmentContext*>(lua_newuserdatatagged(
-            L, sizeof(environmentContext), kContextPoolTag
-        )),
-        *cur
-    );
-    lua_rawseti(L, pool, n + 1);
-    lua_pop(L, 1);
+luau::ContextRef luau::newContext(const environmentContext& init) {
+    return ContextRef(new threadContext(init, false));
+}
 
-    return copy;
+luau::ContextRef luau::newFrozenContext(const environmentContext& init) {
+    return ContextRef(new threadContext(init, true));
+}
+
+luau::ContextRef luau::snapshotContext(lua_State* L) {
+    threadContext* cur = contextOf(L);
+    if (!cur || cur->frozen)
+        return ContextRef(cur);
+
+    const environmentContext* last = cur->snapshot.get();
+    if (!last || last->capabilities != cur->capabilities ||
+        last->vfs != cur->vfs)
+        cur->snapshot = newFrozenContext(*cur);
+    return cur->snapshot;
+}
+
+void luau::setContext(lua_State* th, ContextRef context) {
+    // 이전 소유권은 스코프 끝에서 해제
+    ContextRef previous;
+    if (threadContext* old = contextOf(th)) {
+        previous = ContextRef(old);
+        old->refs--;
+    }
+    threadContext* next = context.detach();
+    lua_setthreaddata(th, static_cast<environmentContext*>(next));
 }

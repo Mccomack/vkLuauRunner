@@ -3,6 +3,7 @@ module;
 #include <nlohmann/json.hpp>
 
 export module content;
+import fsio;
 import osinfo;
 import vfs;
 
@@ -19,6 +20,8 @@ export namespace content {
         std::string version;
         std::string main;
         std::vector<std::string> permissions;
+        // [a-z0-9.-]. 앱 데이터 폴더 이름
+        std::optional<std::string> id;
     };
 
     // 형식 오류 시 std::runtime_error
@@ -26,6 +29,47 @@ export namespace content {
 
     // 없거나 틀리면 std::runtime_error
     Manifest loadManifest(const VFS& vfs);
+
+    bool isValidId(std::string_view id);
+
+    // appData/apps/<id>/data. id 없으면 nullopt
+    std::optional<fs::path> dataDir(
+        const Manifest& manifest,
+        const fs::path& appData = os::appPath
+    );
+
+    // 콘텐츠 루트 기준으로 숨길 경로. 루트가 appData를 품을 때만 채움
+    // (디버그 빌드나 --content 없는 기본 루트)
+    struct Hidden {
+        // VFS, require: 다른 앱의 데이터
+        std::vector<std::string> fromVfs;
+        // Fs.App: 위에 더해 설정 파일과 로그
+        std::vector<std::string> fromApp;
+    };
+
+    Hidden hiddenInContent(
+        const fs::path& root,
+        const fs::path& appData = os::appPath
+    );
+
+    // dataDir 옆. data/ 밖이라 Fs.Data로 닿지 않음
+    fs::path ownerFile(const std::string& id, const fs::path& appData);
+
+    // 다른 콘텐츠 루트가 이미 차지한 id
+    struct ClaimRefused {
+        // 스크립트용. 경로 없음
+        std::string message;
+        // 로그용. 기록된 루트와 owner.json 경로
+        std::string detail;
+    };
+
+    // 처음 쓰면 contentRoot를 owner.json에 기록. 기록된 루트가 아직 app.json을
+    // 가진 다른 폴더면 거절, 사라졌거나 기록이 깨졌으면 넘겨받음
+    std::optional<ClaimRefused> claimData(
+        const std::string& id,
+        const fs::path& contentRoot,
+        const fs::path& appData = os::appPath
+    );
 
     std::optional<fs::path> contentFromArgs(std::span<const std::string_view> args);
 
@@ -100,6 +144,12 @@ content::Manifest content::parseManifest(std::string_view json) {
                 m.permissions.push_back(e.get<std::string>());
             }
         }
+
+        if (j.contains("id")) {
+            if (!j.at("id").is_string())
+                throw std::runtime_error("app.json: \"id\" must be a string");
+            m.id = j.at("id").get<std::string>();
+        }
     } catch (const nlohmann::json::exception& e) {
         throw std::runtime_error(std::string("app.json has a wrong value type: ") + e.what());
     }
@@ -107,7 +157,134 @@ content::Manifest content::parseManifest(std::string_view json) {
     if (m.main.empty())
         throw std::runtime_error("app.json: \"main\" must not be empty");
 
+    if (m.id && !isValidId(*m.id))
+        throw std::runtime_error(
+            "app.json: \"id\" must use only a-z, 0-9, '.' and '-', must not "
+            "start or end with '.', and must not be a reserved name"
+        );
+
     return m;
+}
+
+bool content::isValidId(std::string_view id) {
+    if (id.empty() || id.front() == '.' || id.back() == '.')
+        return false;
+    for (char c : id)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' ||
+              c == '-'))
+            return false;
+    return !fsio::isWindowsReservedName(id);
+}
+
+fs::path content::ownerFile(const std::string& id, const fs::path& appData) {
+    return appData / "apps" / id / "owner.json";
+}
+
+namespace {
+    std::string utf8(const fs::path& p) {
+        std::u8string u = p.generic_u8string();
+        return std::string(u.begin(), u.end());
+    }
+
+    std::optional<fs::path> recordedRoot(const fs::path& owner) {
+        std::ifstream in(owner, std::ios::binary);
+        if (!in)
+            return std::nullopt;
+        try {
+            nlohmann::json j = nlohmann::json::parse(in);
+            if (!j.is_object() || !j.contains("root") || !j["root"].is_string())
+                return std::nullopt;
+            std::string root = j["root"].get<std::string>();
+            if (root.empty())
+                return std::nullopt;
+            return fs::path(std::u8string(root.begin(), root.end()));
+        } catch (const nlohmann::json::exception&) {
+            return std::nullopt;
+        }
+    }
+
+    bool isLiveContent(const fs::path& root) {
+        std::error_code ec;
+        return fs::is_directory(root, ec) &&
+               fs::is_regular_file(root / content::kManifestName, ec);
+    }
+}
+
+std::optional<content::ClaimRefused> content::claimData(
+    const std::string& id,
+    const fs::path& contentRoot,
+    const fs::path& appData
+) {
+    std::error_code ec;
+    fs::path root = fs::weakly_canonical(contentRoot, ec);
+    if (ec)
+        root = fs::absolute(contentRoot, ec).lexically_normal();
+    const fs::path owner = ownerFile(id, appData);
+
+    if (auto recorded = recordedRoot(owner)) {
+        fs::path recordedCanon = fs::weakly_canonical(*recorded, ec);
+        if (ec)
+            recordedCanon = recorded->lexically_normal();
+        if (recordedCanon == root)
+            return std::nullopt;
+        if (isLiveContent(recordedCanon))
+            return ClaimRefused{
+                std::format("id '{}' is owned by another app", id),
+                std::format(
+                    "id '{}' is owned by {}; remove {} to take it over",
+                    id,
+                    utf8(recordedCanon),
+                    utf8(owner)
+                )
+            };
+    }
+
+    nlohmann::json j = {{"root", utf8(root)}};
+    fsio::Place place{
+        owner.parent_path(), {"owner.json"}, true, true, "owner.json"
+    };
+    auto written = fsio::write(place, j.dump());
+    if (!written)
+        throw std::runtime_error(std::format(
+            "cannot record the owner of id '{}': {}",
+            id,
+            written.error().message
+        ));
+    return std::nullopt;
+}
+
+content::Hidden content::hiddenInContent(
+    const fs::path& root,
+    const fs::path& appData
+) {
+    std::error_code ec;
+    fs::path canonRoot = fs::weakly_canonical(root, ec);
+    if (ec)
+        return {};
+    fs::path canonData = fs::weakly_canonical(appData, ec);
+    if (ec)
+        return {};
+    fs::path base = canonData.lexically_relative(canonRoot);
+    if (base.empty() || *base.begin() == "..")
+        return {};
+
+    auto under = [&](std::string_view name) {
+        std::u8string u = (base / name).lexically_normal().generic_u8string();
+        return std::string(u.begin(), u.end());
+    };
+    Hidden h;
+    h.fromVfs = {under("apps")};
+    h.fromApp = {under("apps"), under("config.json"), under("logs")};
+    return h;
+}
+
+std::optional<fs::path> content::dataDir(
+    const Manifest& manifest,
+    const fs::path& appData
+) {
+    if (!manifest.id)
+        return std::nullopt;
+    return appData / "apps" / *manifest.id / "data";
 }
 
 content::Manifest content::loadManifest(const VFS& vfs) {

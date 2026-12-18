@@ -56,10 +56,10 @@ end
 
 local dialogs = {
     ["dlg-open"] = function()
-        printPaths("open", Dialog:ShowOpenFile(first, { Title = "Open file" }))
+        printPaths("open", Dialog:ShowOpenFileAsync(first, { Title = "Open file" }))
     end,
     ["dlg-open-multi"] = function()
-        printPaths("open", Dialog:ShowOpenFile(first, {
+        printPaths("open", Dialog:ShowOpenFileAsync(first, {
             Title = "Open images",
             AllowMultiple = true,
             Filters = {
@@ -69,17 +69,17 @@ local dialogs = {
         }))
     end,
     ["dlg-save"] = function()
-        printPath("save", Dialog:ShowSaveFile(first, { Title = "Save file", DefaultPath = "untitled.txt" }))
+        printPath("save", Dialog:ShowSaveFileAsync(first, { Title = "Save file", DefaultPath = "untitled.txt" }))
     end,
     ["dlg-folder"] = function()
-        printPath("folder", Dialog:ShowFolder(first, { Title = "Choose folder" }))
+        printPath("folder", Dialog:ShowFolderAsync(first, { Title = "Choose folder" }))
     end,
     ["dlg-info"] = function()
-        local index, label = Dialog:ShowMessage(first, { Title = "Info", Message = "Hello from Luau" })
+        local index, label = Dialog:ShowMessageAsync(first, { Title = "Info", Message = "Hello from Luau" })
         print(`message result: {index} "{label}"`)
     end,
     ["dlg-ask"] = function()
-        local index, label = Dialog:ShowMessage(first, {
+        local index, label = Dialog:ShowMessageAsync(first, {
             Title = "Save",
             Kind = Enum.MessageKind.Warning,
             Message = "Save changes?",
@@ -89,7 +89,7 @@ local dialogs = {
         print(`message result: {index} "{label}"`)
     end,
     ["dlg-error"] = function()
-        local index, label = Dialog:ShowMessage(first, {
+        local index, label = Dialog:ShowMessageAsync(first, {
             Title = "Error",
             Kind = Enum.MessageKind.Error,
             Message = "Something failed",

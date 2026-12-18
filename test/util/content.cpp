@@ -1,6 +1,8 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <cstdlib>
+
 import std;
 import content;
 import osinfo;
@@ -9,6 +11,23 @@ import vfs;
 namespace fs = std::filesystem;
 
 namespace {
+    // Windows에는 setenv, unsetenv 없음. _putenv_s는 빈 값이면 변수를 지움
+    void setEnv(const char* name, const char* value) {
+#ifdef _WIN32
+        _putenv_s(name, value);
+#else
+        setenv(name, value, 1);
+#endif
+    }
+
+    void unsetEnv(const char* name) {
+#ifdef _WIN32
+        _putenv_s(name, "");
+#else
+        unsetenv(name);
+#endif
+    }
+
     struct Dir {
         fs::path path;
 
@@ -112,6 +131,65 @@ TEST(ContentManifest, RejectsPermissionsThatAreNotStringArrays) {
             err(bad),
             testing::HasSubstr("\"permissions\" must be an array of strings")
         ) << bad;
+}
+
+TEST(ContentManifest, IdIsOptional) {
+    EXPECT_FALSE(content::parseManifest(R"({"main":"m.luau"})").id);
+    EXPECT_EQ(
+        content::parseManifest(R"({"main":"m.luau","id":"com.example.game-2"})")
+            .id,
+        "com.example.game-2"
+    );
+}
+
+TEST(ContentManifest, RejectsInvalidIds) {
+    for (std::string_view id :
+         {"", ".", "..", ".hidden", "trailing.", "Upper", "a b", "a/b", "a\\b",
+          "a_b", "nul", "com1", "con.app", "\xC3\xA9"}) {
+        std::string json = std::format(
+            R"({{"main":"m.luau","id":"{}"}})", id
+        );
+        EXPECT_THAT(
+            errorOf([&] { content::parseManifest(json); }),
+            testing::HasSubstr("\"id\"")
+        ) << id;
+    }
+    EXPECT_THAT(
+        errorOf([] { content::parseManifest(R"({"main":"m.luau","id":3})"); }),
+        testing::HasSubstr("\"id\" must be a string")
+    );
+}
+
+TEST(ContentManifest, DataDirIsUnderAppsById) {
+    content::Manifest m;
+    EXPECT_FALSE(content::dataDir(m, "/base"));
+    m.id = "com.example.game";
+    EXPECT_EQ(
+        content::dataDir(m, "/base"),
+        fs::path("/base") / "apps" / "com.example.game" / "data"
+    );
+}
+
+TEST(ContentHidden, RootThatHoldsAppDataHidesAppsConfigAndLogs) {
+    Dir d;
+    auto same = content::hiddenInContent(d.path, d.path / "");
+    EXPECT_EQ(same.fromVfs, std::vector<std::string>{"apps"});
+    EXPECT_EQ(
+        same.fromApp,
+        (std::vector<std::string>{"apps", "config.json", "logs"})
+    );
+
+    fs::create_directories(d.path / "sub");
+    auto nested = content::hiddenInContent(d.path, d.path / "sub");
+    EXPECT_EQ(nested.fromVfs, std::vector<std::string>{"sub/apps"});
+}
+
+TEST(ContentHidden, SeparateContentHidesNothing) {
+    Dir d;
+    fs::create_directories(d.path / "content");
+    auto h = content::hiddenInContent(d.path / "content", d.path);
+    EXPECT_TRUE(h.fromVfs.empty());
+    EXPECT_TRUE(h.fromApp.empty());
 }
 
 TEST(ContentManifest, LoadReadsThroughVfs) {
@@ -265,14 +343,14 @@ namespace {
         InitGuard() {
             if (const char* v = std::getenv(content::kEnvName))
                 oldEnv = v;
-            unsetenv(content::kEnvName);
+            unsetEnv(content::kEnvName);
         }
 
         ~InitGuard() {
             if (oldEnv)
-                setenv(content::kEnvName, oldEnv->c_str(), 1);
+                setEnv(content::kEnvName, oldEnv->c_str());
             else
-                unsetenv(content::kEnvName);
+                unsetEnv(content::kEnvName);
             content::reset();
         }
 
@@ -315,14 +393,14 @@ TEST(ContentInit, EnvSetsRootAndCliOverridesIt) {
     InitGuard g;
     Dir env, cli;
 
-    setenv(content::kEnvName, env.path.c_str(), 1);
+    setEnv(content::kEnvName, env.path.string().c_str());
     InitGuard::init({});
     EXPECT_EQ(content::root(), fs::absolute(env.path));
 
     InitGuard::init({"--content", cli.path.string()});
     EXPECT_EQ(content::root(), fs::absolute(cli.path));
 
-    setenv(content::kEnvName, (env.path / "nope").c_str(), 1);
+    setEnv(content::kEnvName, (env.path / "nope").string().c_str());
     InitGuard::init({"--content", cli.path.string()});
     EXPECT_EQ(content::root(), fs::absolute(cli.path));
 }
@@ -341,7 +419,7 @@ TEST(ContentInit, MissingDirectoryThrowsAndKeepsRootAndArgs) {
         content::args(), (std::vector<std::string>{"--content", d.path.string()})
     );
 
-    setenv(content::kEnvName, (d.path / "nope").c_str(), 1);
+    setEnv(content::kEnvName, (d.path / "nope").string().c_str());
     EXPECT_THROW(InitGuard::init({}), std::runtime_error);
     EXPECT_EQ(content::root(), fs::absolute(d.path));
 }

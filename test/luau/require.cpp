@@ -130,18 +130,9 @@ namespace {
         return n;
     }
 
-    std::set<const void*> contextPool(lua_State* L) {
-        lua_getfield(L, LUA_REGISTRYINDEX, "__vkluau_module_contexts");
-        std::set<const void*> out;
-        if (lua_istable(L, -1)) {
-            lua_pushnil(L);
-            while (lua_next(L, -2)) {
-                out.insert(lua_touserdata(L, -1));
-                lua_pop(L, 1);
-            }
-        }
-        lua_pop(L, 1);
-        return out;
+    void collectGarbage(lua_State* L) {
+        lua_gc(L, LUA_GCCOLLECT, 0);
+        lua_gc(L, LUA_GCCOLLECT, 0);
     }
 }
 
@@ -319,44 +310,67 @@ TEST(Require, FailedModuleSpawnedThreadKeepsContext) {
     EXPECT_THAT(out, testing::HasSubstr("child=true env=false req=util:3"));
 }
 
-TEST(Require, RepeatedFailuresDoNotGrowContextPool) {
+TEST(Require, RepeatedFailuresDoNotLeakContexts) {
     Fixture f;
 
     f.run("pcall(require, 'bad')");
-    const auto before = contextPool(*f.main);
+    collectGarbage(*f.main);
+    const std::size_t before = luau::liveContexts();
     f.run("for i = 1, 1000 do pcall(require, 'bad') end");
+    collectGarbage(*f.main);
 
-    EXPECT_EQ(before.size(), 1u);
-    EXPECT_EQ(contextPool(*f.main), before);
+    EXPECT_EQ(luau::liveContexts(), before);
 }
 
-TEST(Require, ModulesInSameFolderShareContext) {
+TEST(Require, ModuleDoesNotSeeCallerGlobals) {
     Fixture f;
+    f.writeScript("who.luau", "return { seen = tostring(who) }");
 
-    f.run("require('math')");
-    const auto first = contextPool(*f.main);
-    f.run("require('counter') pcall(require, 'bad')");
-
-    EXPECT_EQ(first.size(), 1u);
-    EXPECT_EQ(contextPool(*f.main), first);
+    EXPECT_THAT(
+        f.run("who = 'first' print('got=' .. require('who').seen)"),
+        testing::HasSubstr("got=nil")
+    );
 }
 
-TEST(Require, ModulesInDifferentFoldersGetDifferentContexts) {
+TEST(Require, CacheIsSharedAcrossEnvironmentsOfAState) {
     Fixture f;
 
-    f.run("require('math')");
-    EXPECT_EQ(contextPool(*f.main).size(), 1u);
+    EXPECT_EQ(count(f.run("require('counter')"), "loadingcounter"), 1u);
+    EXPECT_EQ(count(f.run("require('counter')"), "loadingcounter"), 0u);
+}
 
-    f.run("require('lib')");
-    EXPECT_EQ(contextPool(*f.main).size(), 2u);
+TEST(Require, DestroyedEnvironmentReleasesContexts) {
+    Fixture f;
+    f.holder.reset();
+    collectGarbage(*f.main);
+    const std::size_t before = luau::liveContexts();
 
-    f.run("require('/top')");
-    EXPECT_EQ(contextPool(*f.main).size(), 3u);
+    for (int i = 0; i < 200; i++)
+        f.run(
+            "require('math') require('lib/util') "
+            "task.spawn(function() end) coroutine.wrap(function() end)()"
+        );
+    f.holder.reset();
+    collectGarbage(*f.main);
 
-    f.vfs = std::make_shared<VFS>(f.base / "root");
-    f.vfs->moveTo("scripts");
-    f.run("require('counter')");
-    EXPECT_EQ(contextPool(*f.main).size(), 4u);
+    EXPECT_EQ(luau::liveContexts(), before);
+}
+
+TEST(Require, WaitingThreadOutlivesItsEnvironment) {
+    Fixture f;
+
+    f.run(
+        "task.spawn(function() "
+        "  task.wait(0.01) "
+        "  print('later=' .. require('math').add(2, 2)) "
+        "end)"
+    );
+    f.holder.reset();
+    collectGarbage(*f.main);
+
+    EXPECT_THAT(
+        f.pump(std::chrono::milliseconds(200)), testing::HasSubstr("later=4")
+    );
 }
 
 TEST(Require, ModuleInheritsCallerPermissions) {

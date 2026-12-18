@@ -14,6 +14,9 @@ import :library.value;
 import :library.task;
 import :library.platform;
 import :library.process;
+import :library.net;
+import :library.fs;
+import :library.path;
 import :library.ipc;
 import :global.print;
 import :global.permission;
@@ -49,6 +52,9 @@ export namespace luau::worker {
 
     // 소멸 전 WorkerHandle 수. 테스트용
     std::size_t liveHandles();
+
+    // main이 만든 워커를 모두 멈추고 끝날 때까지 대기. State 닫기 전 종료용
+    void closeWorkers(lua_State* main);
 }
 
 namespace {
@@ -427,6 +433,9 @@ namespace {
         luau::library::registerPlatform(L, ::os::os);
         luau::library::registerProcess(L);
         luau::ipc::registerIpc(L);
+        luau::library::registerNet(L);
+        luau::library::registerFs(L);
+        luau::library::registerPath(L);
         worker::registerWorker(L);
         luau::registerObject(L, ctx.info);
         registerNoopBreakpoint(L);
@@ -772,6 +781,10 @@ std::size_t luau::worker::runningWorkers(lua_State* main) {
 
 std::size_t luau::worker::liveHandles() {
     return liveHandleCount.load();
+}
+
+void luau::worker::closeWorkers(lua_State* main) {
+    closeWorkersOf(main);
 }
 
 void luau::worker::registerWorker(lua_State* L) {

@@ -240,7 +240,6 @@ void graphic::app::createInstance() {
     vk::InstanceCreateInfo createInfo{};
     createInfo.pApplicationInfo = &appInfo;
 
-    // instance layers
     std::vector<const char*> requiredLayers;
     if (validationLayer::enableValidationLayers)
         requiredLayers.assign(
@@ -270,7 +269,6 @@ void graphic::app::createInstance() {
     createInfo.enabledLayerCount = static_cast<uint32_t>(requiredLayers.size());
     createInfo.ppEnabledLayerNames = requiredLayers.data();
 
-    // vaildation layer support
     vk::DebugUtilsMessengerCreateInfoEXT debugCreateInfo{};
     if (validationLayer::enableValidationLayers) {
         validationLayer::populateDebugMessengerCreateInfo(debugCreateInfo);
@@ -279,7 +277,6 @@ void graphic::app::createInstance() {
         createInfo.pNext = nullptr;
     }
 
-    // instance extensions
     std::vector<const char*> requiredExtensions;
 
     std::span<const char*> windowExtensions =
@@ -293,7 +290,6 @@ void graphic::app::createInstance() {
     requiredExtensions.push_back(vk::KHRGetSurfaceCapabilities2ExtensionName);
     requiredExtensions.push_back(vk::EXTSurfaceMaintenance1ExtensionName);
 
-    // macOS Settings
     if (os::os == os::macOS) {
         requiredExtensions.push_back(
             vk::KHRPortabilityEnumerationExtensionName
@@ -306,7 +302,6 @@ void graphic::app::createInstance() {
             vk::InstanceCreateFlagBits::eEnumeratePortabilityKHR;
     }
 
-    // put instance extensions
     createInfo.enabledExtensionCount = (uint32_t)requiredExtensions.size();
     createInfo.ppEnabledExtensionNames = requiredExtensions.data();
 
@@ -692,7 +687,8 @@ bool graphic::app::drawTarget(Target& target) {
                 synchronization::createFence(device);
         }
 
-        return result != vk::Result::eErrorOutOfDateKHR;
+        if (result == vk::Result::eErrorOutOfDateKHR)
+            return false;
     }
 
     currentFrame = (currentFrame + 1) % MAX_FRAMES_IN_FLIGHT;

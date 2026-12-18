@@ -95,6 +95,7 @@ target_include_directories(engine PUBLIC
     ${CMAKE_SOURCE_DIR}/external/luau/CodeGen/include
     ${CMAKE_SOURCE_DIR}/external/luau/Common/include
     ${CMAKE_SOURCE_DIR}/external/stb
+    ${CMAKE_SOURCE_DIR}/external/dr_libs
 
     ${CMAKE_SOURCE_DIR}/includes
 )
@@ -106,11 +107,10 @@ target_link_libraries(engine PUBLIC
     VulkanModule
 
     # glfw
-    SDL3::SDL3-static
+    SDL3::SDL3
+    OpenAL
 
-    Luau.VM
-    Luau.Compiler
-    Luau.CodeGen
+    luau
 )
 
 target_compile_options(engine PUBLIC

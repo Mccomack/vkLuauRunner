@@ -66,7 +66,7 @@ namespace {
     enum Op { kOpenFile, kSaveFile, kFolder, kMessage };
 
     constexpr const char* kMethodNames[] =
-        {"ShowOpenFile", "ShowSaveFile", "ShowFolder", "ShowMessage"};
+        {"ShowOpenFileAsync", "ShowSaveFileAsync", "ShowFolderAsync", "ShowMessageAsync"};
 
     constexpr int kMaxFilters = 32;
     constexpr int kMaxButtons = 16;
@@ -280,7 +280,8 @@ struct DialogService::Pending {
     int ref = LUA_NOREF;
     // coroutine.resume 뒤 다른 yield 재개 방지
     const void* frame = nullptr;
-    luau::environmentContext* ctx = nullptr;
+    // 메인 스레드에서 비울 것: 마지막 shared_ptr는 대화상자 스레드일 수 있음
+    luau::ContextRef ctx;
     // 메인 스레드에서만 접근
     bool done = false;
     std::atomic_flag answered;
@@ -306,6 +307,7 @@ DialogService::~DialogService() {
     removeStateCloseHook(this);
     for (const auto& p : pending) {
         p->done = true;
+        p->ctx = {};
         if (p->parent)
             p->parent->removeGuiCloseHook(p.get());
     }
@@ -372,7 +374,7 @@ bool DialogService::start(
     p->parent = parent;
     if (callback) {
         p->ref = lua_ref(L, callback);
-        p->ctx = internContext(L);
+        p->ctx = snapshotContext(L);
     } else {
         lua_pushthread(L);
         p->ref = lua_ref(L, -1);
@@ -491,6 +493,7 @@ namespace {
 
 void DialogService::finish(Pending& p, const Result& r) {
     p.done = true;
+    ContextRef ctx = std::move(p.ctx);
     if (p.parent) {
         p.parent->removeGuiCloseHook(&p);
         p.parent = nullptr;
@@ -508,7 +511,7 @@ void DialogService::finish(Pending& p, const Result& r) {
             resumeThread(th, pushResult(th, p.op, p.labels, r.paths, r.button));
     } else if (lua_checkstack(main, 2)) {
         lua_State* th = lua_newthread(main);
-        lua_setthreaddata(th, p.ctx);
+        setContext(th, std::move(ctx));
         lua_getref(main, p.ref);
         lua_xmove(main, th, 1);
         resumeThread(th, pushResult(th, p.op, p.labels, r.paths, r.button));
@@ -521,6 +524,7 @@ void DialogService::cancel(Pending& p) {
     if (p.done)
         return;
     p.done = true;
+    p.ctx = {};
     p.answered.test_and_set();
     if (p.parent) {
         p.parent->removeGuiCloseHook(&p);
@@ -536,6 +540,7 @@ void DialogService::dropState(lua_State* main) {
         if (p->main != main)
             return false;
         p->done = true;
+        p->ctx = {};
         if (p->parent)
             p->parent->removeGuiCloseHook(p.get());
         lua_unref(main, p->ref);

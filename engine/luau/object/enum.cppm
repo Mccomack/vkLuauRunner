@@ -25,9 +25,12 @@ module;
     X(TextYAlignment, ui::AlignY, kAlignYNames)                         \
     X(FillDirection, ui::FillDirection, kFillDirectionNames)            \
     X(SortOrder, ui::SortOrder, kSortOrderNames)                        \
-    X(MessageKind, luau::object::MessageDialogKind, kMessageKindNames)
+    X(MessageKind, luau::object::MessageDialogKind, kMessageKindNames)  \
+    X(FsError, fsio::Error, fsio::kErrorNames)                          \
+    X(FsKind, fsio::Kind, fsio::kKindNames)
 
 export module luau:object._enum;
+import fsio;
 import input;
 import osinfo;
 import ui;

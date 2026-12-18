@@ -40,9 +40,7 @@ export namespace luau::global {
 
 namespace {
     constexpr const char* kModulesKey = "__vkluau_modules";
-    constexpr const char* kContextsKey = "__vkluau_module_contexts";
     constexpr const char* kDirsKey = "__vkluau_module_dirs";
-    constexpr int kContextTag = 90;
 
     char loadingMarker;
 
@@ -160,8 +158,13 @@ namespace {
         }
     }
 
-    void destroyContext(lua_State*, void* p) {
-        static_cast<luau::environmentContext*>(p)->~environmentContext();
+    // 캐시를 State의 모든 Environment가 공유하므로 호출자 전역은 상속 금지
+    void inheritStateGlobals(lua_State* th) {
+        lua_State* main = lua_mainthread(th);
+        lua_pushvalue(main, LUA_GLOBALSINDEX);
+        lua_xmove(main, th, 1);
+        lua_replace(th, LUA_GLOBALSINDEX);
+        luaL_sandboxthread(th);
     }
 
     // 모듈 안에서 정의된 함수가 부르면 그 모듈의 폴더
@@ -193,6 +196,12 @@ namespace {
         }
         lua_pop(L, 1);
         return out;
+    }
+
+    // Stop을 pcall로 받고 끝난 모듈은 반쪽 값일 수 있음
+    bool resumeWasStopped(lua_State* L) {
+        const luau::Host* host = luau::hostOf(L);
+        return host && host->resume && host->resume->stopped;
     }
 
     // 성공: true + 결과 L 맨 위, 실패: false + err
@@ -241,9 +250,6 @@ namespace {
             return true;
         lua_pop(L, 1);
 
-        pushRegistryTable(L, kContextsKey);
-        const int ctxs = lua_gettop(L);
-
         lua_pushlstring(L, key.data(), key.size());
         lua_pushlightuserdata(L, &loadingMarker);
         lua_rawset(L, mods);
@@ -254,47 +260,26 @@ namespace {
             lua_pushlstring(L, key.data(), key.size());
             lua_pushnil(L);
             lua_rawset(L, mods);
-            lua_setthreaddata(th, nullptr);
+            luau::setContext(th, {});
             lua_resetthread(th);
             err = std::move(message);
             return false;
         };
 
-        // 읽기는 호출한 쪽 전역, 쓰기는 자기 전역 테이블
+        // 읽기는 State 전역, 쓰기는 자기 전역 테이블
         th = lua_newthread(L);
-        luaL_sandboxthread(th);
+        inheritStateGlobals(th);
 
-        // 풀에서 제거 금지: 실패한 모듈의 자식 스레드도 날 포인터로 참조
         const std::string dir =
             std::filesystem::path(*found).parent_path().generic_string();
-        const std::string poolKey = std::format(
-            "{}|{}|{}",
-            std::to_underlying(capabilities),
-            vfs.backendId(),
-            dir
-        );
-        lua_pushlstring(L, poolKey.data(), poolKey.size());
-        lua_rawget(L, ctxs);
-        auto* mctx = static_cast<luau::environmentContext*>(
-            lua_touserdatatagged(L, -1, kContextTag)
-        );
-        lua_pop(L, 1);
-        if (!mctx) {
-            lua_setuserdatadtor(L, kContextTag, destroyContext);
-            void* mem = lua_newuserdatatagged(
-                L, sizeof(luau::environmentContext), kContextTag
-            );
-            mctx =
-                std::construct_at(static_cast<luau::environmentContext*>(mem));
-            mctx->capabilities = capabilities;
-            mctx->vfs = std::make_shared<VFS>(vfs);
-            mctx->vfs->moveTo(dir);
-            lua_pushlstring(L, poolKey.data(), poolKey.size());
-            lua_pushvalue(L, -2);
-            lua_rawset(L, ctxs);
-            lua_pop(L, 1);
+        {
+            luau::environmentContext init{
+                .capabilities = capabilities,
+                .vfs = std::make_shared<VFS>(vfs),
+            };
+            init.vfs->moveTo(dir);
+            luau::setContext(th, luau::newFrozenContext(init));
         }
-        lua_setthreaddata(th, mctx);
 
         const std::string chunkName = "@" + found->substr(1);
         pushRegistryTable(L, kDirsKey);
@@ -342,7 +327,10 @@ namespace {
         lua_xmove(th, L, 1);
 
         lua_pushlstring(L, key.data(), key.size());
-        lua_pushvalue(L, -2);
+        if (resumeWasStopped(L))
+            lua_pushnil(L);
+        else
+            lua_pushvalue(L, -2);
         lua_rawset(L, mods);
 
         return true;

@@ -65,6 +65,7 @@ export namespace profiler {
         std::size_t capacity;
 
         std::deque<Frame> live;
+        void closeGapBefore(std::int64_t now);
         Frame current;
         // 일시정지 시점의 live 사본. 번호가 연속
         std::deque<Frame> frozen;
@@ -285,6 +286,23 @@ void profiler::Recorder::restartFrame(std::int64_t now) {
     std::scoped_lock lock(mutex);
     current.spans.clear();
     current.startNs = now;
+    closeGapBefore(now);
+}
+
+// 정지로 생긴 빈 시간: 기존 프레임을 뒤로 밀어 새 프레임에 맞붙임.
+// 아직 안 온 GPU 구간은 밀리지 않음
+void profiler::Recorder::closeGapBefore(std::int64_t now) {
+    if (live.empty() || live.back().endNs >= now)
+        return;
+    std::int64_t gap = now - live.back().endNs;
+    for (Frame& f : live) {
+        f.startNs += gap;
+        f.endNs += gap;
+        for (Span& span : f.spans) {
+            span.startNs += gap;
+            span.endNs += gap;
+        }
+    }
 }
 
 void profiler::Recorder::addGpu(

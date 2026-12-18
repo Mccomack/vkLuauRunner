@@ -23,7 +23,6 @@ export class FrameDriver {
 
     static constexpr auto kStopReleaseWait = std::chrono::milliseconds(100);
 
-    // mutex: 콜백 본문 전체 동안 잠김
     struct TimerState {
         std::mutex mutex;
         std::condition_variable releasedCv;
@@ -76,7 +75,8 @@ export class FrameDriver {
 
     bool isFrameDue();
 
-    // 프레임 간격 무시, 타이머 스레드가 정지로 보고 중복해서 그리지 않도록 시각 갱신
+    // 프레임 간격 무시, 타이머 스레드가 정지로 보고 중복해서 그리지 않도록 시각
+    // 갱신
     void drawNow();
 
     // 실제로 그렸으면 true
@@ -168,9 +168,7 @@ void FrameDriver::markLoopTick() {
     int64_t now = nowNs();
     if (now - lastLoopTickNs > kLoopGapTraceNs)
         Logger::Logf(
-            Logger::Level::Trace,
-            "LOOPGAP us={}",
-            (now - lastLoopTickNs) / 1000
+            Logger::Level::Trace, "LOOPGAP us={}", (now - lastLoopTickNs) / 1000
         );
 
     lastLoopTickNs = now;
@@ -200,8 +198,7 @@ FrameDriver::timerCallback(void* userdata, SDL_TimerID id, uint64_t interval) {
 
     int64_t now = nowNs();
 
-    if (self->fpsLimit != 0 &&
-        now - self->lastLoopTickNs >= kLoopStallNs &&
+    if (self->fpsLimit != 0 && now - self->lastLoopTickNs >= kLoopStallNs &&
         now - self->lastFrameNs >= self->frameIntervalNs - kTickSlackNs) {
         std::unique_lock drawLock(self->drawMutex, std::try_to_lock);
         if (drawLock.owns_lock()) {

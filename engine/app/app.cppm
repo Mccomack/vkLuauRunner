@@ -7,6 +7,7 @@ export module app;
 import window;
 import vfs;
 import content;
+import fsio;
 import graphic;
 import frameDriver;
 import luauWindowImpl;
@@ -18,6 +19,7 @@ import luau;
 import menu;
 import globalshortcut;
 import luauClipboardImpl;
+import luauAudioImpl;
 import luauGlobalShortcutImpl;
 import luauPowerImpl;
 import notify;
@@ -39,17 +41,13 @@ import std;
 export namespace app {
     class app;
 
-    // 창이 열린 적 있으면 마지막 창과 함께 끝냄. 없으면 예약 작업을 기다림
     bool shouldExit(bool liveWindow, bool everHadWindow, bool pendingTasks) {
         return !liveWindow && (everHadWindow || !pendingTasks);
     }
 
-    // 정상 루프의 최대 대기
     constexpr std::chrono::nanoseconds kMaxIdle = std::chrono::milliseconds(10);
-    // 정지 중 최대 대기. 보통 창이나 프로파일러 그리기 시각이 먼저
     constexpr std::chrono::nanoseconds kPausedMaxIdle = std::chrono::seconds(1);
 
-    // 정지 중 상한까지만 Lua로 보내는 잦은 입력
     bool isContinuousInput(const SDL_Event& e) {
         switch (e.type) {
             case SDL_EVENT_MOUSE_MOTION:
@@ -71,7 +69,7 @@ export namespace app {
                sinceLastTick >= kMaxIdle;
     }
 
-    // 루프가 게시한 Frame, Render 핸들러만 남았으면 쉼: 스스로 깨우지 않게
+    // Frame, Render 핸들러만 남았으면 스스로 깨우지 않게 쉼
     bool hasOutsideWork(std::size_t ready, std::size_t postedByLoop) {
         return ready > postedByLoop;
     }
@@ -88,7 +86,6 @@ export namespace app {
         ) = 0;
     };
 
-    // OS별 구현(platform/). 비어 있으면 그 기능을 쓸 수 없음
     struct Backends {
         std::unique_ptr<menu::Backend> menu;
         std::unique_ptr<notify::Backend> notify;
@@ -119,7 +116,8 @@ class app::app {
         GamepadSystem() {
             if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
                 Logger::Log(
-                    std::string("gamepad init failed: ") + SDL_GetError(), "Warn"
+                    std::string("gamepad init failed: ") + SDL_GetError(),
+                    "Warn"
                 );
         }
         ~GamepadSystem() { SDL_QuitSubSystem(SDL_INIT_GAMEPAD); }
@@ -206,7 +204,8 @@ class app::app {
     // luaState보다 먼저 선언: 트레이와 알림 객체가 State보다 오래 살아야 함
     DesktopServices desktop;
 
-    // 락을 잡은 채로 f(Window&, WindowObject&) 호출. f 안에서 스크립트를 부르지 말 것
+    // 락을 잡은 채로 f(Window&, WindowObject&) 호출. f 안에서 스크립트를 부르지
+    // 말 것
     template <typename F>
     bool withWindow(SDL_WindowID id, F&& f) {
         std::scoped_lock lock(entriesMutex);
@@ -220,8 +219,8 @@ class app::app {
         return false;
     }
 
-    // 스크립트를 부를 수 있는 핸들러용: 창 포인터만 락 안에서 찾고 락 밖에서 호출.
-    // 파괴는 메인 스레드의 reapClosed에서만 일어나서 안전
+    // 스크립트를 부를 수 있는 핸들러용: 창 포인터만 락 안에서 찾고 락 밖에서
+    // 호출. 파괴는 메인 스레드의 reapClosed에서만 일어나서 안전
     template <typename F>
     void dispatch(SDL_WindowID id, F&& f) {
         Window* win = nullptr;
@@ -291,6 +290,46 @@ class app::app {
     luau::service::Lazy<luau::object::ClipboardObject> clipboardService{[this] {
         return std::make_unique<luau::object::ClipboardObject>(clipboardImpl);
     }};
+    LuauAudioImpl audioImpl;
+    luau::service::Lazy<luau::object::AudioObject> audioService{[this] {
+        return std::make_unique<luau::object::AudioObject>(audioImpl);
+    }};
+    // 보이스가 멈출 때마다 메인 스레드 작업을 하나만 올림
+    std::atomic<bool> audioWakeQueued{false};
+    void notifyAudioEnded() {
+        if (audioWakeQueued.exchange(true))
+            return;
+        luau::TaskScheduler::getInstance().post(
+            [this] {
+                audioWakeQueued = false;
+                if (auto* a = audioService.find())
+                    a->poll();
+            },
+            &audioImpl
+        );
+    }
+    // OpenAL이 이벤트를 버려도 Ended가 늦을 뿐 사라지지 않게: 재생 중에만
+    // 느리게 확인. 재생 중인 보이스가 없으면 아무것도 예약하지 않음
+    static constexpr std::chrono::milliseconds kAudioSweepInterval{500};
+    bool audioSweepArmed = false;
+    void armAudioSweep() {
+        if (audioSweepArmed || !audioBusy())
+            return;
+        audioSweepArmed = true;
+        luau::TaskScheduler::getInstance().postDelayed(
+            kAudioSweepInterval,
+            [this] {
+                audioSweepArmed = false;
+                if (auto* a = audioService.find())
+                    a->poll();
+            },
+            &audioImpl
+        );
+    }
+    bool audioBusy() const {
+        auto* a = audioService.find();
+        return a && a->busy();
+    }
     LuauPowerImpl powerImpl;
     luau::service::Lazy<luau::object::PowerObject> powerService{[this] {
         return std::make_unique<luau::object::PowerObject>(powerImpl);
@@ -300,10 +339,13 @@ class app::app {
     std::chrono::steady_clock::time_point lastTick =
         std::chrono::steady_clock::now();
 
+    static constexpr auto kResumeLimit = std::chrono::seconds(5);
+    static bool askToKeepRunning(std::chrono::milliseconds ran);
+    // luaState보다 오래 살아야 함
+    luau::Host luaHost;
     // scripts 먼저, luaState 나중에 해제
     luau::State luaState{luau::kDefaultCapabilities};
     std::vector<luau::Environment> scripts;
-
 
    public:
     explicit app(const content::Manifest& manifest, Backends backends = {})
@@ -343,7 +385,24 @@ class app::app {
 
         SDL_AddEventWatch(resizingEventWatcher, this);
 
+        luaHost.keepRunning = askToKeepRunning;
+        luau::limitResumeTime(*luaState, luaHost, kResumeLimit);
         luau::global::registerDefaultFunctions(*luaState);
+        const content::Hidden hidden =
+            content::hiddenInContent(content::root());
+        luau::library::FsRoots fsRoots{
+            content::root(), content::dataDir(manifest), hidden.fromApp
+        };
+        if (manifest.id)
+            fsRoots.claimData = [id = *manifest.id, root = content::root()] {
+                using Refused = luau::library::FsRoots::Refused;
+                auto refused = content::claimData(id, root);
+                return refused ? std::optional(
+                                     Refused{refused->message, refused->detail}
+                                 )
+                               : std::nullopt;
+            };
+        luau::library::setFsRoots(std::move(fsRoots));
         luau::library::registerDefaultLibraries(*luaState);
         luau::object::engine(*luaState).setBackend(&engineImpl);
         luau::object::registerDefaultObjects(*luaState);
@@ -353,14 +412,16 @@ class app::app {
             L, "GlobalShortcut", shortcutService.factory()
         );
         luau::object::addService(L, "Clipboard", clipboardService.factory());
+        luau::object::addService(L, "Audio", audioService.factory());
+        audioImpl.setEndedNotifier([this] { notifyAudioEnded(); });
         luau::object::addService(L, "Power", powerService.factory());
         luau::object::addService(L, "Dialog", dialogService.factory());
         desktop.install(*luaState);
 
         luau::object::registerInstanceLibrary(*luaState);
-        luau::object::WindowObject::setFactory([this](const auto& spec) -> auto& {
-            return createWindow(spec);
-        });
+        luau::object::WindowObject::setFactory(
+            [this](const auto& spec) -> auto& { return createWindow(spec); }
+        );
         luau::sandbox(luaState);
 
         scripts.reserve(1);
@@ -380,9 +441,19 @@ class app::app {
             );
 
         try {
-            VFS vfs(content::root());
+            VFS vfs(content::root(), hidden.fromVfs);
 
-            const std::string mainPath = vfs.resolve(manifest.main).value();
+            const std::optional<std::string> resolvedMain =
+                vfs.resolve(manifest.main);
+            if (!resolvedMain)
+                throw std::runtime_error(
+                    std::format(
+                        "app.json: cannot resolve main \"{}\" inside {}",
+                        manifest.main,
+                        content::root().string()
+                    )
+                );
+            const std::string& mainPath = *resolvedMain;
             vfs.moveTo(
                 std::filesystem::path(mainPath).parent_path().generic_string()
             );
@@ -406,6 +477,10 @@ class app::app {
     ~app() {
         trackingTimer.reset();
 
+        // 콜백이 더 불리지 않게 한 뒤 올려 둔 작업을 지움
+        audioImpl.close();
+        luau::TaskScheduler::getInstance().cancelOwner(&audioImpl);
+
         for (Entry& s : entries)
             s.frames.stop();
 
@@ -426,11 +501,48 @@ class app::app {
     void run();
 };
 
+// 대화상자를 띄우지 못하면 중단
+bool app::app::askToKeepRunning(std::chrono::milliseconds ran) {
+    constexpr int kWait = 0;
+    constexpr int kStop = 1;
+    const SDL_MessageBoxButtonData buttons[] = {
+        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT |
+             SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT,
+         kWait,
+         "Wait"},
+        {0, kStop, "Stop script"},
+    };
+
+    const std::string message = std::format(
+        "A script has been running for {} seconds without yielding. "
+        "It may be stuck in an infinite loop.",
+        std::chrono::duration_cast<std::chrono::seconds>(ran).count()
+    );
+    const SDL_MessageBoxData box{
+        SDL_MESSAGEBOX_WARNING,
+        nullptr,
+        "Script not responding",
+        message.c_str(),
+        static_cast<int>(std::size(buttons)),
+        buttons,
+        nullptr
+    };
+
+    int chosen = kStop;
+    if (!SDL_ShowMessageBox(&box, &chosen)) {
+        Logger::Log(
+            std::string("cannot ask about a stuck script: ") + SDL_GetError(),
+            "Warn"
+        );
+        return false;
+    }
+    return chosen == kWait;
+}
+
 luau::object::WindowObject& app::app::createWindow(
     const luau::object::WindowObject::Spec& spec
 ) {
-    auto win =
-        std::make_unique<Window>(spec.width, spec.height, spec.visible);
+    auto win = std::make_unique<Window>(spec.width, spec.height, spec.visible);
     win->setTitle(spec.title);
 
     graphic::app::TargetId target = renderer.addTarget(*win);
@@ -544,9 +656,8 @@ void app::app::drawOverlay(Entry& entry) {
         };
 
         // 렌더러 세대와 밀도가 같으면 측정값도 같음
-        std::uint64_t measureKey =
-            (renderer.measureGeneration() << 32) ^
-            std::bit_cast<std::uint32_t>(density);
+        std::uint64_t measureKey = (renderer.measureGeneration() << 32) ^
+                                   std::bit_cast<std::uint32_t>(density);
 
         ui::DrawList list;
         {
@@ -1172,7 +1283,9 @@ void app::app::run() {
                         break;
                     dispatch(e.button.windowID, [&](Window&, auto& obj) {
                         if (e.button.down)
-                            obj.notifyMouseDown(*button, e.button.x, e.button.y);
+                            obj.notifyMouseDown(
+                                *button, e.button.x, e.button.y
+                            );
                         else
                             obj.notifyMouseUp(*button, e.button.x, e.button.y);
                         guiBridge::routePointer(e, obj);
@@ -1219,7 +1332,8 @@ void app::app::run() {
                 case SDL_EVENT_GAMEPAD_AXIS_MOTION:
                     gamepadImpl.process(e, gamepadService.find());
                     break;
-                // 게임패드와 함께 오는 조이스틱 이벤트, 쓰지 않는 게임패드 이벤트
+                // 게임패드와 함께 오는 조이스틱 이벤트, 쓰지 않는 게임패드
+                // 이벤트
                 case SDL_EVENT_JOYSTICK_AXIS_MOTION:
                 case SDL_EVENT_JOYSTICK_BALL_MOTION:
                 case SDL_EVENT_JOYSTICK_HAT_MOTION:
@@ -1265,9 +1379,7 @@ void app::app::run() {
                     }
                     if (e.type == menu::eventType()) {
                         onMenuClick(
-                            e.user.windowID,
-                            e.user.code,
-                            menu::generationOf(e)
+                            e.user.windowID, e.user.code, menu::generationOf(e)
                         );
                         break;
                     }
@@ -1313,14 +1425,17 @@ void app::app::run() {
         }
 
         reapClosed();
+        armAudioSweep();
 
         if (hasLiveWindow())
             everHadWindow = true;
-        else if (shouldExit(
-                     false,
-                     everHadWindow,
-                     luau::TaskScheduler::getInstance().hasPending()
-                 ))
+        else if (
+            shouldExit(
+                false,
+                everHadWindow,
+                luau::TaskScheduler::getInstance().hasPending() || audioBusy()
+            )
+        )
             quit = true;
 
         renderFrames();
@@ -1351,5 +1466,18 @@ void app::app::run() {
         Logger::Log("file dialog still open at exit", "Warn");
 
     luau::TaskScheduler::getInstance().setWaker({});
+    // 워커가 계속 넣는 작업, 멈춘 마운트의 작업 때문에 무한정 기다리지 않음
+    luau::worker::closeWorkers(*luaState);
+    constexpr auto kFsWait = std::chrono::seconds(5);
+    if (std::size_t abandoned = fsio::shutdown(kFsWait))
+        Logger::Log(
+            std::format(
+                "{} file operations did not finish within {} s and were "
+                "abandoned",
+                abandoned,
+                kFsWait.count()
+            ),
+            "Warn"
+        );
     luau::TaskScheduler::getInstance().drain();
 }

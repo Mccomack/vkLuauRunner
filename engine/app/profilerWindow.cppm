@@ -46,6 +46,8 @@ export class ProfilerWindow {
     // 구간을 선택에 맞춘 마지막 선택: 바뀔 때만 다시 맞춤
     std::optional<std::uint64_t> followedSelection;
     bool dragging = false;
+    // 일시정지에서 풀린 직후 최신 프레임 추적으로 복귀하기 위함
+    bool wasPaused = false;
     std::chrono::steady_clock::time_point nextDraw{};
 
     struct Painter;
@@ -255,7 +257,10 @@ bool ProfilerWindow::handleEvent(const SDL_Event& e) {
                 float py = e.button.y * density;
                 dragging = lastTimelineArea.contains(px, py) &&
                            !profiler::view::blockAt(lastTimeline, px, py);
-                if (auto frame = profiler::view::frameAt(lastGraph, px, py)) {
+                auto frame = profiler::view::frameAt(lastGraph, px, py);
+                if (!frame)
+                    frame = profiler::view::frameLabelAt(lastTimeline, px, py);
+                if (frame) {
                     if (controls.reason() == profiler::PauseReason::None)
                         controls.setPaused(true);
                     profiler::recorder().select(*frame);
@@ -467,13 +472,17 @@ void ProfilerWindow::drawIfDue() {
     if (frame && !frames.empty()) {
         bool selectionChanged = lastSelected != followedSelection;
         followedSelection = lastSelected;
+        bool live = pause == profiler::PauseReason::None;
+        if (live && wasPaused)
+            range = view::toEnd(range, frames);
         range = view::followFrames(
             range,
             frames,
             lastSelected,
-            pause == profiler::PauseReason::None,
+            live,
             selectionChanged
         );
+        wasPaused = !live;
         auto [first, last] =
             view::visibleFrames(frames, range.startNs, range.endNs, 1);
         if (first < last)

@@ -22,6 +22,9 @@ export namespace luau::library {
     std::size_t processQueuedBytes();
     std::size_t processLiveChildren();
 
+    // Process.Cwd 값. 끝 구분자 없음 (루트 제외)
+    std::optional<std::string> currentDirectory();
+
     namespace process {
         inline constexpr std::size_t kChunkSize = 64 * 1024;
         inline constexpr std::size_t kMaxQueuedBytes = 1024 * 1024;
@@ -744,20 +747,27 @@ namespace {
         if (std::strcmp(key, "Cwd") != 0)
             luaL_error(L, "'%s' is not a valid member of Process", key);
 
-        char* cwd = SDL_GetCurrentDirectory();
-        if (!cwd) {
+        std::optional<std::string> cwd = luau::library::currentDirectory();
+        if (cwd)
+            lua_pushlstring(L, cwd->data(), cwd->size());
+        else
             lua_pushnil(L);
-            return 1;
-        }
-        std::size_t len = std::strlen(cwd);
-        // 루트("/", "C:\")가 아니면 끝 구분자 제거
-        if (len > 1 && (cwd[len - 1] == '/' || cwd[len - 1] == '\\') &&
-            cwd[len - 2] != ':')
-            len--;
-        lua_pushlstring(L, cwd, len);
-        SDL_free(cwd);
         return 1;
     }
+}
+
+std::optional<std::string> luau::library::currentDirectory() {
+    char* cwd = SDL_GetCurrentDirectory();
+    if (!cwd)
+        return std::nullopt;
+    std::size_t len = std::strlen(cwd);
+    // 루트("/", "C:\")가 아니면 끝 구분자 제거
+    if (len > 1 && (cwd[len - 1] == '/' || cwd[len - 1] == '\\') &&
+        cwd[len - 2] != ':')
+        len--;
+    std::string out(cwd, len);
+    SDL_free(cwd);
+    return out;
 }
 
 void luau::library::setProcessId(std::int64_t pid) {

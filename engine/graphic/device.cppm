@@ -106,6 +106,16 @@ bool graphic::device::checkDeviceFeatureSupport(
     return supportsRequiredFeatures;
 }
 
+namespace {
+    bool isKosmicKrisp(const vk::raii::PhysicalDevice& physicalDevice) {
+        auto chain = physicalDevice.getProperties2<
+            vk::PhysicalDeviceProperties2,
+            vk::PhysicalDeviceDriverProperties>();
+        return chain.get<vk::PhysicalDeviceDriverProperties>().driverID ==
+               vk::DriverId::eMesaKosmickrisp;
+    }
+}
+
 bool graphic::device::isDeviceSuitable(
     const vk::raii::PhysicalDevice& physicalDevice,
     const vk::raii::SurfaceKHR& surface
@@ -121,6 +131,10 @@ bool graphic::device::isDeviceSuitable(
     );
 
     if (props.apiVersion < vk::ApiVersion14) {
+        return false;
+    }
+
+    if (os::os == os::macOS && !isKosmicKrisp(physicalDevice)) {
         return false;
     }
 
@@ -226,9 +240,13 @@ std::tuple<vk::raii::Device, vk::raii::Queue, vk::raii::Queue> graphic::device::
 
     std::vector<const char*> extensions(deviceExtensions);
 
-    // macOS settings
-    if (os::os == os::macOS) {
-        extensions.push_back("VK_KHR_portability_subset");
+    // 적합성 통과 드라이버(KosmicKrisp)는 이 확장을 노출하지 않음
+    for (const auto& ext : physicalDevice.enumerateDeviceExtensionProperties()) {
+        if (std::string_view(ext.extensionName) ==
+            "VK_KHR_portability_subset") {
+            extensions.push_back("VK_KHR_portability_subset");
+            break;
+        }
     }
 
     createInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());

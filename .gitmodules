@@ -21,3 +21,9 @@
 	path = external/stb
 	url = https://github.com/nothings/stb.git
 	branch = master
+[submodule "external/openal-soft"]
+	path = external/openal-soft
+	url = https://github.com/kcat/openal-soft
+[submodule "external/dr_libs"]
+	path = external/dr_libs
+	url = https://github.com/mackron/dr_libs

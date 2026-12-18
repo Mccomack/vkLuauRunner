@@ -62,7 +62,6 @@ export namespace luau::object {
         // 0 이하는 제한 없음
         virtual int fpsLimit() const = 0;
         virtual void setFpsLimit(int fps) = 0;
-        // 마지막 1초간 그린 프레임 수
         virtual int fps() const = 0;
 
         // 포커스가 없는 창은 항상 false
@@ -100,7 +99,6 @@ export namespace luau::object {
         // 파괴된 뒤에도 예외 없이 true
         virtual bool closed() const = 0;
         virtual bool maximized() const = 0;
-        // 픽셀 / 논리 비율
         virtual float pixelDensity() const = 0;
         // 창이 놓인 모니터. engine:GetDisplays의 Id와 같음. 없으면 0
         virtual int displayId() const = 0;
@@ -202,7 +200,7 @@ export namespace luau::object {
         struct Handler {
             lua_State* main = nullptr;
             int ref = 0;
-            environmentContext* ctx = nullptr;
+            ContextRef ctx;
         } handler;
 
         struct Pending {
@@ -361,7 +359,7 @@ export namespace luau::object {
         }
         void notifyPenUp(float px, float py) { penUp.fire(px, py); }
 
-        void setCloseHandler(lua_State* main, int ref, environmentContext* ctx);
+        void setCloseHandler(lua_State* main, int ref, ContextRef ctx);
         void clearCloseHandler();
     };
 }
@@ -596,13 +594,13 @@ WindowObject::~WindowObject() {
 void WindowObject::setCloseHandler(
     lua_State* main,
     int ref,
-    environmentContext* ctx
+    ContextRef ctx
 ) {
     if (handler.main)
         Logger::Log("Window:BindOnClose replaced an existing handler", "Warn");
 
     clearCloseHandler();
-    handler = {main, ref, ctx};
+    handler = {main, ref, std::move(ctx)};
 }
 
 void WindowObject::clearCloseHandler() {
@@ -686,7 +684,7 @@ void WindowObject::startHandler() {
 
     lua_State* th = lua_newthread(handler.main);
     p->thread = th;
-    lua_setthreaddata(th, handler.ctx);
+    setContext(th, handler.ctx);
 
     lua_getref(handler.main, handler.ref);
     lua_xmove(handler.main, th, 1);
@@ -754,7 +752,7 @@ int WindowObject::lBindOnClose(lua_State* L) {
     if (w.accepted)
         luaL_error(L, "window has been closed");
     w.setCloseHandler(
-        lua_mainthread(L), lua_ref(L, 2), luau::internContext(L)
+        lua_mainthread(L), lua_ref(L, 2), luau::snapshotContext(L)
     );
     return 0;
 }

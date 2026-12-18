@@ -234,6 +234,30 @@ TEST(ProfilerView, BlockAtFindsSpanOfTheRightFrame) {
     EXPECT_FALSE(blockAt(t, 60, 45));
 }
 
+TEST(ProfilerView, FrameLabelAtFindsFrameUnderRuler) {
+    std::vector<Frame> f{frameAt0(1, 0, 1000), frameAt0(2, 1000, 2000)};
+    Timeline t = timeline(kArea, f, {0, 2000}, 20);
+    auto first = frameLabelAt(t, 10, kArea.y + 5);
+    ASSERT_TRUE(first);
+    EXPECT_EQ(*first, 1u);
+    auto second = frameLabelAt(t, 150, kArea.y + 5);
+    ASSERT_TRUE(second);
+    EXPECT_EQ(*second, 2u);
+    EXPECT_FALSE(frameLabelAt(t, 10, kArea.y + 100));
+}
+
+TEST(ProfilerView, ToEndKeepsLengthAndFollow) {
+    std::vector<Summary> frames;
+    for (std::uint64_t i = 0; i < 10; i++)
+        frames.push_back({.number = i + 1,
+                          .startNs = static_cast<std::int64_t>(i * 1000),
+                          .endNs = static_cast<std::int64_t>((i + 1) * 1000)});
+    View v = toEnd({1000, 3000, false}, frames);
+    EXPECT_DOUBLE_EQ(v.endNs, 10000);
+    EXPECT_DOUBLE_EQ(v.length(), 2000);
+    EXPECT_FALSE(v.follow);
+}
+
 TEST(ProfilerView, LabelAndFps) {
     EXPECT_EQ(label({"Draw", 0, 1'500'000}), "Draw 1.50 ms");
 

@@ -45,7 +45,6 @@ bool luau::run::loadLuau(
     const std::string& chunkName,
     std::string& err
 ) {
-    // 1. 컴파일 (optimizationLevel 2 권장 (codegen과 함께 쓸 때) )
     Luau::CompileOptions opts{.optimizationLevel = 2};
 
     // 값이 바뀌는 객체는 import 최적화 제외 (로드 때 값 고정 방지)
@@ -58,7 +57,6 @@ bool luau::run::loadLuau(
 
     const std::string bytecode = Luau::compile(source, opts);
 
-    // 2. VM에 로드
     if (luau_load(L, chunkName.c_str(), bytecode.data(), bytecode.size(), 0) !=
         LUA_OK) {
         const char* msg = lua_tostring(L, -1);
@@ -69,14 +67,13 @@ bool luau::run::loadLuau(
 
     if (Luau::CodeGen::isSupported()) {
         Luau::CodeGen::CompilationOptions nativeOpts{};
-        // CodeGen_OnlyNativeModules: --!native 또는 @native 붙은 함수만
-        // 네이티브 컴파일 플래그 없이 두면: 청크 전체를 무조건 네이티브 컴파일
+        // OnlyNativeModules: --!native, @native 함수만. 없으면 청크 전체
         nativeOpts.flags =
             Luau::CodeGen::CodeGenFlags::CodeGen_OnlyNativeModules;
 
         Luau::CodeGen::CompilationResult result =
             Luau::CodeGen::compile(L, -1, nativeOpts);
-        // 실패해도 fatal은 아님. 그냥 인터프리터로 실행됨
+        // 실패는 치명적이지 않음: 인터프리터로 실행
     }
 
     return true;
@@ -91,9 +88,13 @@ void luau::run::runLuau(
     if (!loadLuau(L, source, chunkName, loadErr))
         throw std::runtime_error("luau_load failed: " + loadErr);
 
-    // pcall 대신 resume: yield 가능해야 함 (L은 코루틴)
+    // pcall 금지: yield 가능해야 함, L은 코루틴
     ResumeSpan span(L, 0);
-    int status = lua_resume(L, nullptr, 0);
+    int status;
+    {
+        ResumeDeadline deadline(L);
+        status = lua_resume(L, nullptr, 0);
+    }
     if (status != LUA_OK && status != LUA_YIELD) {
         const char* msg = lua_tostring(L, -1);
         std::string err = msg ? msg : "unknown error";

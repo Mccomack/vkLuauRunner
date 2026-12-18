@@ -3,7 +3,6 @@ import logger;
 
 import std;
 
-// 파일 대화상자가 돌아올 때까지 부모 창 파괴 지연. 흐름은 docs/architecture.md
 export class DialogTracker {
    public:
     using Clock = std::chrono::steady_clock;
@@ -15,7 +14,8 @@ export class DialogTracker {
 
     // patience가 nullopt면 돌아올 때까지 기다림
     DialogTracker(Dismiss dismiss, std::optional<Clock::duration> patience)
-        : dismiss(std::move(dismiss)), patience(patience) {}
+        : dismiss(std::move(dismiss)),
+          patience(patience) {}
 
     // 메인 스레드. 대화상자를 띄우기 직전
     Ticket opened(void* parent) {

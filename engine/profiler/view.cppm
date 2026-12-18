@@ -111,6 +111,8 @@ export namespace profiler::view {
         bool live,
         bool selectionChanged = false
     );
+    // 보이는 길이와 follow는 그대로, 기록의 끝으로 옮김
+    View toEnd(View v, std::span<const Summary> frames);
     double anchorAt(const Rect& area, float x);
 
     // 시간순 프레임에서 [startNs, endNs)와 겹치는 인덱스 구간 [first, last).
@@ -134,7 +136,6 @@ export namespace profiler::view {
         Rect header;
     };
 
-    // 프레임 시작 경계선
     struct Divider {
         std::uint64_t frame = 0;
         float x = 0;
@@ -183,6 +184,11 @@ export namespace profiler::view {
         const LaneDepths* lanes = nullptr
     );
     std::optional<Block> blockAt(const Timeline& t, float x, float y);
+    std::optional<std::uint64_t> frameLabelAt(
+        const Timeline& t,
+        float x,
+        float y
+    );
 
     std::string label(const Span& span);
 
@@ -418,6 +424,16 @@ profiler::view::View profiler::view::followFrames(
     return v;
 }
 
+profiler::view::View profiler::view::toEnd(
+    View v,
+    std::span<const Summary> frames
+) {
+    if (frames.empty() || v.empty())
+        return v;
+    Extent extent = extentOf(frames);
+    return placed(v, extent.endNs - v.length(), v.length(), extent);
+}
+
 double profiler::view::anchorAt(const Rect& area, float x) {
     if (area.w <= 0)
         return 0.5;
@@ -554,6 +570,17 @@ std::optional<profiler::view::Block> profiler::view::blockAt(
     for (const Block& b : t.blocks)
         if (b.rect.contains(x, y))
             return b;
+    return std::nullopt;
+}
+
+std::optional<std::uint64_t> profiler::view::frameLabelAt(
+    const Timeline& t,
+    float x,
+    float y
+) {
+    for (const Segment& s : t.segments)
+        if (s.rect.contains(x, y))
+            return s.frame;
     return std::nullopt;
 }
 

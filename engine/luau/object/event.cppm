@@ -144,7 +144,7 @@ struct luau::Event::Impl {
         bool once = false;
         lua_State* main = nullptr;
         int ref = 0;
-        environmentContext* ctx = nullptr;
+        ContextRef ctx;
         // Wait: 다른 yield로 넘어간 스레드를 재개하지 않도록 비교
         const void* frame = nullptr;
     };
@@ -223,7 +223,7 @@ struct luau::Event::Impl {
                 }
 
                 lua_State* th = lua_newthread(h.main);
-                lua_setthreaddata(th, h.ctx);
+                setContext(th, h.ctx);
 
                 lua_getref(h.main, h.ref);
                 lua_xmove(h.main, th, 1);
@@ -255,6 +255,9 @@ luau::Event::Event(TaskScheduler& scheduler)
 
 luau::Event::~Event() {
     impl->destroyed = true;
+    // Impl의 마지막 소유자는 다른 스레드일 수 있음
+    for (Impl::Handler& h : impl->handlers)
+        h.ctx = {};
 }
 
 std::size_t luau::Event::handlerCount() const {
@@ -402,7 +405,7 @@ namespace {
         hd.once = once;
         hd.main = lua_mainthread(L);
         hd.ref = lua_ref(L, 2);
-        hd.ctx = luau::internContext(L);
+        hd.ctx = luau::snapshotContext(L);
 
         track(impl);
         std::uint64_t id = impl->add(hd);
@@ -492,7 +495,7 @@ namespace {
         lua_pushthread(L);
         hd.ref = lua_ref(L, -1);
         lua_pop(L, 1);
-        hd.ctx = luau::internContext(L);
+        hd.ctx = luau::snapshotContext(L);
         hd.frame = luau::library::task_frameFunc(L);
 
         track(impl);

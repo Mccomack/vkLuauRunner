@@ -20,6 +20,10 @@ export namespace luau {
 class luau::State {
    private:
     lua_State* L = nullptr;
+    // Environment가 State보다 오래 살았는지 판별
+    std::shared_ptr<void> alive;
+
+    friend class Environment;
 
     // 닫기 전 작업, 핸들러 제거: 해제된 State 참조 방지
     // 자기 스케줄러가 있는 격리 State는 anyThread close hook만
@@ -32,19 +36,22 @@ class luau::State {
     }
 
    public:
-    struct environmentContext* __sharedEnvData = nullptr;  // optional
+    struct environmentContext* __sharedEnvData = nullptr;
 
     State() {
         L = luaL_newstate();
+        alive = std::make_shared<char>();
         luaL_openlibs(L);
 
         lua_callbacks(L)->userthread = [](lua_State* parent, lua_State* child) {
             // Environment보다 오래 사는 스레드가 해제된 포인터를 쓰지 않도록
             // 생성 시점 스냅샷: 이후 envData 변경은 기존 스레드에 미반영
             if (parent)
-                lua_setthreaddata(child, internContext(parent));
-            else
+                setContext(child, snapshotContext(parent));
+            else {
+                setContext(child, {});
                 forgetThread(child);
+            }
         };
     }
 
@@ -58,6 +65,7 @@ class luau::State {
 
     State(State&& other) noexcept
         : L(other.L),
+          alive(std::move(other.alive)),
           __sharedEnvData(other.__sharedEnvData) {
         other.L = nullptr;
         other.__sharedEnvData = nullptr;
@@ -67,11 +75,13 @@ class luau::State {
 
     State& operator=(State&& other) noexcept {
         if (this != &other) {
+            alive.reset();
             if (L)
                 shutdown(L);
             delete __sharedEnvData;
 
             L = other.L;
+            alive = std::move(other.alive);
             __sharedEnvData = other.__sharedEnvData;
             other.L = nullptr;
             other.__sharedEnvData = nullptr;
@@ -92,6 +102,7 @@ class luau::State {
     };
 
     ~State() {
+        alive.reset();
         if (L)
             shutdown(L);
         if (__sharedEnvData)
@@ -101,23 +112,39 @@ class luau::State {
 
 class luau::Environment {
    private:
-    State* host;
+    lua_State* main = nullptr;
+    std::weak_ptr<void> stateAlive;
     lua_State* thread = nullptr;
+    int threadRef = 0;
+    ContextRef context;
+
+    void release() {
+        if (thread && !stateAlive.expired()) {
+            lua_unref(main, threadRef);
+        }
+        thread = nullptr;
+        envData = nullptr;
+        context = {};
+    }
 
    public:
     struct environmentContext* envData = nullptr;
 
     Environment() = delete;
     Environment(State& _host)
-        : host(&_host),
+        : main(*_host),
+          stateAlive(_host.alive),
           thread(lua_newthread(*_host)) {
+        threadRef = lua_ref(main, -1);
+        lua_pop(main, 1);
+
         environmentContext init;
         if (_host.__sharedEnvData)
             init.capabilities = _host.__sharedEnvData->capabilities;
 
-        // Environment보다 오래 사는 스레드, 예약 작업이 쓰므로 State 소유
-        envData = newContext(*_host, init);
-        lua_setthreaddata(thread, envData);
+        context = newContext(init);
+        envData = context.get();
+        setContext(thread, context);
     };
     Environment(State& _host, Capability capabilities)
         : Environment(_host) {
@@ -126,22 +153,23 @@ class luau::Environment {
 
     Environment(const Environment&) = delete;
     Environment(Environment&& other) noexcept
-        : host(other.host),
-          thread(other.thread),
-          envData(other.envData) {
-        other.thread = nullptr;
-        other.envData = nullptr;
-    };
+        : main(other.main),
+          stateAlive(std::move(other.stateAlive)),
+          thread(std::exchange(other.thread, nullptr)),
+          threadRef(other.threadRef),
+          context(std::move(other.context)),
+          envData(std::exchange(other.envData, nullptr)) {};
 
     Environment& operator=(const Environment&) = delete;
     Environment& operator=(Environment&& other) noexcept {
         if (this != &other) {
-            host = other.host;
-            thread = other.thread;
-            envData = other.envData;
-
-            other.thread = nullptr;
-            other.envData = nullptr;
+            release();
+            main = other.main;
+            stateAlive = std::move(other.stateAlive);
+            thread = std::exchange(other.thread, nullptr);
+            threadRef = other.threadRef;
+            context = std::move(other.context);
+            envData = std::exchange(other.envData, nullptr);
         }
 
         return *this;
@@ -158,7 +186,7 @@ class luau::Environment {
         return luau::registerFunction(thread, name, func, required);
     };
 
-    ~Environment() = default;
+    ~Environment() { release(); }
 };
 
 void luau::sandbox(const State& l) {

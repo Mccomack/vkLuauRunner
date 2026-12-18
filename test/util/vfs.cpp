@@ -457,3 +457,62 @@ TEST(VFSBackend, SharedBackendIsThreadSafe) {
 
     EXPECT_EQ(wrong.load(), 0);
 }
+
+TEST(VFS, RecognizesWindowsReservedNames) {
+    for (const char* name :
+         {"CON", "nul", "Aux.txt", "prn .luau", "COM1", "lpt9.tar.gz", "CONIN$"})
+        EXPECT_TRUE(isWindowsReservedName(name)) << name;
+    for (const char* name :
+         {"console", "null.luau", "COM", "COM0", "COM10", "lpt", "a.nul", ""})
+        EXPECT_FALSE(isWindowsReservedName(name)) << name;
+}
+
+TEST(VFS, HiddenSubpathIsNotFoundInAnyCase) {
+    Tree t;
+    fs::create_directories(t.root() / "apps" / "x" / "data");
+    Tree::write(t.root() / "apps" / "x" / "data" / "evil.luau", "return 1");
+    VFS vfs(t.root(), {"apps"});
+
+    for (std::string_view p :
+         {"/apps/x/data/evil.luau", "/APPS/x/data/evil.luau", "apps",
+          "a/../apps/x/data/evil.luau"}) {
+        EXPECT_FALSE(vfs.isFile(p)) << p;
+        EXPECT_FALSE(vfs.readFile(p)) << p;
+        EXPECT_FALSE(vfs.resolve(p)) << p;
+    }
+    EXPECT_EQ(vfs.readFile("/top.txt"), "top");
+    EXPECT_TRUE(vfs.isDirectory("/a"));
+}
+
+#ifndef _WIN32
+TEST(VFS, LinkIntoHiddenSubpathIsNotFound) {
+    Tree t;
+    fs::create_directories(t.root() / "apps");
+    Tree::write(t.root() / "apps" / "f.luau", "x");
+    fs::create_directory_symlink(t.root() / "apps", t.root() / "alias");
+    VFS vfs(t.root(), {"apps"});
+    EXPECT_FALSE(vfs.isFile("/alias/f.luau"));
+    EXPECT_FALSE(vfs.readFile("/alias/f.luau"));
+}
+
+TEST(VFS, AbsoluteLinkThroughAnAliasOfTheRootIsRead) {
+    Tree t;
+    Tree::write(t.root() / "real.luau", "real");
+    // 루트를 다른 경로로 가리키는 링크: /tmp -> /private/tmp와 같은 상황
+    fs::create_directory_symlink(t.root(), t.base / "alias");
+    fs::create_symlink(t.base / "alias" / "real.luau", t.root() / "main.luau");
+    VFS vfs(t.base / "alias");
+    EXPECT_EQ(vfs.readFile("/main.luau"), "real");
+}
+#endif
+
+TEST(VFS, ReadsFilesLargerThanTheFsLimit) {
+    Tree t;
+    fs::path big = t.root() / "big.bin";
+    Tree::write(big, "");
+    fs::resize_file(big, (std::uintmax_t{64} << 20) + 1);
+    VFS vfs(t.root());
+    auto data = vfs.readFile("/big.bin");
+    ASSERT_TRUE(data);
+    EXPECT_EQ(data->size(), (std::size_t{64} << 20) + 1);
+}

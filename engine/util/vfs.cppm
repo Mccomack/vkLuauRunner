@@ -1,8 +1,9 @@
-module;
-
 export module vfs;
+import fsio;
 
 import std;
+
+export using fsio::isWindowsReservedName;
 
 // 정규화된 경로만 받음. 스레드 안전해야 함 (복사본끼리 백엔드 공유)
 export class VFSBackend {
@@ -23,6 +24,7 @@ export class VFSBackend {
 export class DirBackend final : public VFSBackend {
    private:
     std::filesystem::path root;
+    std::vector<std::string> hidden;
 
     std::filesystem::path toReal(const std::string& virt) const;
 
@@ -32,7 +34,11 @@ export class DirBackend final : public VFSBackend {
 
    public:
     // 루트가 폴더가 아니면 std::runtime_error
-    explicit DirBackend(const std::filesystem::path& rootDir);
+    // hidden: 없는 것처럼 다룰 루트 기준 하위 경로 (fsio::Place::hidden)
+    explicit DirBackend(
+        const std::filesystem::path& rootDir,
+        std::vector<std::string> hidden = {}
+    );
 
     const std::filesystem::path& rootPath() const { return root; }
 
@@ -56,7 +62,10 @@ export class VFS {
 
    public:
     // 폴더 없으면 std::runtime_error
-    explicit VFS(const std::filesystem::path& rootDir);
+    explicit VFS(
+        const std::filesystem::path& rootDir,
+        std::vector<std::string> hidden = {}
+    );
 
     // nullptr이면 std::invalid_argument
     explicit VFS(std::shared_ptr<const VFSBackend> backend);
@@ -80,7 +89,19 @@ export class VFS {
     std::optional<std::string> readFile(std::string_view path) const;
 };
 
-DirBackend::DirBackend(const std::filesystem::path& rootDir) {
+namespace {
+#ifdef _WIN32
+    constexpr bool kRejectReservedNames = true;
+#else
+    constexpr bool kRejectReservedNames = false;
+#endif
+}
+
+DirBackend::DirBackend(
+    const std::filesystem::path& rootDir,
+    std::vector<std::string> hidden
+)
+    : hidden(std::move(hidden)) {
     std::error_code ec;
     root = std::filesystem::canonical(rootDir, ec);
 
@@ -114,10 +135,10 @@ bool DirBackend::contained(const std::filesystem::path& real) const {
         return false;
 
     std::filesystem::path rel = canon.lexically_relative(root);
-    if (rel.empty())
+    if (rel.empty() || *rel.begin() == "..")
         return false;
 
-    return *rel.begin() != "..";
+    return !fsio::hides(hidden, rel);
 }
 
 std::optional<std::filesystem::path> DirBackend::locate(
@@ -152,22 +173,25 @@ bool DirBackend::isDirectory(const std::string& virt) const {
 }
 
 std::optional<std::string> DirBackend::readFile(const std::string& virt) const {
-    auto real = locate(virt);
-    std::error_code ec;
-    if (!real || !std::filesystem::is_regular_file(*real, ec))
+    if (!locate(virt))
         return std::nullopt;
 
-    std::ifstream file(*real, std::ios::binary);
-    if (!file.is_open())
+    std::vector<std::string> parts;
+    for (auto part : std::views::split(std::string_view(virt), '/'))
+        if (!part.empty())
+            parts.emplace_back(part.begin(), part.end());
+    // 이미지, 아이콘 등도 읽으므로 크기 제한 없음
+    auto data = fsio::read(
+        fsio::Place{root, std::move(parts), true, false, virt, hidden},
+        fsio::kNoLimit
+    );
+    if (!data)
         return std::nullopt;
-
-    std::ostringstream ss;
-    ss << file.rdbuf();
-    return ss.str();
+    return std::move(*data);
 }
 
-VFS::VFS(const std::filesystem::path& rootDir)
-    : backend(std::make_shared<DirBackend>(rootDir)) {}
+VFS::VFS(const std::filesystem::path& rootDir, std::vector<std::string> hidden)
+    : backend(std::make_shared<DirBackend>(rootDir, std::move(hidden))) {}
 
 VFS::VFS(std::shared_ptr<const VFSBackend> b) : backend(std::move(b)) {
     if (!backend)
@@ -204,6 +228,9 @@ std::optional<std::vector<std::string>> VFS::normalize(
         // 드라이브 문자, NTFS 스트림, NUL 거부
         if (comp.find(':') != std::string_view::npos ||
             comp.find('\0') != std::string_view::npos)
+            return std::nullopt;
+
+        if (kRejectReservedNames && isWindowsReservedName(comp))
             return std::nullopt;
 
         parts.emplace_back(comp);

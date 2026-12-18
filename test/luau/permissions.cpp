@@ -56,11 +56,19 @@ namespace {
         {"instance", Capability::eInstance},
         {"engine", Capability::eEngine},
         {"require", Capability::eRequire},
+        {"net", Capability::eNet},
+        {"listen", Capability::eListen},
+        {"storage", Capability::eStorage},
+        {"fs-read", Capability::eFsRead},
+        {"fs-write", Capability::eFsWrite},
+        {"audio", Capability::eAudio},
     };
 
     bool outsideDefault(Capability c) {
         return c == Capability::eProcess || c == Capability::eEnv ||
-               c == Capability::eShortcut;
+               c == Capability::eShortcut || c == Capability::eNet ||
+               c == Capability::eListen || c == Capability::eFsRead ||
+               c == Capability::eFsWrite;
     }
 
     struct Fixture {

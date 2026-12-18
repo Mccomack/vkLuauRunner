@@ -1,8 +1,6 @@
 #define EXIT_SUCCESS 0
 #define EXIT_FAILURE 1
 
-// #include <GLFW/glfw3.h>
-
 import std;
 import osinfo;
 import projinfo;
@@ -42,16 +40,17 @@ int main(int argc, char** argv) {
 
     try {
         content::init(argc, argv);
-        Logger::Logf("content folder path: {}", content::root().generic_string());
+        Logger::Logf(
+            "content folder path: {}", content::root().generic_string()
+        );
 
         const content::Manifest manifest =
             content::loadManifest(VFS(content::root()));
         if (!manifest.name.empty())
             Logger::Logf("content: {} {}", manifest.name, manifest.version);
 
-        // 직접 그리는 메뉴를 macOS에서 시험할 때: VKLR_DRAWN_MENU=1
         std::unique_ptr<menu::Backend> menuBackend;
-        if (std::getenv("VKLR_DRAWN_MENU"))
+        if (std::getenv("VKLR_DRAWN_MENU"))  // 1로 하면 직접 메뉴 그림
             menuBackend = std::make_unique<menu::DrawnBackend>(true);
         else
             menuBackend = std::make_unique<CocoaMenuBackend>();

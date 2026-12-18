@@ -104,7 +104,8 @@ export class Win32NotifyBackend : public notify::Backend {
         data.uCallbackMessage = kCallbackMessage;
         data.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
         if (!data.hIcon)
-            data.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+            // IDI_*는 UNICODE 미정의 시 char* 매크로
+            data.hIcon = LoadIconW(nullptr, reinterpret_cast<LPCWSTR>(IDI_APPLICATION));
         copyInto(data.szTip, std::wstring(L"vkLuauRunner"));
 
         if (!Shell_NotifyIconW(NIM_ADD, &data))

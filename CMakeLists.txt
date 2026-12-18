@@ -74,8 +74,10 @@ endif()
 # set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 # set(GLFW_VULKAN_STATIC OFF CACHE BOOL "" FORCE)
 
-set(SDL_SHARED OFF CACHE BOOL "" FORCE)   # static 빌드
-set(SDL_STATIC ON  CACHE BOOL "" FORCE)
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+
+set(SDL_SHARED ON  CACHE BOOL "" FORCE)
+set(SDL_STATIC OFF CACHE BOOL "" FORCE)
 set(SDL_TEST   OFF CACHE BOOL "" FORCE)   # 테스트 제외
 set(SDL_TESTS  OFF CACHE BOOL "" FORCE)
 
@@ -83,12 +85,24 @@ set(LUAU_BUILD_CLI OFF CACHE BOOL "" FORCE)
 set(LUAU_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LUAU_BUILD_WEB OFF CACHE BOOL "" FORCE)
 
+set(LIBTYPE SHARED CACHE STRING "" FORCE)
+set(ALSOFT_UTILS OFF CACHE BOOL "" FORCE)
+set(ALSOFT_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(ALSOFT_TESTS OFF CACHE BOOL "" FORCE)
+set(ALSOFT_INSTALL OFF CACHE BOOL "" FORCE)
+set(ALSOFT_ENABLE_MODULES OFF CACHE BOOL "" FORCE)
+
 # 라이브러리
 # add_subdirectory(external/glfw)
 add_subdirectory(external/SDL)
 add_subdirectory(external/luau)
+add_subdirectory(external/openal-soft)
 
-foreach(t SDL3-static SDL3_test)
+if(TARGET alsoft.common)
+    target_compile_options(alsoft.common PRIVATE -include cstdlib)
+endif()
+
+foreach(t SDL3-shared SDL3_test OpenAL)
     if(TARGET ${t})
         set_target_properties(${t} PROPERTIES
             CXX_SCAN_FOR_MODULES OFF
@@ -109,6 +123,7 @@ foreach(t ${LUAU_TARGETS})
             CXX_STANDARD_REQUIRED ON
             CXX_SCAN_FOR_MODULES OFF
             CXX_MODULE_STD OFF
+            POSITION_INDEPENDENT_CODE ON
         )
 
         target_compile_options(${t} PRIVATE
@@ -117,8 +132,39 @@ foreach(t ${LUAU_TARGETS})
     endif()
 endforeach()
 
+add_library(luau SHARED cmake/luauShared.cpp)
+target_link_libraries(luau PRIVATE
+    "$<LINK_LIBRARY:WHOLE_ARCHIVE,Luau.VM,Luau.Compiler,Luau.CodeGen>"
+)
+foreach(t Luau.VM Luau.Compiler Luau.CodeGen Luau.Ast Luau.Common)
+    target_include_directories(luau PUBLIC
+        $<TARGET_PROPERTY:${t},INTERFACE_INCLUDE_DIRECTORIES>
+    )
+    target_compile_definitions(luau PUBLIC
+        $<TARGET_PROPERTY:${t},INTERFACE_COMPILE_DEFINITIONS>
+    )
+endforeach()
+set_target_properties(luau PROPERTIES
+    CXX_SCAN_FOR_MODULES OFF
+    CXX_MODULE_STD OFF
+    WINDOWS_EXPORT_ALL_SYMBOLS ON
+)
+
+if(EXISTS "${PROJECT_SOURCE_DIR}/external/libhv/CMakeLists.txt")
+    include(cmake/libhv.cmake)
+endif()
+
 # 메인
 add_subdirectory(engine)
+
+if(TARGET hv)
+    target_link_libraries(engine PUBLIC hv OpenSSL::SSL OpenSSL::Crypto)
+    target_compile_definitions(engine PRIVATE VK_HAS_LIBHV)
+    target_include_directories(engine PRIVATE
+        external/libhv/include/hv
+        external/libhv/http
+    )
+endif()
 
 option(BUILD_BUNDLE "Build macOS .app bundle" OFF)
 add_subdirectory(platform)
@@ -127,4 +173,7 @@ option(BUILD_TEST "Build test" ON)
 if(BUILD_TEST)
     enable_testing()
     add_subdirectory(test)
+    if(TARGET hv AND TARGET program_test)
+        target_compile_definitions(program_test PRIVATE VK_HAS_LIBHV)
+    endif()
 endif()

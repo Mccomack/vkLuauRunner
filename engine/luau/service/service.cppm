@@ -17,6 +17,8 @@ export import :service.dialog;
 export import :service.luauDialog;
 export import :service.tray;
 export import :service.luauTray;
+export import :service.audio;
+export import :service.luauAudio;
 import :common;
 
 import std;
@@ -37,5 +39,6 @@ export namespace luau::service {
         {"Log", Capability::eNone},
         {"Dialog", Capability::eDialog},
         {"Tray", Capability::eTray},
+        {"Audio", Capability::eAudio},
     };
 }

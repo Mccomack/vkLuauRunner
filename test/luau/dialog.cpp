@@ -109,7 +109,7 @@ TEST(DialogService, OpenFileYieldsAndReturnsPaths) {
     Fixture f;
     std::string out = f.run(R"(
         print("before")
-        local paths = D:ShowOpenFile(Window, {
+        local paths = D:ShowOpenFileAsync(Window, {
             Title = "Open image",
             AllowMultiple = true,
             DefaultPath = "/home",
@@ -138,7 +138,7 @@ TEST(DialogService, OpenFileYieldsAndReturnsPaths) {
 
 TEST(DialogService, DefaultsWithoutOptionsOrParent) {
     Fixture f;
-    f.run("local p = D:ShowOpenFile(nil) print('open', typeof(p), #p, p[1])");
+    f.run("local p = D:ShowOpenFileAsync(nil) print('open', typeof(p), #p, p[1])");
     ASSERT_EQ(f.dialogs.files.size(), 1u);
     const FileDialogRequest& r = f.dialogs.files[0];
     EXPECT_EQ(r.parent, nullptr);
@@ -149,7 +149,7 @@ TEST(DialogService, DefaultsWithoutOptionsOrParent) {
     f.dialogs.fileDone[0](Paths{"/one"});
     EXPECT_THAT(Fixture::pump(), HasSubstr("open\ttable\t1\t/one"));
 
-    f.run("print('msg', D:ShowMessage())");
+    f.run("print('msg', D:ShowMessageAsync())");
     ASSERT_EQ(f.dialogs.messages.size(), 1u);
     const MessageDialogRequest& m = f.dialogs.messages[0];
     EXPECT_EQ(m.parent, nullptr);
@@ -164,10 +164,10 @@ TEST(DialogService, DefaultsWithoutOptionsOrParent) {
 TEST(DialogService, CanceledFileDialogsReturnNil) {
     Fixture f;
     f.run(R"(
-        print("open", D:ShowOpenFile(nil, { AllowMultiple = true }))
+        print("open", D:ShowOpenFileAsync(nil, { AllowMultiple = true }))
     )");
-    f.run("print('save', D:ShowSaveFile(nil, {}))");
-    f.run("print('folder', D:ShowFolder(nil))");
+    f.run("print('save', D:ShowSaveFileAsync(nil, {}))");
+    f.run("print('folder', D:ShowFolderAsync(nil))");
     ASSERT_EQ(f.dialogs.fileDone.size(), 3u);
     f.dialogs.fileDone[0](std::nullopt);
     f.dialogs.fileDone[1](std::nullopt);
@@ -181,10 +181,10 @@ TEST(DialogService, CanceledFileDialogsReturnNil) {
 TEST(DialogService, SaveAndFolderReturnOnePath) {
     Fixture f;
     f.run(R"(
-        local p = D:ShowSaveFile(Window, { Title = "Save", DefaultPath = "untitled.txt", Filters = { { Name = "Text", Pattern = "txt" } } })
+        local p = D:ShowSaveFileAsync(Window, { Title = "Save", DefaultPath = "untitled.txt", Filters = { { Name = "Text", Pattern = "txt" } } })
         print("save", typeof(p), p)
     )");
-    f.run("local p = D:ShowFolder(nil, { Title = 'Pick' }) print('folder', typeof(p), p)");
+    f.run("local p = D:ShowFolderAsync(nil, { Title = 'Pick' }) print('folder', typeof(p), p)");
     ASSERT_EQ(f.dialogs.files.size(), 2u);
     EXPECT_EQ(f.dialogs.files[0].mode, FileDialogMode::Save);
     EXPECT_EQ(f.dialogs.files[0].defaultPath, "untitled.txt");
@@ -203,7 +203,7 @@ TEST(DialogService, SaveAndFolderReturnOnePath) {
 TEST(DialogService, MessageReturnsButtonIndexAndLabel) {
     Fixture f;
     f.run(R"(
-        local i, label = D:ShowMessage(Window, {
+        local i, label = D:ShowMessageAsync(Window, {
             Title = "Quit",
             Message = "Really?",
             Kind = Enum.MessageKind.Error,
@@ -227,8 +227,8 @@ TEST(DialogService, MessageReturnsButtonIndexAndLabel) {
 
 TEST(DialogService, MessageClosedWithoutButtonReturnsZero) {
     Fixture f;
-    f.run("print('result', D:ShowMessage(nil, { Kind = Enum.MessageKind.Warning }))");
-    f.run("print('second', D:ShowMessage(nil, { Buttons = { 'A' } }))");
+    f.run("print('result', D:ShowMessageAsync(nil, { Kind = Enum.MessageKind.Warning }))");
+    f.run("print('second', D:ShowMessageAsync(nil, { Buttons = { 'A' } }))");
     ASSERT_EQ(f.dialogs.messageDone.size(), 2u);
     EXPECT_EQ(f.dialogs.messages[0].kind, MessageDialogKind::Warning);
     f.dialogs.messageDone[0](-1);
@@ -241,12 +241,12 @@ TEST(DialogService, MessageClosedWithoutButtonReturnsZero) {
 TEST(DialogService, CallbackDoesNotYield) {
     Fixture f;
     std::string out = f.run(R"(
-        D:ShowOpenFile(Window, { AllowMultiple = true }, function(paths)
+        D:ShowOpenFileAsync(Window, { AllowMultiple = true }, function(paths)
             print("cb open", #paths, paths[2])
         end)
-        D:ShowFolder(nil, function(path) print("cb folder", path) end)
-        D:ShowSaveFile(nil, nil, function(path) print("cb save", path) end)
-        D:ShowMessage(nil, { Buttons = { "A", "B" } }, function(i, label)
+        D:ShowFolderAsync(nil, function(path) print("cb folder", path) end)
+        D:ShowSaveFileAsync(nil, nil, function(path) print("cb save", path) end)
+        D:ShowMessageAsync(nil, { Buttons = { "A", "B" } }, function(i, label)
             print("cb message", i, label, engine:GetService("Dialog") == D)
         end)
         print("after")
@@ -273,12 +273,12 @@ TEST(DialogService, CannotYieldWithoutCallbackIsAnError) {
     Fixture f;
     std::string out = f.run(R"(
         print(pcall(table.sort, { 2, 1 }, function(a, b)
-            D:ShowFolder(nil)
+            D:ShowFolderAsync(nil)
             return a < b
         end))
     )");
     EXPECT_THAT(out, HasSubstr("false"));
-    EXPECT_THAT(out, HasSubstr("Dialog:ShowFolder: cannot yield from here; pass a callback"));
+    EXPECT_THAT(out, HasSubstr("Dialog:ShowFolderAsync: cannot yield from here; pass a callback"));
     EXPECT_TRUE(f.dialogs.files.empty());
 
     f.run(R"(
@@ -286,7 +286,7 @@ TEST(DialogService, CannotYieldWithoutCallbackIsAnError) {
         table.sort({ 2, 1 }, function(a, b)
             if not shown then
                 shown = true
-                D:ShowMessage(nil, nil, function(i) print("cb", i) end)
+                D:ShowMessageAsync(nil, nil, function(i) print("cb", i) end)
             end
             return a < b
         end)
@@ -299,9 +299,9 @@ TEST(DialogService, CannotYieldWithoutCallbackIsAnError) {
 TEST(DialogService, ClosedParentFinishesWithoutShowing) {
     Fixture f;
     f.window.requestClose(true);
-    f.run("print('open', D:ShowOpenFile(Window))");
-    f.run("print('msg', D:ShowMessage(Window, { Buttons = { 'A' } }))");
-    f.run("D:ShowFolder(Window, function(p) print('cb', p) end)");
+    f.run("print('open', D:ShowOpenFileAsync(Window))");
+    f.run("print('msg', D:ShowMessageAsync(Window, { Buttons = { 'A' } }))");
+    f.run("D:ShowFolderAsync(Window, function(p) print('cb', p) end)");
     EXPECT_TRUE(f.dialogs.files.empty());
     EXPECT_TRUE(f.dialogs.messages.empty());
     std::string out = Fixture::pump();
@@ -312,10 +312,10 @@ TEST(DialogService, ClosedParentFinishesWithoutShowing) {
 
 TEST(DialogService, ParentClosingCancelsPendingAndDropsLateResult) {
     Fixture f;
-    f.run("print('open', D:ShowOpenFile(Window))");
-    f.run("print('msg', D:ShowMessage(Window))");
-    f.run("D:ShowSaveFile(Window, function(p) print('cb', p) end)");
-    f.run("print('free', D:ShowFolder(nil))");
+    f.run("print('open', D:ShowOpenFileAsync(Window))");
+    f.run("print('msg', D:ShowMessageAsync(Window))");
+    f.run("D:ShowSaveFileAsync(Window, function(p) print('cb', p) end)");
+    f.run("print('free', D:ShowFolderAsync(nil))");
     ASSERT_EQ(f.dialogs.fileDone.size(), 3u);
 
     f.window.requestClose(true);
@@ -339,12 +339,12 @@ TEST(DialogService, ImmediateDoneIsDeliveredAfterTheCallReturns) {
     Fixture f;
     f.dialogs.immediate = true;
 
-    std::string out = f.run("print('folder', D:ShowFolder(nil))");
+    std::string out = f.run("print('folder', D:ShowFolderAsync(nil))");
     EXPECT_THAT(out, Not(HasSubstr("folder")));
     EXPECT_THAT(Fixture::pump(), HasSubstr("folder\t/now"));
 
     out = f.run(R"(
-        D:ShowMessage(nil, function(i, label) print("callback", i, label) end)
+        D:ShowMessageAsync(nil, function(i, label) print("callback", i, label) end)
         print("returned")
     )");
     EXPECT_THAT(out, HasSubstr("returned"));
@@ -354,7 +354,7 @@ TEST(DialogService, ImmediateDoneIsDeliveredAfterTheCallReturns) {
 
 TEST(DialogService, DoneFromAnotherThreadIsDeliveredOnDrain) {
     Fixture f;
-    f.run("print('folder', D:ShowFolder(nil))");
+    f.run("print('folder', D:ShowFolderAsync(nil))");
     ASSERT_EQ(f.dialogs.fileDone.size(), 1u);
     std::thread([&] { f.dialogs.fileDone[0](Paths{"/dir"}); }).join();
     EXPECT_THAT(Fixture::pump(), HasSubstr("folder\t/dir"));
@@ -362,7 +362,7 @@ TEST(DialogService, DoneFromAnotherThreadIsDeliveredOnDrain) {
 
 TEST(DialogService, SecondDoneIsIgnored) {
     Fixture f;
-    f.run("print('open', D:ShowOpenFile(nil))");
+    f.run("print('open', D:ShowOpenFileAsync(nil))");
     f.dialogs.fileDone[0](std::nullopt);
     f.dialogs.fileDone[0](Paths{"/x"});
     std::string out = Fixture::pump();
@@ -372,8 +372,8 @@ TEST(DialogService, SecondDoneIsIgnored) {
 
 TEST(DialogService, RequestsAreIndependent) {
     Fixture f;
-    f.run("print('first', D:ShowMessage(nil, { Buttons = { 'A' } }))");
-    f.run("print('second', D:ShowMessage(nil, { Buttons = { 'B' } }))");
+    f.run("print('first', D:ShowMessageAsync(nil, { Buttons = { 'A' } }))");
+    f.run("print('second', D:ShowMessageAsync(nil, { Buttons = { 'B' } }))");
     ASSERT_EQ(f.dialogs.messageDone.size(), 2u);
     f.dialogs.messageDone[1](0);
     std::string out = Fixture::pump();
@@ -387,12 +387,12 @@ TEST(DialogService, CanceledOrRedirectedThreadIsNotResumed) {
     Fixture f;
     std::string out = f.run(R"(
         waiting = task.spawn(function()
-            print("got", D:ShowFolder(nil))
+            print("got", D:ShowFolderAsync(nil))
         end)
         task.cancel(waiting)
 
         co = coroutine.create(function()
-            print("early", D:ShowFolder(nil))
+            print("early", D:ShowFolderAsync(nil))
             coroutine.yield()
             print("second")
         end)
@@ -414,7 +414,7 @@ TEST(DialogService, CancelingWaitingThreadReleasesItBeforeTheBackendAnswers) {
     f.run(R"(
         weak = setmetatable({}, {__mode = "k"})
         local function start()
-            local th = task.spawn(function() D:ShowFolder(nil) end)
+            local th = task.spawn(function() D:ShowFolderAsync(nil) end)
             weak[th] = true
             task.cancel(th)
         end
@@ -430,67 +430,67 @@ TEST(DialogService, CancelingWaitingThreadReleasesItBeforeTheBackendAnswers) {
 
 TEST(DialogService, InvalidArgumentsFail) {
     Fixture f;
-    EXPECT_THAT(f.error("D:ShowFolder(5)"), HasSubstr("Window expected"));
-    EXPECT_THAT(f.error("D:ShowFolder(nil, 'x')"), HasSubstr("table expected"));
-    EXPECT_THAT(f.error("D:ShowFolder(nil, {}, 1)"), HasSubstr("function expected"));
-    EXPECT_THAT(f.error("D:ShowFolder(nil, {}, nil, 1)"), HasSubstr("at most 3 arguments"));
-    EXPECT_THAT(f.error("D.ShowFolder(nil)"), HasSubstr("invalid argument #1"));
-    EXPECT_THAT(f.error("D:ShowFolder(nil, { 1 })"), HasSubstr("option names must be strings"));
-    EXPECT_THAT(f.error("D:ShowFolder(nil, { Mode = 1 })"), HasSubstr("'Mode' is not a valid option of ShowFolder"));
-    EXPECT_THAT(f.error("D:ShowSaveFile(nil, { AllowMultiple = true })"), HasSubstr("'AllowMultiple' is not a valid option of ShowSaveFile"));
-    EXPECT_THAT(f.error("D:ShowOpenFile(nil, { Message = 'x' })"), HasSubstr("'Message' is not a valid option of ShowOpenFile"));
-    EXPECT_THAT(f.error("D:ShowMessage(nil, { Filters = {} })"), HasSubstr("'Filters' is not a valid option of ShowMessage"));
-    EXPECT_THAT(f.error("D:ShowOpenFile(nil, { Title = 1 })"), HasSubstr("Title must be a string"));
-    EXPECT_THAT(f.error("D:ShowOpenFile(nil, { DefaultPath = false })"), HasSubstr("DefaultPath must be a string"));
-    EXPECT_THAT(f.error("D:ShowOpenFile(nil, { AllowMultiple = 1 })"), HasSubstr("AllowMultiple must be a boolean"));
-    EXPECT_THAT(f.error("D:ShowOpenFile(nil, { Filters = 5 })"), HasSubstr("Filters must be a table"));
-    EXPECT_THAT(f.error("D:ShowOpenFile(nil, { Filters = { 'png' } })"), HasSubstr("Filters[1] must be a table"));
-    EXPECT_THAT(f.error("D:ShowOpenFile(nil, { Filters = { { Name = 'x' } } })"), HasSubstr("Filters[1].Pattern must be a string"));
-    EXPECT_THAT(f.error("D:ShowOpenFile(nil, { Filters = { { Pattern = '*' } } })"), HasSubstr("Filters[1].Name must be a string"));
-    EXPECT_THAT(f.error("D:ShowOpenFile(nil, { Filters = { { Name = 'x', Pattern = '*.png' } } })"), HasSubstr("extensions joined by ';'"));
-    EXPECT_THAT(f.error("D:ShowOpenFile(nil, { Filters = { { Name = 'x', Pattern = 'png;;jpg' } } })"), HasSubstr("extensions"));
-    EXPECT_THAT(f.error("D:ShowOpenFile(nil, { Filters = { { Name = 'x', Pattern = '' } } })"), HasSubstr("extensions"));
+    EXPECT_THAT(f.error("D:ShowFolderAsync(5)"), HasSubstr("Window expected"));
+    EXPECT_THAT(f.error("D:ShowFolderAsync(nil, 'x')"), HasSubstr("table expected"));
+    EXPECT_THAT(f.error("D:ShowFolderAsync(nil, {}, 1)"), HasSubstr("function expected"));
+    EXPECT_THAT(f.error("D:ShowFolderAsync(nil, {}, nil, 1)"), HasSubstr("at most 3 arguments"));
+    EXPECT_THAT(f.error("D.ShowFolderAsync(nil)"), HasSubstr("invalid argument #1"));
+    EXPECT_THAT(f.error("D:ShowFolderAsync(nil, { 1 })"), HasSubstr("option names must be strings"));
+    EXPECT_THAT(f.error("D:ShowFolderAsync(nil, { Mode = 1 })"), HasSubstr("'Mode' is not a valid option of ShowFolderAsync"));
+    EXPECT_THAT(f.error("D:ShowSaveFileAsync(nil, { AllowMultiple = true })"), HasSubstr("'AllowMultiple' is not a valid option of ShowSaveFileAsync"));
+    EXPECT_THAT(f.error("D:ShowOpenFileAsync(nil, { Message = 'x' })"), HasSubstr("'Message' is not a valid option of ShowOpenFileAsync"));
+    EXPECT_THAT(f.error("D:ShowMessageAsync(nil, { Filters = {} })"), HasSubstr("'Filters' is not a valid option of ShowMessageAsync"));
+    EXPECT_THAT(f.error("D:ShowOpenFileAsync(nil, { Title = 1 })"), HasSubstr("Title must be a string"));
+    EXPECT_THAT(f.error("D:ShowOpenFileAsync(nil, { DefaultPath = false })"), HasSubstr("DefaultPath must be a string"));
+    EXPECT_THAT(f.error("D:ShowOpenFileAsync(nil, { AllowMultiple = 1 })"), HasSubstr("AllowMultiple must be a boolean"));
+    EXPECT_THAT(f.error("D:ShowOpenFileAsync(nil, { Filters = 5 })"), HasSubstr("Filters must be a table"));
+    EXPECT_THAT(f.error("D:ShowOpenFileAsync(nil, { Filters = { 'png' } })"), HasSubstr("Filters[1] must be a table"));
+    EXPECT_THAT(f.error("D:ShowOpenFileAsync(nil, { Filters = { { Name = 'x' } } })"), HasSubstr("Filters[1].Pattern must be a string"));
+    EXPECT_THAT(f.error("D:ShowOpenFileAsync(nil, { Filters = { { Pattern = '*' } } })"), HasSubstr("Filters[1].Name must be a string"));
+    EXPECT_THAT(f.error("D:ShowOpenFileAsync(nil, { Filters = { { Name = 'x', Pattern = '*.png' } } })"), HasSubstr("extensions joined by ';'"));
+    EXPECT_THAT(f.error("D:ShowOpenFileAsync(nil, { Filters = { { Name = 'x', Pattern = 'png;;jpg' } } })"), HasSubstr("extensions"));
+    EXPECT_THAT(f.error("D:ShowOpenFileAsync(nil, { Filters = { { Name = 'x', Pattern = '' } } })"), HasSubstr("extensions"));
     EXPECT_THAT(
-        f.error("local t = {} for i = 1, 33 do t[i] = { Name = 'n', Pattern = '*' } end D:ShowOpenFile(nil, { Filters = t })"),
+        f.error("local t = {} for i = 1, 33 do t[i] = { Name = 'n', Pattern = '*' } end D:ShowOpenFileAsync(nil, { Filters = t })"),
         HasSubstr("Filters can have at most 32 entries")
     );
-    EXPECT_THAT(f.error("D:ShowMessage(nil, { Message = {} })"), HasSubstr("Message must be a string"));
-    EXPECT_THAT(f.error("D:ShowMessage(nil, { Kind = 'Error' })"), HasSubstr("Kind: Enum.MessageKind expected, got string"));
+    EXPECT_THAT(f.error("D:ShowMessageAsync(nil, { Message = {} })"), HasSubstr("Message must be a string"));
+    EXPECT_THAT(f.error("D:ShowMessageAsync(nil, { Kind = 'Error' })"), HasSubstr("Kind: Enum.MessageKind expected, got string"));
     EXPECT_THAT(
-        f.error("D:ShowMessage(nil, { Kind = Enum.WindowMode.Windowed })"),
+        f.error("D:ShowMessageAsync(nil, { Kind = Enum.WindowMode.Windowed })"),
         HasSubstr("Kind: Enum.MessageKind expected, got Enum.WindowMode.Windowed")
     );
-    EXPECT_THAT(f.error("D:ShowMessage(nil, { Buttons = 'OK' })"), HasSubstr("Buttons must be a table"));
-    EXPECT_THAT(f.error("D:ShowMessage(nil, { Buttons = {} })"), HasSubstr("Buttons must have 1 to 16 entries"));
+    EXPECT_THAT(f.error("D:ShowMessageAsync(nil, { Buttons = 'OK' })"), HasSubstr("Buttons must be a table"));
+    EXPECT_THAT(f.error("D:ShowMessageAsync(nil, { Buttons = {} })"), HasSubstr("Buttons must have 1 to 16 entries"));
     EXPECT_THAT(
-        f.error("local t = {} for i = 1, 17 do t[i] = 'b' end D:ShowMessage(nil, { Buttons = t })"),
+        f.error("local t = {} for i = 1, 17 do t[i] = 'b' end D:ShowMessageAsync(nil, { Buttons = t })"),
         HasSubstr("Buttons must have 1 to 16 entries")
     );
-    EXPECT_THAT(f.error("D:ShowMessage(nil, { Buttons = { 'a', 1 } })"), HasSubstr("Buttons[2] must be a string"));
-    EXPECT_THAT(f.error("D:ShowMessage(nil, { DefaultButton = 0 })"), HasSubstr("DefaultButton must be an integer from 1 to 16"));
-    EXPECT_THAT(f.error("D:ShowMessage(nil, { DefaultButton = 1.5 })"), HasSubstr("DefaultButton must be"));
-    EXPECT_THAT(f.error("D:ShowMessage(nil, { DefaultButton = '1' })"), HasSubstr("DefaultButton must be"));
-    EXPECT_THAT(f.error("D:ShowMessage(nil, { DefaultButton = 2 })"), HasSubstr("DefaultButton 2 is out of range (1 buttons)"));
+    EXPECT_THAT(f.error("D:ShowMessageAsync(nil, { Buttons = { 'a', 1 } })"), HasSubstr("Buttons[2] must be a string"));
+    EXPECT_THAT(f.error("D:ShowMessageAsync(nil, { DefaultButton = 0 })"), HasSubstr("DefaultButton must be an integer from 1 to 16"));
+    EXPECT_THAT(f.error("D:ShowMessageAsync(nil, { DefaultButton = 1.5 })"), HasSubstr("DefaultButton must be"));
+    EXPECT_THAT(f.error("D:ShowMessageAsync(nil, { DefaultButton = '1' })"), HasSubstr("DefaultButton must be"));
+    EXPECT_THAT(f.error("D:ShowMessageAsync(nil, { DefaultButton = 2 })"), HasSubstr("DefaultButton 2 is out of range (1 buttons)"));
     EXPECT_THAT(
-        f.error("D:ShowMessage(nil, { Buttons = { 'a', 'b' }, DefaultButton = 3 }, function() end)"),
+        f.error("D:ShowMessageAsync(nil, { Buttons = { 'a', 'b' }, DefaultButton = 3 }, function() end)"),
         HasSubstr("DefaultButton 3 is out of range (2 buttons)")
     );
     EXPECT_TRUE(f.dialogs.files.empty());
     EXPECT_TRUE(f.dialogs.messages.empty());
-    EXPECT_EQ(f.error("D:ShowMessage(nil, { Buttons = { 'a', 'b' }, DefaultButton = 2 }, function() end)"), "");
+    EXPECT_EQ(f.error("D:ShowMessageAsync(nil, { Buttons = { 'a', 'b' }, DefaultButton = 2 }, function() end)"), "");
     EXPECT_EQ(f.dialogs.messages.size(), 1u);
 }
 
 TEST(DialogService, ErrorMessageHasLocation) {
     Fixture f;
-    EXPECT_THAT(f.error("\n\nD:ShowFolder(nil, { Title = 1 })"), HasSubstr(":3: Title must be a string"));
+    EXPECT_THAT(f.error("\n\nD:ShowFolderAsync(nil, { Title = 1 })"), HasSubstr(":3: Title must be a string"));
 }
 
 TEST(DialogService, OptionsAreSnapshotAtCall) {
     Fixture f;
     f.run(R"(
         local opts = { Title = "A", Filters = { { Name = "x", Pattern = "txt" } } }
-        D:ShowOpenFile(nil, opts, function() end)
+        D:ShowOpenFileAsync(nil, opts, function() end)
         opts.Title = "B"
         opts.Filters[1].Pattern = "png"
     )");
@@ -501,9 +501,9 @@ TEST(DialogService, OptionsAreSnapshotAtCall) {
 
 TEST(DialogService, WithoutBackendCallsFail) {
     Fixture f(false);
-    EXPECT_THAT(f.error("D:ShowFolder(nil)"), HasSubstr("dialogs are not supported in this build"));
+    EXPECT_THAT(f.error("D:ShowFolderAsync(nil)"), HasSubstr("dialogs are not supported in this build"));
     EXPECT_THAT(
-        f.error("D:ShowMessage(nil, nil, function() end)"),
+        f.error("D:ShowMessageAsync(nil, nil, function() end)"),
         HasSubstr("dialogs are not supported in this build")
     );
 }
@@ -528,11 +528,11 @@ TEST(DialogService, NeedsDialogCapability) {
         HasSubstr("Cannot get service 'Dialog'. permission: \"dialog\"")
     );
     EXPECT_THAT(
-        run("D:ShowFolder(nil)"),
+        run("D:ShowFolderAsync(nil)"),
         HasSubstr("Cannot access. permission: \"dialog\"")
     );
     EXPECT_THAT(
-        run("D:ShowMessage(nil, nil, function() end)"),
+        run("D:ShowMessageAsync(nil, nil, function() end)"),
         HasSubstr("Cannot access. permission: \"dialog\"")
     );
     EXPECT_TRUE(f.dialogs.files.empty());
@@ -544,8 +544,8 @@ TEST(DialogService, StateCloseDropsPendingRequests) {
     std::vector<DialogBackend::MessageDone> messageDone;
     {
         Fixture f;
-        f.run("print('open', D:ShowOpenFile(Window))");
-        f.run("D:ShowMessage(nil, nil, function(i) print('cb', i) end)");
+        f.run("print('open', D:ShowOpenFileAsync(Window))");
+        f.run("D:ShowMessageAsync(nil, nil, function(i) print('cb', i) end)");
         fileDone = std::move(f.dialogs.fileDone);
         messageDone = std::move(f.dialogs.messageDone);
     }
@@ -561,7 +561,7 @@ TEST(DialogService, StateCloseDropsPendingRequests) {
 TEST(DialogService, ResultQueuedBeforeStateCloseIsDropped) {
     std::vector<DialogBackend::FileDone> fileDone;
     auto f = std::make_unique<Fixture>();
-    f->run("print('open', D:ShowOpenFile(nil))");
+    f->run("print('open', D:ShowOpenFileAsync(nil))");
     f->dialogs.fileDone[0](Paths{"/x"});
     fileDone = std::move(f->dialogs.fileDone);
 
