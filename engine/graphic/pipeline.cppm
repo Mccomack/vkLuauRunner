@@ -4,7 +4,6 @@ module;
 
 export module graphic:pipeline;
 import :common;
-import content;
 
 import std;
 
@@ -14,7 +13,8 @@ export namespace graphic::pipeline {
     vk::raii::ShaderModule
     createShaderModule(const vk::raii::Device& device, const std::vector<char>& code);
     std::tuple<vk::raii::ShaderModule, vk::raii::ShaderModule> getShaderModule(
-        const vk::raii::Device& device
+        const vk::raii::Device& device,
+        const std::filesystem::path& shaderDir
     );
 
     vk::raii::PipelineLayout createPipelineLayout(
@@ -63,11 +63,10 @@ vk::raii::ShaderModule graphic::pipeline::createShaderModule(
 }
 
 std::tuple<vk::raii::ShaderModule, vk::raii::ShaderModule> graphic::pipeline::getShaderModule(
-    const vk::raii::Device& device
+    const vk::raii::Device& device,
+    const std::filesystem::path& shaderDir
 ) {
-    std::filesystem::path shaderPath = content::root() / "shaders";
-
-    std::vector<char> shaderCode = readFile(shaderPath / "shader.slang.spv");
+    std::vector<char> shaderCode = readFile(shaderDir / "shader.slang.spv");
 
     vk::raii::ShaderModule vertShaderModule = createShaderModule(device, shaderCode);
     vk::raii::ShaderModule fragShaderModule = createShaderModule(device, shaderCode);

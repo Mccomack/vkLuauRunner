@@ -40,13 +40,13 @@ int main(int argc, char** argv) {
     Logger::Logf("appData folder path: {}", os::appPath.generic_string());
 
     try {
-        content::init(argc, argv);
+        const content::Launch launch = content::init(argc, argv);
         Logger::Logf(
-            "content folder path: {}", content::root().generic_string()
+            "content folder path: {}", launch.root.generic_string()
         );
 
         const content::Manifest manifest =
-            content::loadManifest(VFS(content::root()));
+            content::loadManifest(VFS(launch.root));
         if (!manifest.name.empty())
             Logger::Logf("content: {} {}", manifest.name, manifest.version);
 
@@ -57,6 +57,7 @@ int main(int argc, char** argv) {
             menuBackend = std::make_unique<CocoaMenuBackend>();
 
         app::app app(
+            launch,
             manifest,
             {.profilerAllowed = profiler::allowed(
                  project::isDebugBuild,

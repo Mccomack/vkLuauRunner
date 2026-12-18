@@ -5,7 +5,6 @@ export module graphic:image;
 import :common;
 import :buffer;
 export import :imageSlots;
-import content;
 import vfs;
 import pngImage;
 import logger;
@@ -25,7 +24,8 @@ export namespace graphic::image {
             const vk::raii::PhysicalDevice& physicalDevice,
             const vk::raii::Device& device,
             const vk::raii::CommandPool& commandPool,
-            const vk::raii::Queue& queue
+            const vk::raii::Queue& queue,
+            std::filesystem::path contentRoot
         );
 
         const vk::raii::DescriptorSetLayout& layout() const { return setLayout; }
@@ -56,6 +56,7 @@ export namespace graphic::image {
         const vk::raii::Device& device;
         const vk::raii::CommandPool& commandPool;
         const vk::raii::Queue& queue;
+        const std::filesystem::path contentRoot;
 
         vk::raii::Sampler sampler = nullptr;
         vk::raii::DescriptorSetLayout setLayout = nullptr;
@@ -117,12 +118,14 @@ graphic::image::Cache::Cache(
     const vk::raii::PhysicalDevice& physicalDevice_,
     const vk::raii::Device& device_,
     const vk::raii::CommandPool& commandPool_,
-    const vk::raii::Queue& queue_
+    const vk::raii::Queue& queue_,
+    std::filesystem::path contentRoot_
 )
     : physicalDevice(physicalDevice_),
       device(device_),
       commandPool(commandPool_),
-      queue(queue_) {
+      queue(queue_),
+      contentRoot(std::move(contentRoot_)) {
     sampler = vk::raii::Sampler(
         device,
         vk::SamplerCreateInfo{
@@ -226,7 +229,7 @@ std::optional<std::uint32_t> graphic::image::Cache::load(
 
     std::optional<std::uint32_t> result;
     try {
-        std::optional<std::string> bytes = VFS(content::root()).readFile(path);
+        std::optional<std::string> bytes = VFS(contentRoot).readFile(path);
         if (!bytes)
             throw std::runtime_error("file not found in content");
         png::Image img = png::decode(*bytes, MAX_SIDE);

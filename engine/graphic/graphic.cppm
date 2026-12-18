@@ -24,7 +24,6 @@ export import :imageSlots;
 
 import projinfo;
 import osinfo;
-import content;
 import logger;
 import profiler;
 
@@ -43,6 +42,8 @@ class graphic::app {
     using TargetId = uint32_t;
 
    private:
+    const std::filesystem::path contentRoot;
+
     // 창 하나의 그리기 자원. surface가 맨 앞이라 맨 나중에 해제된다
     struct Target {
         Window* window = nullptr;
@@ -159,7 +160,10 @@ class graphic::app {
 
    public:
     // VideoSystem 뒤에 생성
-    app() { initVulkan(); };
+    explicit app(std::filesystem::path contentRoot)
+        : contentRoot(std::move(contentRoot)) {
+        initVulkan();
+    };
     ~app() { cleanup(); };
 
     // 창은 target이 살아 있는 동안 유지. 첫 창과 표면 형식이 다르면 예외
@@ -785,7 +789,8 @@ void graphic::app::initFrameResources(Target& target, bool withText) {
                 commandPool,
                 graphicsQueue,
                 target.swapChainSurfaceFormat.format,
-                content::root() / "asset" / "font" / "Inter.ttf",
+                contentRoot / "asset" / "font" / "Inter.ttf",
+                contentRoot / "shaders" / "text.slang.spv",
                 images->layout()
             );
         } catch (const std::exception& e) {
@@ -869,7 +874,9 @@ void graphic::app::initDevice(const vk::raii::SurfaceKHR& firstSurface) {
 
     descriptorSetLayout = descriptor::createDescriptorSetLayout(device);
 
-    images.emplace(physicalDevice, device, commandPool, graphicsQueue);
+    images.emplace(
+        physicalDevice, device, commandPool, graphicsQueue, contentRoot
+    );
 
     deviceReady = true;
 }
@@ -900,7 +907,7 @@ graphic::app::TargetId graphic::app::addTarget(Window& targetWindow) {
     // 앞선 시도가 파이프라인 단계에서 실패했으면 다시 만듦
     if (pipelineFormat == vk::Format::eUndefined) {
         auto [vertShaderModule, fragShaderModule] =
-            pipeline::getShaderModule(device);
+            pipeline::getShaderModule(device, contentRoot / "shaders");
 
         pipelineLayout = pipeline::createPipelineLayout(
             device, descriptorSetLayout, vertShaderModule, fragShaderModule

@@ -3,13 +3,13 @@ module;
 
 export module luauEngineImpl;
 import luau;
-import content;
 import osinfo;
 
 import std;
 
 export class LuauEngineImpl : public luau::object::LuauEngine {
    private:
+    std::vector<std::string> launchArgs;
     std::function<void()> quitRequest;
 
    public:
@@ -34,8 +34,11 @@ export class LuauEngineImpl : public luau::object::LuauEngine {
     // 프로파일러 게이트가 켜졌을 때만 채움. 비면 debug.breakpoint()가 무시됨
     std::function<void()> onBreakpoint;
 
-    explicit LuauEngineImpl(std::function<void()> onQuit)
-        : quitRequest(std::move(onQuit)) {}
+    LuauEngineImpl(
+        std::vector<std::string> args,
+        std::function<void()> onQuit
+    )
+        : launchArgs(std::move(args)), quitRequest(std::move(onQuit)) {}
 
     void quit() override { quitRequest(); }
 
@@ -98,7 +101,7 @@ export class LuauEngineImpl : public luau::object::LuauEngine {
 
     double deltaTime() const override { return lastDelta; }
 
-    std::vector<std::string> args() const override { return content::args(); }
+    std::vector<std::string> args() const override { return launchArgs; }
     std::string dataPath() const override {
         return os::appPath.generic_string();
     }

@@ -254,7 +254,7 @@ class app::app {
     void forceCloseAll() { requestCloseAll(true); }
 
     bool quitRequested = false;
-    LuauEngineImpl engineImpl{[this] { quitRequested = true; }};
+    LuauEngineImpl engineImpl;
     // 서비스는 처음 허용된 GetService에서 만듦. 없으면 알림을 건너뜀
     LuauGamepadImpl gamepadImpl;
     luau::service::Lazy<luau::object::GamepadObject> gamepadService{[this] {
@@ -333,11 +333,13 @@ class app::app {
 
    public:
     app(
+        const content::Launch& launch,
         const content::Manifest& manifest,
         Options options,
         Backends backends = {}
     )
-        : profilerAllowed(options.profilerAllowed),
+        : renderer(launch.root),
+          profilerAllowed(options.profilerAllowed),
           menus(
               backends.menu ? std::move(backends.menu)
                             : std::make_unique<menu::NullBackend>()
@@ -349,7 +351,8 @@ class app::app {
                   : std::make_unique<globalshortcut::NullBackend>()
           ),
           desktop(std::move(backends.notify)),
-          trackingTimer(std::move(backends.trackingTimer)) {
+          trackingTimer(std::move(backends.trackingTimer)),
+          engineImpl(launch.args, [this] { quitRequested = true; }) {
         if (!dialogs) {
             auto sdl = std::make_unique<SdlDialogBackend>(
                 [this](auto* object) { return sdlWindowOf(object); },
@@ -377,13 +380,12 @@ class app::app {
         luaHost.keepRunning = askToKeepRunning;
         luau::limitResumeTime(*luaState, luaHost, kResumeLimit);
         luau::global::registerDefaultFunctions(*luaState);
-        const content::Hidden hidden =
-            content::hiddenInContent(content::root());
+        const content::Hidden hidden = content::hiddenInContent(launch.root);
         luau::library::FsRoots fsRoots{
-            content::root(), content::dataDir(manifest), hidden.fromApp
+            launch.root, content::dataDir(manifest), hidden.fromApp
         };
         if (manifest.id)
-            fsRoots.claimData = [id = *manifest.id, root = content::root()] {
+            fsRoots.claimData = [id = *manifest.id, root = launch.root] {
                 using Refused = luau::library::FsRoots::Refused;
                 auto refused = content::claimData(id, root);
                 return refused ? std::optional(
@@ -430,7 +432,7 @@ class app::app {
             );
 
         try {
-            VFS vfs(content::root(), hidden.fromVfs);
+            VFS vfs(launch.root, hidden.fromVfs);
 
             const std::optional<std::string> resolvedMain =
                 vfs.resolve(manifest.main);
@@ -439,7 +441,7 @@ class app::app {
                     std::format(
                         "app.json: cannot resolve main \"{}\" inside {}",
                         manifest.main,
-                        content::root().string()
+                        launch.root.string()
                     )
                 );
             const std::string& mainPath = *resolvedMain;

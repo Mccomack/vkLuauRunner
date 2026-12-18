@@ -354,12 +354,12 @@ namespace {
             content::reset();
         }
 
-        static void init(std::vector<std::string> a) {
+        static content::Launch init(std::vector<std::string> a) {
             a.insert(a.begin(), "program");
             std::vector<char*> argv;
             for (std::string& s : a)
                 argv.push_back(s.data());
-            content::init(static_cast<int>(argv.size()), argv.data());
+            return content::init(static_cast<int>(argv.size()), argv.data());
         }
     };
 }
@@ -428,11 +428,14 @@ TEST(ContentInit, ArgsAreStoredWithoutTheProgramName) {
     InitGuard g;
     Dir d;
 
-    InitGuard::init({"--content", d.path.string(), "--flag", "x y"});
-    EXPECT_EQ(
-        content::args(),
-        (std::vector<std::string>{"--content", d.path.string(), "--flag", "x y"})
-    );
+    const content::Launch launch =
+        InitGuard::init({"--content", d.path.string(), "--flag", "x y"});
+    const std::vector<std::string> expected{
+        "--content", d.path.string(), "--flag", "x y"
+    };
+    EXPECT_EQ(launch.args, expected);
+    EXPECT_EQ(launch.root, fs::absolute(d.path));
+    EXPECT_EQ(content::args(), expected);
 
     InitGuard::init({});
     EXPECT_TRUE(content::args().empty());

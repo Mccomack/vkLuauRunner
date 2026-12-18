@@ -83,8 +83,14 @@ export namespace content {
     // cli, env 폴더 없으면 std::runtime_error
     fs::path locate(const Sources& sources);
 
+    struct Launch {
+        fs::path root;
+        // 프로그램 이름 제외
+        std::vector<std::string> args;
+    };
+
     // 시작 때 한 번. 안 부르면 root()는 os::appPath
-    void init(int argc, char** argv);
+    Launch init(int argc, char** argv);
 
     void reset();
 
@@ -343,7 +349,7 @@ fs::path content::locate(const Sources& s) {
     return s.fallback;
 }
 
-void content::init(int argc, char** argv) {
+content::Launch content::init(int argc, char** argv) {
     std::vector<std::string_view> args;
     for (int i = 1; i < argc; i++)
         args.emplace_back(argv[i]);
@@ -360,9 +366,13 @@ void content::init(int argc, char** argv) {
 
     s.fallback = os::appPath;
 
-    gRoot = locate(s);
-    gArgs.assign(args.begin(), args.end());
+    Launch launch{
+        locate(s), std::vector<std::string>(args.begin(), args.end())
+    };
+    gRoot = launch.root;
+    gArgs = launch.args;
     gInitialized = true;
+    return launch;
 }
 
 void content::reset() {

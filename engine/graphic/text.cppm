@@ -14,7 +14,6 @@ import :buffer;
 import :pipeline;
 import :drawBatch;
 import :image;
-import content;
 import utf8;
 
 import std;
@@ -233,6 +232,7 @@ export namespace graphic::text {
         void createDescriptors();
         void createPipeline(
             vk::Format colorFormat,
+            const std::filesystem::path& shaderPath,
             const vk::raii::DescriptorSetLayout& imageLayout
         );
         void createBuffers(
@@ -249,6 +249,7 @@ export namespace graphic::text {
             const vk::raii::Queue& queue,
             vk::Format colorFormat,
             const std::filesystem::path& fontPath,
+            const std::filesystem::path& shaderPath,
             const vk::raii::DescriptorSetLayout& imageLayout
         );
 
@@ -1161,6 +1162,7 @@ void graphic::text::Renderer::createDescriptors() {
 
 void graphic::text::Renderer::createPipeline(
     vk::Format colorFormat,
+    const std::filesystem::path& shaderPath,
     const vk::raii::DescriptorSetLayout& imageLayout
 ) {
     vk::PushConstantRange pushRange{
@@ -1180,9 +1182,7 @@ void graphic::text::Renderer::createPipeline(
     };
     pipelineLayout = vk::raii::PipelineLayout(device, layoutInfo);
 
-    std::vector<char> shaderCode = readShaderFile(
-        content::root() / "shaders" / "text.slang.spv"
-    );
+    std::vector<char> shaderCode = readShaderFile(shaderPath);
     vk::raii::ShaderModule shaderModule =
         graphic::pipeline::createShaderModule(device, shaderCode);
 
@@ -1342,6 +1342,7 @@ graphic::text::Renderer::Renderer(
     const vk::raii::Queue& queue,
     vk::Format colorFormat,
     const std::filesystem::path& fontPath,
+    const std::filesystem::path& shaderPath,
     const vk::raii::DescriptorSetLayout& imageLayout
 )
     : device(device_),
@@ -1360,7 +1361,7 @@ graphic::text::Renderer::Renderer(
         vk::ImageLayout::eUndefined
     );
     createDescriptors();
-    createPipeline(colorFormat, imageLayout);
+    createPipeline(colorFormat, shaderPath, imageLayout);
     createBuffers(physicalDevice, commandPool, queue);
 }
 
