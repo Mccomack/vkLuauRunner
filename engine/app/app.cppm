@@ -43,6 +43,7 @@ export namespace app {
         return !liveWindow && (everHadWindow || !pendingTasks);
     }
 
+    constexpr int kDefaultFpsLimit = 60;
     constexpr std::chrono::nanoseconds kMaxIdle = std::chrono::milliseconds(10);
     constexpr std::chrono::nanoseconds kPausedMaxIdle = std::chrono::seconds(1);
 
@@ -114,8 +115,6 @@ class app::app {
 
     graphic::app renderer;
     input::handler inputHandler;
-
-    int defaultFpsLimit = 60;
 
     const bool profilerAllowed;
     // renderer보다 먼저 해제
@@ -542,7 +541,7 @@ luau::object::WindowObject& app::app::createWindow(
     Entry& s = entries.emplace_back(
         *this, std::move(win), target, inputHandler, *menus
     );
-    s.frames.setFpsLimit(defaultFpsLimit);
+    s.frames.setFpsLimit(kDefaultFpsLimit);
     s.frames.start();
     s.object.setOnClose([&s] { s.closing = true; });
     everHadWindow = true;
