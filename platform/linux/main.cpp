@@ -9,6 +9,7 @@ import projinfo;
 import Config;
 import logger;
 import app;
+import profiler;
 import content;
 import vfs;
 import luau;
@@ -48,6 +49,11 @@ int main(int argc, char** argv) {
         // Linux에는 창에 붙는 네이티브 메뉴 API가 없어서 창 안에 직접 그림
         app::app app(
             manifest,
+            {.profilerAllowed = profiler::allowed(
+                 project::isDebugBuild,
+                 std::getenv("VKLR_PROFILER"),
+                 config.Get<bool>("profiler", false)
+             )},
             {.menu = std::make_unique<menu::DrawnBackend>(),
              .notify = std::make_unique<NotifySendBackend>()}
         );

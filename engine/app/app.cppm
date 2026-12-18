@@ -30,11 +30,9 @@ import ui;
 import profiler;
 import profilerPause;
 import profilerWindow;
-import projinfo;
 
 import osinfo;
 import logger;
-import Config;
 
 import std;
 
@@ -97,6 +95,11 @@ export namespace app {
         // 비면 OS가 메인 스레드를 가둔 동안 갱신이 멈춤
         std::unique_ptr<TrackingTimer> trackingTimer;
     };
+
+    struct Options {
+        // F3, 메뉴 항목, 기록, debug.breakpoint()를 모두 막음
+        bool profilerAllowed = false;
+    };
 }
 
 class app::app {
@@ -114,11 +117,7 @@ class app::app {
 
     int defaultFpsLimit = 60;
 
-    const bool profilerAllowed = profiler::allowed(
-        project::isDebugBuild,
-        std::getenv("VKLR_PROFILER"),
-        Config::getInstance().Get<bool>("profiler", false)
-    );
+    const bool profilerAllowed;
     // renderer보다 먼저 해제
     std::unique_ptr<ProfilerWindow> profilerWindow;
     void toggleProfiler();
@@ -333,8 +332,13 @@ class app::app {
     std::vector<luau::Environment> scripts;
 
    public:
-    explicit app(const content::Manifest& manifest, Backends backends = {})
-        : menus(
+    app(
+        const content::Manifest& manifest,
+        Options options,
+        Backends backends = {}
+    )
+        : profilerAllowed(options.profilerAllowed),
+          menus(
               backends.menu ? std::move(backends.menu)
                             : std::make_unique<menu::NullBackend>()
           ),
