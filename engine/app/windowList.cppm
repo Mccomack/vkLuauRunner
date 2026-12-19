@@ -154,6 +154,9 @@ export class WindowList {
     void shiftClocks(Duration by);
     void stopFrames();
     void removeTargets();
+
+    // SDL_AddEventWatch용. userdata는 WindowList*
+    static bool resizingEventWatcher(void* userdata, SDL_Event* e);
 };
 
 luau::object::WindowObject& WindowList::createWindow(
@@ -455,4 +458,50 @@ void WindowList::removeTargets() {
     for (Entry& s : entries)
         if (s.window && !s.detached)
             renderer.removeTarget(s.target);
+}
+
+bool WindowList::resizingEventWatcher(void* userdata, SDL_Event* e) {
+    auto* self = static_cast<WindowList*>(userdata);
+
+    switch (e->type) {
+        case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: {
+            bool found =
+                self->withWindow(e->window.windowID, [&](Window& win, auto&) {
+                    win.setPixelSize(e->window.data1, e->window.data2);
+                    win.refreshMetrics();
+                });
+            if (!found)
+                break;
+
+            Logger::Logf(
+                Logger::Level::Trace,
+                "EV pixel {}x{} draw",
+                e->window.data1,
+                e->window.data2
+            );
+            // 예외의 SDL C 프레임 통과 금지
+            try {
+                if (FrameDriver* f = self->frameDriverOf(e->window.windowID))
+                    f->drawNow();
+            } catch (const std::exception& ex) {
+                Logger::Log(ex.what(), "Error");
+            } catch (...) {
+                Logger::Log("unknown exception while drawing", "Error");
+            }
+            break;
+        }
+        case SDL_EVENT_WINDOW_RESIZED:
+            self->withWindow(e->window.windowID, [&](Window& win, auto&) {
+                win.setFinalSize(e->window.data1, e->window.data2);
+                win.refreshMetrics();
+            });
+            break;
+        case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+            self->withWindow(e->window.windowID, [](Window& win, auto&) {
+                win.refreshMetrics();
+            });
+            break;
+    }
+
+    return true;
 }

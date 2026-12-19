@@ -191,7 +191,7 @@ class app::app {
             return menus->setAboutItem(t);
         };
 
-        SDL_AddEventWatch(resizingEventWatcher, this);
+        SDL_AddEventWatch(WindowList::resizingEventWatcher, &windows);
 
         luaHost.keepRunning = askToKeepRunning;
         luau::limitResumeTime(*luaState, luaHost, kResumeLimit);
@@ -283,13 +283,11 @@ class app::app {
 
         windows.removeTargets();
 
-        SDL_RemoveEventWatch(resizingEventWatcher, this);
+        SDL_RemoveEventWatch(WindowList::resizingEventWatcher, &windows);
     }
 
     app(const app&) = delete;
     app& operator=(const app&) = delete;
-
-    static bool resizingEventWatcher(void* userdata, SDL_Event* e);
 
     void run();
 };
@@ -475,52 +473,6 @@ void app::app::beforeRender(app& obj) {
 
 void app::app::afterRender(app& obj) {
     // TODO: impl
-}
-
-bool app::app::resizingEventWatcher(void* userdata, SDL_Event* e) {
-    auto* self = static_cast<class app::app*>(userdata);
-
-    switch (e->type) {
-        case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: {
-            bool found =
-                self->windows.withWindow(e->window.windowID, [&](Window& win, auto&) {
-                    win.setPixelSize(e->window.data1, e->window.data2);
-                    win.refreshMetrics();
-                });
-            if (!found)
-                break;
-
-            Logger::Logf(
-                Logger::Level::Trace,
-                "EV pixel {}x{} draw",
-                e->window.data1,
-                e->window.data2
-            );
-            // 예외의 SDL C 프레임 통과 금지
-            try {
-                if (FrameDriver* f = self->windows.frameDriverOf(e->window.windowID))
-                    f->drawNow();
-            } catch (const std::exception& ex) {
-                Logger::Log(ex.what(), "Error");
-            } catch (...) {
-                Logger::Log("unknown exception while drawing", "Error");
-            }
-            break;
-        }
-        case SDL_EVENT_WINDOW_RESIZED:
-            self->windows.withWindow(e->window.windowID, [&](Window& win, auto&) {
-                win.setFinalSize(e->window.data1, e->window.data2);
-                win.refreshMetrics();
-            });
-            break;
-        case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
-            self->windows.withWindow(e->window.windowID, [](Window& win, auto&) {
-                win.refreshMetrics();
-            });
-            break;
-    }
-
-    return true;
 }
 
 namespace {
