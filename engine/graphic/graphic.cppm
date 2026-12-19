@@ -122,6 +122,9 @@ class graphic::app {
     };
 
     mutable std::mutex renderMutex;
+    // renderMutex와 따로: 획득 스레드가 부름
+    std::mutex wakerMutex;
+    std::function<void()> imageReadyWaker;
 
     const std::vector<graphic::Vertex> vertices = {
         {{-0.5f, -0.5f}, {1.0f, 0.0f, 0.0f}},
@@ -205,6 +208,7 @@ class graphic::app {
     void syncAhead(Target& target);
     void acquireLoop(Target& target, AcquireAhead& ahead);
     acquire::Result acquireAhead(Target& target, AcquireAhead& ahead);
+    void notifyImageReady();
 
     enum class FenceWait : std::uint8_t {
         Signaled,
@@ -233,6 +237,11 @@ class graphic::app {
     // 창은 target이 살아 있는 동안 유지. 첫 창과 표면 형식이 다르면 예외
     TargetId addTarget(Window& targetWindow);
     void removeTarget(TargetId id);
+
+    // 획득 스레드에서 부름: 이미지가 준비되거나 메인이 손볼 일이 생기면
+    void setImageReadyWaker(std::function<void()> waker);
+    // 그려도 이미지를 기다리지 않으면 true. 모르는 id는 true
+    bool readyToDraw(TargetId id, bool vsync) const;
 
     void drawFrame();
     // 모르는 id는 false. vsync가 바뀌면 스왑체인 재생성
@@ -676,7 +685,8 @@ void graphic::app::syncAhead(Target& target) {
         target.ahead.reset();
         return;
     }
-    auto ahead = std::make_unique<AcquireAhead>(std::function<void()>{});
+    auto ahead =
+        std::make_unique<AcquireAhead>([this] { notifyImageReady(); });
     ahead->thread = std::thread([this, &target, &a = *ahead] {
         acquireLoop(target, a);
     });
@@ -700,6 +710,7 @@ graphic::acquire::Result graphic::app::acquireAhead(
         switch (waitFrameFences(target)) {
             case FenceWait::PresentTimedOut:
                 ahead.presentTimedOut = true;
+                notifyImageReady();
                 return {Outcome::Timeout};
             case FenceWait::FrameTimedOut:
                 return {Outcome::Timeout};
@@ -721,6 +732,31 @@ graphic::acquire::Result graphic::app::acquireAhead(
         Logger::Log(e.what(), "Error");
         return {Outcome::OutOfDate};
     }
+}
+
+void graphic::app::notifyImageReady() {
+    std::scoped_lock lock(wakerMutex);
+    if (imageReadyWaker)
+        imageReadyWaker();
+}
+
+void graphic::app::setImageReadyWaker(std::function<void()> waker) {
+    std::scoped_lock lock(wakerMutex);
+    imageReadyWaker = std::move(waker);
+}
+
+bool graphic::app::readyToDraw(TargetId id, bool vsync) const {
+    std::scoped_lock lock(renderMutex);
+
+    auto it = targets.find(id);
+    if (it == targets.end() || !it->second->ahead)
+        return true;
+    const Target& target = *it->second;
+    acquire::Phase phase = target.ahead->token.phase();
+    bool acquiring =
+        phase == acquire::Phase::Pending || phase == acquire::Phase::Acquiring;
+    return !acquiring || vsync != target.swapchainVsync ||
+           wantsOwnership(target);
 }
 
 // 획득 스레드에서도 부름: Target을 바꾸지 않음

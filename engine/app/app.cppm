@@ -475,25 +475,28 @@ namespace {
     // 큐에 깨우기 이벤트가 하나만 있도록
     std::atomic<bool> wakePending{false};
 
+    void pushWakeEvent() {
+        if (wakePending.exchange(true))
+            return;
+        SDL_Event e{};
+        e.type = wakeEventType();
+        if (!SDL_PushEvent(&e))
+            wakePending = false;
+    }
+
     // 메인 스레드의 post는 건너뜀: 다음 반복에서 어차피 처리
     void installWaker(luau::TaskScheduler& tasks) {
-        tasks.setWaker(
-            [main = std::this_thread::get_id()] {
-                if (std::this_thread::get_id() == main ||
-                    wakePending.exchange(true))
-                    return;
-                SDL_Event e{};
-                e.type = wakeEventType();
-                if (!SDL_PushEvent(&e))
-                    wakePending = false;
-            }
-        );
+        tasks.setWaker([main = std::this_thread::get_id()] {
+            if (std::this_thread::get_id() != main)
+                pushWakeEvent();
+        });
     }
 }
 
 void app::app::run() {
     SDL_Event e;
     installWaker(tasks);
+    renderer.setImageReadyWaker(pushWakeEvent);
 
     EventRouter router(
         {

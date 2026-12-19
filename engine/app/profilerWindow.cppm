@@ -352,12 +352,15 @@ void ProfilerWindow::handleKey(SDL_Keycode key) {
 
 std::chrono::nanoseconds ProfilerWindow::untilNextDraw() const {
     auto left = nextDraw - std::chrono::steady_clock::now();
+    // 이미지가 준비되면 깨우기 이벤트가 와서 간격은 상한일 뿐
+    if (left <= left.zero() && !renderer.readyToDraw(target, true))
+        return kInterval;
     return std::max<std::chrono::nanoseconds>(left, {});
 }
 
 void ProfilerWindow::drawIfDue() {
     auto now = std::chrono::steady_clock::now();
-    if (now < nextDraw)
+    if (now < nextDraw || !renderer.readyToDraw(target, true))
         return;
     nextDraw = now + kInterval;
 

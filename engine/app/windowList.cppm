@@ -416,7 +416,8 @@ std::chrono::nanoseconds WindowList::untilNextFrame(
     std::chrono::nanoseconds atMost
 ) {
     for (Entry& s : entries)
-        if (s.window && !s.closing && s.frames.getFpsLimit() != 0)
+        if (s.window && !s.closing && s.frames.getFpsLimit() != 0 &&
+            renderer.readyToDraw(s.target, s.frames.getVSync()))
             atMost = std::min(atMost, s.frames.untilNextFrame());
     return atMost;
 }
@@ -426,6 +427,9 @@ bool WindowList::drawFrames(FrameCaller caller) {
     bool drew = false;
     for (Entry& s : entries) {
         if (!s.window || s.closing)
+            continue;
+        // 예정을 남김: 이미지가 준비되면 깨우기 이벤트가 옴
+        if (!renderer.readyToDraw(s.target, s.frames.getVSync()))
             continue;
         profiler::WindowFrame plan = pause.windowFrame(s.frames.isFrameDue());
         if (plan == profiler::WindowFrame::Skip)
