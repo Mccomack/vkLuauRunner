@@ -150,6 +150,12 @@ std::size_t luau::TaskScheduler::cancelOwner(const void* owner) {
     std::scoped_lock lock(mutex);
     std::size_t before = queue.size() + timers.size();
 
+    for (Entry& e : queue)
+        if (e.owner == owner)
+            dropped.push_back(std::move(e.fn));
+    for (Delayed& d : timers)
+        if (d.owner == owner)
+            dropped.push_back(std::move(d.fn));
     std::erase_if(queue, [&](const Entry& e) { return e.owner == owner; });
     std::erase_if(timers, [&](const Delayed& d) { return d.owner == owner; });
     std::make_heap(timers.begin(), timers.end(), later);

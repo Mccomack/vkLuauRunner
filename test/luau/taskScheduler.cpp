@@ -150,6 +150,34 @@ TEST(TaskScheduler, CancelNullOwnerDoesNothing) {
     EXPECT_EQ(n, 1);
 }
 
+TEST(TaskScheduler, CancelOwnerAllowsPostFromCaptureDestructor) {
+    struct PostOnDestroy {
+        luau::TaskScheduler& s;
+        ~PostOnDestroy() { s.post([] {}); }
+    };
+
+    // 데드락 시 스레드가 락을 쥔 채 남으므로 스케줄러는 해제하지 않음
+    auto* s = new luau::TaskScheduler;
+    int owner = 0;
+    auto queued = std::make_shared<PostOnDestroy>(*s);
+    auto timed = std::make_shared<PostOnDestroy>(*s);
+    s->post([queued] {}, &owner);
+    s->postDelayed(1h, [timed] {}, &owner);
+    queued.reset();
+    timed.reset();
+
+    std::promise<std::size_t> removed;
+    auto result = removed.get_future();
+    std::thread([s, &owner, done = std::move(removed)] mutable {
+        done.set_value(s->cancelOwner(&owner));
+    }).detach();
+
+    ASSERT_EQ(result.wait_for(5s), std::future_status::ready);
+    EXPECT_EQ(result.get(), 2u);
+    EXPECT_EQ(s->readyCount(), 2u);
+    delete s;
+}
+
 TEST(TaskScheduler, NextDueReturnsEarliest) {
     luau::TaskScheduler s;
 
