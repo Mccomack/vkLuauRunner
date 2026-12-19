@@ -9,7 +9,6 @@ import projinfo;
 import Config;
 import logger;
 import app;
-import profiler;
 import content;
 import vfs;
 import luau;
@@ -48,11 +47,7 @@ int main(int argc, char** argv) {
         app::app app(
             launch,
             manifest,
-            {.profilerAllowed = profiler::allowed(
-                 project::isDebugBuild,
-                 std::getenv("VKLR_PROFILER"),
-                 config.Get<bool>("profiler", false)
-             )},
+            app::optionsFrom(config),
             {.menu = std::make_unique<Win32MenuBackend>(),
              .notify = std::make_unique<Win32NotifyBackend>(),
              .shortcuts = std::make_unique<Win32ShortcutBackend>(),

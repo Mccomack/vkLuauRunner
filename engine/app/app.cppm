@@ -27,7 +27,9 @@ import profilerControl;
 import windowList;
 import resumePrompt;
 
+import Config;
 import logger;
+import projinfo;
 
 import std;
 
@@ -62,6 +64,9 @@ export namespace app {
         // F3, 메뉴 항목, 기록, debug.breakpoint()를 모두 막음
         bool profilerAllowed = false;
     };
+
+    // config에 profiler 키가 없으면 false로 써 넣음
+    Options optionsFrom(Config& config);
 }
 
 class app::app {
@@ -290,6 +295,14 @@ class app::app {
 
     void run();
 };
+
+app::Options app::optionsFrom(Config& config) {
+    return {.profilerAllowed = profiler::allowed(
+                project::isDebugBuild,
+                std::getenv("VKLR_PROFILER"),
+                config.Get<bool>("profiler", false)
+            )};
+}
 
 void app::app::onMenuSignal(const SDL_Event& event) {
     const SDL_UserEvent& e = event.user;
