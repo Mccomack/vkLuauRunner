@@ -113,10 +113,6 @@ target_link_libraries(engine PUBLIC
     luau
 )
 
-if(APPLE)
-    target_link_libraries(engine PUBLIC "-framework QuartzCore")
-endif()
-
 target_compile_options(engine PUBLIC
     -stdlib=libc++
     # $<$<CXX_COMPILER_ID:GNU>:-fmodules-ts>
