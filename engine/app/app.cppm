@@ -65,11 +65,6 @@ export namespace app {
                sinceLastTick >= kMaxIdle;
     }
 
-    // Frame, Render 핸들러만 남았으면 스스로 깨우지 않게 쉼
-    bool hasOutsideWork(std::size_t ready, std::size_t postedByLoop) {
-        return ready > postedByLoop;
-    }
-
     // OS가 메인 스레드를 자기 루프에 가둔 동안(창 끌기, 크기 조절)에도
     // 메인 스레드에서 도는 주기 타이머
     class TrackingTimer {
@@ -797,8 +792,9 @@ std::chrono::nanoseconds app::app::untilNextDraw() {
 // 정지 중에는 쌓인 작업과 예약 작업을 보지 않음: 깨어나도 그리기만
 void app::app::waitForWork() {
     luau::TaskScheduler& tasks = luau::TaskScheduler::getInstance();
-    if (pause.paused() ? pause.stepPending()
-                       : hasOutsideWork(tasks.readyCount(), postedByLoop))
+    // Frame, Render 핸들러만 남았으면 스스로 깨우지 않게 쉼
+    bool hasOutsideWork = tasks.readyCount() > postedByLoop;
+    if (pause.paused() ? pause.stepPending() : hasOutsideWork)
         return;
 
     std::chrono::nanoseconds wait = untilNextDraw();

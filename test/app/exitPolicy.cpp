@@ -36,14 +36,3 @@ TEST(AppTracking, StepsOnceTheIdleCapPassesWithoutFrames) {
     EXPECT_FALSE(app::trackingStepDue(5ms, app::kMaxIdle - 1ns));
     EXPECT_TRUE(app::trackingStepDue(5ms, app::kMaxIdle));
 }
-
-TEST(AppIdle, WaitsWhenOnlyTheLoopsOwnFrameHandlersAreQueued) {
-    EXPECT_FALSE(app::hasOutsideWork(0, 0));
-    EXPECT_FALSE(app::hasOutsideWork(1, 1));
-    EXPECT_FALSE(app::hasOutsideWork(3, 3));
-}
-
-TEST(AppIdle, WakesForWorkPostedOutsideTheLoopsEvents) {
-    EXPECT_TRUE(app::hasOutsideWork(1, 0));
-    EXPECT_TRUE(app::hasOutsideWork(2, 1));
-}
