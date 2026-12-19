@@ -53,10 +53,6 @@ export namespace app {
        public:
         virtual ~SurfaceHooks() = default;
         virtual void configure(SDL_Window*) {}
-        // listener는 메인 스레드에서 불림
-        virtual void setLiveResizeListener(
-            std::function<void(SDL_WindowID, bool live)>
-        ) {}
     };
 
     struct Backends {
@@ -215,9 +211,6 @@ class app::app {
         };
 
         SDL_AddEventWatch(WindowList::resizingEventWatcher, &windows);
-        surfaceHooks->setLiveResizeListener([this](SDL_WindowID id, bool live) {
-            windows.suspendVSync(id, live);
-        });
 
         luaHost.keepRunning = askToKeepRunning;
         luau::limitResumeTime(*luaState, luaHost, kResumeLimit);

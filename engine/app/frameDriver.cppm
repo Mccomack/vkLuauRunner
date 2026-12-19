@@ -17,7 +17,6 @@ export class FrameDriver {
 
     std::atomic<int> fpsLimit{-1};
     std::atomic<bool> vsync{true};
-    std::atomic<bool> vsyncSuspended{false};
     std::atomic<int64_t> frameIntervalNs{0};
     std::atomic<int64_t> lastFrameNs{0};
     std::atomic<int64_t> lastLoopTickNs{0};
@@ -67,11 +66,6 @@ export class FrameDriver {
 
     void setVSync(bool enabled) { vsync = enabled; }
     bool getVSync() const { return vsync; }
-
-    // 켜진 동안 VSync 설정을 무시하고 같은 크기도 다시 그림
-    void setVSyncSuspended(bool suspended) { vsyncSuspended = suspended; }
-    bool isVSyncSuspended() const { return vsyncSuspended; }
-    bool presentsWithVSync() const { return vsync && !vsyncSuspended; }
 
     // 마지막 1초간 그린 프레임 수
     void setFps(int fps) { measuredFps = fps; }

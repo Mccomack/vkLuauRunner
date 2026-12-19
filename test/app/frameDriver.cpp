@@ -349,18 +349,3 @@ TEST(FrameDriver, StopLeavesNoLiveTimerState) {
         EXPECT_EQ(FrameDriver::liveTimerStatesForTest(), 0) << "k=" << k;
     }
 }
-
-TEST(FrameDriver, SuspendedVSyncPresentsWithoutVSyncAndKeepsSetting) {
-    FrameDriver driver([] { return true; });
-    EXPECT_TRUE(driver.presentsWithVSync());
-
-    driver.setVSyncSuspended(true);
-    EXPECT_FALSE(driver.presentsWithVSync());
-    EXPECT_TRUE(driver.getVSync());
-
-    driver.setVSyncSuspended(false);
-    EXPECT_TRUE(driver.presentsWithVSync());
-
-    driver.setVSync(false);
-    EXPECT_FALSE(driver.presentsWithVSync());
-}
