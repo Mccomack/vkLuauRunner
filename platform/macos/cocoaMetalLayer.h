@@ -8,8 +8,8 @@ extern "C" {
 // 메인 스레드. SDL_Vulkan_CreateSurface 뒤. CAMetalLayer가 없으면 무시
 void vkPinMetalLayerTopLeft(void* nsWindow);
 
-// 메인 스레드. SDL_Vulkan_CreateSurface 뒤. CAMetalLayer가 없으면 무시
-void vkPresentMetalLayerWithTransaction(void* nsWindow);
+// 메인 스레드. SDL_Vulkan_CreateSurface 뒤. 같은 창에 다시 부르면 무시
+void vkPresentMetalLayerWithTransactionDuringLiveResize(void* nsWindow);
 
 #ifdef __cplusplus
 }

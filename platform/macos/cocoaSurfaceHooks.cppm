@@ -1,8 +1,6 @@
 module;
 #include <SDL3/SDL.h>
 
-#include <cstdlib>
-
 #include "cocoaMetalLayer.h"
 
 export module cocoaSurfaceHooks;
@@ -20,7 +18,6 @@ export class CocoaSurfaceHooks : public app::SurfaceHooks {
             return;
 
         vkPinMetalLayerTopLeft(ns);
-        if (!std::getenv("VKLR_NO_PWT"))
-            vkPresentMetalLayerWithTransaction(ns);
+        vkPresentMetalLayerWithTransactionDuringLiveResize(ns);
     }
 };
