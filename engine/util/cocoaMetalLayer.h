@@ -11,8 +11,6 @@ extern "C" {
 void vkPinMetalLayerTopLeft(SDL_Window* window);
 // 메인 스레드. SDL_Vulkan_CreateSurface 뒤에 호출
 void vkPresentMetalLayerWithTransaction(SDL_Window* window);
-// 메인 스레드
-bool vkWindowInLiveResize(SDL_Window* window);
 
 #ifdef __cplusplus
 }

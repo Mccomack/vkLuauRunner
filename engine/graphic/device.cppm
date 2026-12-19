@@ -31,13 +31,10 @@ export namespace graphic::device {
         const vk::raii::Instance& instance,
         const vk::raii::SurfaceKHR& surface
     );
-    bool supportsPresentWait(const vk::raii::PhysicalDevice& physicalDevice);
-
     std::tuple<vk::raii::Device, vk::raii::Queue, vk::raii::Queue>
     createLogicalDevice(
         const vk::raii::PhysicalDevice& physicalDevice,
-        const vk::raii::SurfaceKHR& surface,
-        bool enablePresentWait = false
+        const vk::raii::SurfaceKHR& surface
     );
 
     struct TimestampCaps {
@@ -192,32 +189,10 @@ vk::raii::PhysicalDevice graphic::device::pickPhysicalDevice(
     return physicalDevice;
 }
 
-bool graphic::device::supportsPresentWait(
-    const vk::raii::PhysicalDevice& physicalDevice
-) {
-    bool hasId = false;
-    bool hasWait = false;
-    for (const auto& ext : physicalDevice.enumerateDeviceExtensionProperties()) {
-        std::string_view name(ext.extensionName);
-        hasId |= name == vk::KHRPresentIdExtensionName;
-        hasWait |= name == vk::KHRPresentWaitExtensionName;
-    }
-    if (!hasId || !hasWait)
-        return false;
-
-    auto chain = physicalDevice.getFeatures2<
-        vk::PhysicalDeviceFeatures2,
-        vk::PhysicalDevicePresentIdFeaturesKHR,
-        vk::PhysicalDevicePresentWaitFeaturesKHR>();
-    return chain.get<vk::PhysicalDevicePresentIdFeaturesKHR>().presentId &&
-           chain.get<vk::PhysicalDevicePresentWaitFeaturesKHR>().presentWait;
-}
-
 std::tuple<vk::raii::Device, vk::raii::Queue, vk::raii::Queue> graphic::device::
     createLogicalDevice(
         const vk::raii::PhysicalDevice& physicalDevice,
-        const vk::raii::SurfaceKHR& surface,
-        bool enablePresentWait
+        const vk::raii::SurfaceKHR& surface
     ) {
     vk::raii::Device device = nullptr;
     vk::raii::Queue graphicsQueue = nullptr;
@@ -254,15 +229,6 @@ std::tuple<vk::raii::Device, vk::raii::Queue, vk::raii::Queue> graphic::device::
     };
     maintenance1Features.pNext = &features13;
 
-    vk::PhysicalDevicePresentWaitFeaturesKHR presentWaitFeatures{
-        .presentWait = vk::True
-    };
-    vk::PhysicalDevicePresentIdFeaturesKHR presentIdFeatures{
-        .pNext = &presentWaitFeatures, .presentId = vk::True
-    };
-    if (enablePresentWait)
-        features13.pNext = &presentIdFeatures;
-
     vk::DeviceCreateInfo createInfo{};
 
     createInfo.queueCreateInfoCount =
@@ -281,10 +247,6 @@ std::tuple<vk::raii::Device, vk::raii::Queue, vk::raii::Queue> graphic::device::
             extensions.push_back("VK_KHR_portability_subset");
             break;
         }
-    }
-    if (enablePresentWait) {
-        extensions.push_back(vk::KHRPresentIdExtensionName);
-        extensions.push_back(vk::KHRPresentWaitExtensionName);
     }
 
     createInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());

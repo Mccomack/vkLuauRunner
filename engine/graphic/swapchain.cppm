@@ -35,8 +35,7 @@ export namespace graphic::swapchain {
         const vk::raii::Device& device,
         const vk::raii::SurfaceKHR& surface,
         const Window& window,
-        vk::SwapchainKHR oldSwapchain = nullptr,
-        bool preferImmediate = false
+        vk::SwapchainKHR oldSwapchain = nullptr
     );
     std::vector<vk::Image> createImages(
         const vk::raii::Device& device,
@@ -148,8 +147,7 @@ graphic::swapchain::createSwapChain(
     const vk::raii::Device& device,
     const vk::raii::SurfaceKHR& surface,
     const Window& window,
-    vk::SwapchainKHR oldSwapchain,
-    bool preferImmediate
+    vk::SwapchainKHR oldSwapchain
 ) {
     graphic::QueueFamilyIndices indices =
         graphic::findQueueFamilies(physicalDevice, surface);
@@ -160,11 +158,6 @@ graphic::swapchain::createSwapChain(
         chooseSwapSurfaceFormat(swapChainSupport.formats);
     vk::PresentModeKHR presentMode =
         chooseSwapPresentMode(swapChainSupport.presentModes);
-    if (preferImmediate &&
-        std::ranges::find(
-            swapChainSupport.presentModes, vk::PresentModeKHR::eImmediate
-        ) != swapChainSupport.presentModes.end())
-        presentMode = vk::PresentModeKHR::eImmediate;
     vk::Extent2D extent =
         chooseSwapExtent(swapChainSupport.capabilities, window);
 

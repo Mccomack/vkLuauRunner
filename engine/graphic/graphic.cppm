@@ -26,7 +26,6 @@ import projinfo;
 import osinfo;
 import logger;
 import profiler;
-import resizeToggles;
 
 import window;
 
@@ -80,10 +79,6 @@ class graphic::app {
         std::optional<uint32_t> abandonedAcquire;
         // 다시 만들기가 필요하지만 최소화 등으로 미룸
         bool swapchainStale = false;
-        // 요청 기준: 미지원으로 FIFO가 되어도 매 프레임 재생성하지 않게
-        bool immediateRequested = false;
-        // 0은 아직 present 없음
-        std::uint64_t lastPresentId = 0;
 
         std::optional<graphic::text::Renderer> textRenderer;
 
@@ -128,7 +123,6 @@ class graphic::app {
     // 첫 창이 생길 때 그 surface로 장치를 고름
     bool deviceReady = false;
     device::TimestampCaps timestampCaps;
-    bool presentWaitEnabled = false;
 
     vk::raii::CommandPool commandPool = nullptr;
 
@@ -179,9 +173,6 @@ class graphic::app {
     void drawFrame();
     // 모르는 id는 false
     bool drawFrame(TargetId id);
-    // 마지막 present가 화면에 반영되거나 cap이 지날 때까지 대기. 모르는 id는
-    // 무시. present wait 미지원이면 GPU 완료와 present 펜스까지만
-    void waitLastPresent(TargetId id, std::chrono::nanoseconds cap);
 
     void drawText(
         std::string_view utf8,
@@ -332,11 +323,6 @@ namespace {
     constexpr uint64_t kWaitTimeoutNs = 1'000'000'000;
     // 넘으면 가장 오래된 것부터 파괴(스펙이 허용하는지 불명)
     constexpr size_t kMaxRetired = 16;
-
-    bool wantsImmediatePresent() {
-        return resizeToggles::flags().immediate &&
-               resizeToggles::liveResizing();
-    }
 }
 
 void graphic::app::recreateSwapchain(Target& target, bool forced) {
@@ -370,17 +356,10 @@ void graphic::app::recreateSwapchain(Target& target, bool forced) {
 
     // oldSwapchain 인계 금지: 스케일링 사용 시 MoltenVK에서 화면이 검게 됨
     target.swapChain = nullptr;
-    target.lastPresentId = 0;
-    target.immediateRequested = wantsImmediatePresent();
     // 생성에 쓴 extent 그대로: currentExtent는 호출마다 달라질 수 있음
     std::tie(target.swapChain, target.swapChainExtent) =
         swapchain::createSwapChain(
-            physicalDevice,
-            device,
-            target.surface,
-            win,
-            nullptr,
-            target.immediateRequested
+            physicalDevice, device, target.surface, win
         );
 
     SwapChainSupportDetails swapchainSupport =
@@ -510,41 +489,6 @@ bool graphic::app::drawFrame(TargetId id) {
     return it != targets.end() && drawTarget(*it->second);
 }
 
-void graphic::app::waitLastPresent(
-    TargetId id,
-    std::chrono::nanoseconds cap
-) {
-    std::scoped_lock lock(renderMutex);
-
-    auto it = targets.find(id);
-    if (it == targets.end())
-        return;
-    Target& target = *it->second;
-
-    auto deadline = std::chrono::steady_clock::now() + cap;
-    auto leftNs = [&] {
-        auto left = deadline - std::chrono::steady_clock::now();
-        return static_cast<uint64_t>(std::max<std::int64_t>(
-            0,
-            std::chrono::duration_cast<std::chrono::nanoseconds>(left).count()
-        ));
-    };
-
-    uint32_t last =
-        (target.currentFrame + MAX_FRAMES_IN_FLIGHT - 1) % MAX_FRAMES_IN_FLIGHT;
-    std::ignore = device.waitForFences(
-        *target.inFlightFences[last], vk::True, leftNs()
-    );
-    if (presentWaitEnabled && target.lastPresentId != 0 && *target.swapChain) {
-        std::ignore =
-            target.swapChain.waitForPresent(target.lastPresentId, leftNs());
-        return;
-    }
-    std::ignore = device.waitForFences(
-        *target.presentFences[last], vk::True, leftNs()
-    );
-}
-
 bool graphic::app::drawTarget(Target& target) {
     Window& win = *target.window;
     uint32_t& currentFrame = target.currentFrame;
@@ -588,9 +532,7 @@ bool graphic::app::drawTarget(Target& target) {
                       target.swapChainImageViews.empty() ||
                       target.renderFinishedSemaphores.size() !=
                           target.swapChainImages.size();
-    bool presentModeStale =
-        target.immediateRequested != wantsImmediatePresent();
-    recreateSwapchain(target, incomplete || presentModeStale);
+    recreateSwapchain(target, incomplete);
     if (target.swapchainStale)
         return false;
 
@@ -708,13 +650,6 @@ bool graphic::app::drawTarget(Target& target) {
             .swapchainCount = 1, .pFences = &*target.presentFences[currentFrame]
         };
 
-        std::uint64_t presentId = target.lastPresentId + 1;
-        vk::PresentIdKHR presentIdInfo{
-            .swapchainCount = 1, .pPresentIds = &presentId
-        };
-        if (presentWaitEnabled)
-            presentFenceInfo.pNext = &presentIdInfo;
-
         vk::PresentInfoKHR presentInfo{
             .pNext = &presentFenceInfo,
             .waitSemaphoreCount = 1,
@@ -728,7 +663,6 @@ bool graphic::app::drawTarget(Target& target) {
         profiler::Scope presentScope("Present");
         device.resetFences(*target.presentFences[currentFrame]);
         result = presentQueue.presentKHR(presentInfo);
-        target.lastPresentId = presentId;
     } catch (...) {
         target.needsRecovery = true;
         if (!submitted) {
@@ -816,15 +750,9 @@ void graphic::app::collectGpuTimes(Target& target, uint32_t slot) {
 }
 
 void graphic::app::initSwapchain(Target& target) {
-    target.immediateRequested = wantsImmediatePresent();
     std::tie(target.swapChain, target.swapChainExtent) =
         swapchain::createSwapChain(
-            physicalDevice,
-            device,
-            target.surface,
-            *target.window,
-            nullptr,
-            target.immediateRequested
+            physicalDevice, device, target.surface, *target.window
         );
     target.swapChainImages =
         swapchain::createImages(device, target.swapChain);
@@ -917,19 +845,8 @@ void graphic::app::initVulkan() {
 void graphic::app::initDevice(const vk::raii::SurfaceKHR& firstSurface) {
     physicalDevice = device::pickPhysicalDevice(instance, firstSurface);
 
-    presentWaitEnabled = resizeToggles::flags().wait &&
-                         device::supportsPresentWait(physicalDevice);
-    if (resizeToggles::flags().wait)
-        Logger::Log(
-            std::format(
-                "resize wait: present wait {}",
-                presentWaitEnabled ? "on" : "unsupported, fences only"
-            ),
-            "Info"
-        );
-    std::tie(device, graphicsQueue, presentQueue) = device::createLogicalDevice(
-        physicalDevice, firstSurface, presentWaitEnabled
-    );
+    std::tie(device, graphicsQueue, presentQueue) =
+        device::createLogicalDevice(physicalDevice, firstSurface);
 
     commandPool =
         command::createCommandPool(physicalDevice, device, firstSurface);
