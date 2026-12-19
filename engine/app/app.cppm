@@ -20,11 +20,8 @@ import input;
 import luau;
 import menu;
 import globalshortcut;
-import luauClipboardImpl;
-import luauAudioImpl;
-import luauGlobalShortcutImpl;
-import luauPowerImpl;
 import notify;
+import appServices;
 import desktopServices;
 import guiBridge;
 import sdlDialogBackend;
@@ -33,7 +30,6 @@ import profiler;
 import profilerPause;
 import profilerWindow;
 
-import osinfo;
 import logger;
 
 import std;
@@ -78,7 +74,7 @@ class app::app {
     static void afterRender(app& obj);
 
     VideoSystem video;
-    // gamepadImpl보다 나중에 해제
+    // services보다 나중에 해제
     GamepadSystem gamepadSystem;
 
     graphic::app renderer;
@@ -111,12 +107,7 @@ class app::app {
     // entries보다 오래 살아야 함
     std::unique_ptr<menu::Backend> menus;
     // luaState보다 오래 살아야 함
-    std::unique_ptr<luau::object::DialogBackend> dialogs;
-    // dialogs가 SDL 구현일 때만
-    SdlDialogBackend* sdlDialogs = nullptr;
-    luau::service::Lazy<luau::service::DialogService> dialogService{[this] {
-        return std::make_unique<luau::service::DialogService>(dialogs.get());
-    }};
+    AppServices services;
 
     // 창은 전부 스크립트가 만듦. 닫힌 창의 객체는 State가 끝날 때까지 남김:
     // 스크립트가 핸들을 쥐고 있음. luaState보다 먼저 선언 (종료 훅)
@@ -224,71 +215,6 @@ class app::app {
 
     bool quitRequested = false;
     LuauEngineImpl engineImpl;
-    // 서비스는 처음 허용된 GetService에서 만듦. 없으면 알림을 건너뜀
-    LuauGamepadImpl gamepadImpl;
-    luau::service::Lazy<luau::object::GamepadObject> gamepadService{[this] {
-        return std::make_unique<luau::object::GamepadObject>(gamepadImpl);
-    }};
-    // shortcutImpl보다 오래 살아야 함
-    std::unique_ptr<globalshortcut::Backend> shortcutBackend;
-    LuauGlobalShortcutImpl shortcutImpl{*shortcutBackend, os::os == os::macOS};
-    luau::service::Lazy<luau::object::GlobalShortcutObject> shortcutService{
-        [this] {
-            return std::make_unique<luau::object::GlobalShortcutObject>(
-                shortcutImpl
-            );
-        }
-    };
-    LuauClipboardImpl clipboardImpl;
-    luau::service::Lazy<luau::object::ClipboardObject> clipboardService{[this] {
-        return std::make_unique<luau::object::ClipboardObject>(clipboardImpl);
-    }};
-    LuauAudioImpl audioImpl;
-    luau::service::Lazy<luau::object::AudioObject> audioService{[this] {
-        return std::make_unique<luau::object::AudioObject>(audioImpl);
-    }};
-    // 보이스가 멈출 때마다 메인 스레드 작업을 하나만 올림
-    std::atomic<bool> audioWakeQueued{false};
-    void notifyAudioEnded() {
-        if (audioWakeQueued.exchange(true))
-            return;
-        tasks.post(
-            [this] {
-                audioWakeQueued = false;
-                if (auto* a = audioService.find())
-                    a->poll();
-            },
-            &audioImpl
-        );
-    }
-    // OpenAL이 이벤트를 버려도 Ended가 늦을 뿐 사라지지 않게: 재생 중에만
-    // 느리게 확인. 재생 중인 보이스가 없으면 아무것도 예약하지 않음
-    static constexpr std::chrono::milliseconds kAudioSweepInterval{500};
-    bool audioSweepArmed = false;
-    void armAudioSweep() {
-        if (audioSweepArmed || !audioBusy())
-            return;
-        audioSweepArmed = true;
-        tasks.postDelayed(
-            kAudioSweepInterval,
-            [this] {
-                audioSweepArmed = false;
-                if (auto* a = audioService.find())
-                    a->poll();
-            },
-            &audioImpl
-        );
-    }
-    bool audioBusy() const {
-        auto* a = audioService.find();
-        return a && a->busy();
-    }
-    LuauPowerImpl powerImpl;
-    luau::service::Lazy<luau::object::PowerObject> powerService{[this] {
-        return std::make_unique<luau::object::PowerObject>(powerImpl);
-    }};
-    std::chrono::steady_clock::time_point lastPowerPoll =
-        std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point lastTick =
         std::chrono::steady_clock::now();
 
@@ -313,24 +239,16 @@ class app::app {
               backends.menu ? std::move(backends.menu)
                             : std::make_unique<menu::NullBackend>()
           ),
-          dialogs(std::move(backends.dialogs)),
-          shortcutBackend(
-              backends.shortcuts
-                  ? std::move(backends.shortcuts)
-                  : std::make_unique<globalshortcut::NullBackend>()
+          services(
+              tasks,
+              std::move(backends.dialogs),
+              [this](auto* object) { return sdlWindowOf(object); },
+              std::move(backends.dialogDismisser),
+              std::move(backends.shortcuts)
           ),
           desktop(std::move(backends.notify)),
           trackingTimer(std::move(backends.trackingTimer)),
           engineImpl(launch.args, [this] { quitRequested = true; }) {
-        if (!dialogs) {
-            auto sdl = std::make_unique<SdlDialogBackend>(
-                [this](auto* object) { return sdlWindowOf(object); },
-                std::move(backends.dialogDismisser)
-            );
-            sdlDialogs = sdl.get();
-            dialogs = std::move(sdl);
-        }
-
         if (profilerAllowed) {
             menus->addProfilerItem();
             engineImpl.onBreakpoint = [this] { requestBreakpoint(); };
@@ -366,16 +284,7 @@ class app::app {
         luau::library::registerDefaultLibraries(*luaState);
         luau::object::engine(*luaState).setBackend(&engineImpl);
         luau::object::registerDefaultObjects(*luaState);
-        auto* L = *luaState;
-        luau::object::addService(L, "Gamepad", gamepadService.factory());
-        luau::object::addService(
-            L, "GlobalShortcut", shortcutService.factory()
-        );
-        luau::object::addService(L, "Clipboard", clipboardService.factory());
-        luau::object::addService(L, "Audio", audioService.factory());
-        audioImpl.setEndedNotifier([this] { notifyAudioEnded(); });
-        luau::object::addService(L, "Power", powerService.factory());
-        luau::object::addService(L, "Dialog", dialogService.factory());
+        services.install(*luaState);
         desktop.install(*luaState);
 
         luau::object::registerInstanceLibrary(*luaState);
@@ -437,9 +346,7 @@ class app::app {
     ~app() {
         trackingTimer.reset();
 
-        // 콜백이 더 불리지 않게 한 뒤 올려 둔 작업을 지움
-        audioImpl.close();
-        tasks.cancelOwner(&audioImpl);
+        services.closeAudio();
 
         for (Entry& s : entries)
             s.frames.stop();
@@ -692,7 +599,8 @@ void app::app::reapClosed() {
             s.frames.setFps(0);
             s.detached = true;
         }
-        if (sdlDialogs && !sdlDialogs->release(*s.window))
+        if (SdlDialogBackend* sdl = services.sdlDialogs();
+            sdl && !sdl->release(*s.window))
             continue;
 
         std::scoped_lock lock(entriesMutex);
@@ -1109,12 +1017,12 @@ void app::app::run() {
             .input = inputHandler,
         },
         {
-            .gamepadImpl = gamepadImpl,
-            .gamepad = gamepadService,
-            .clipboard = clipboardService,
-            .power = powerService,
-            .shortcutImpl = shortcutImpl,
-            .shortcut = shortcutService,
+            .gamepadImpl = services.gamepadImpl(),
+            .gamepad = services.gamepadLazy(),
+            .clipboard = services.clipboardLazy(),
+            .power = services.powerLazy(),
+            .shortcutImpl = services.shortcutImpl(),
+            .shortcut = services.shortcutLazy(),
             .desktop = desktop,
             .themeChanged =
                 [this] {
@@ -1195,12 +1103,7 @@ void app::app::run() {
 
         eventsScope.reset();
 
-        auto tick = std::chrono::steady_clock::now();
-        if (tick - lastPowerPoll >= luau::object::kPowerPollInterval) {
-            lastPowerPoll = tick;
-            if (auto* p = powerService.find())
-                p->poll();
-        }
+        services.pollPower(std::chrono::steady_clock::now());
         if (pause.running())
             stepFrame();
 
@@ -1210,11 +1113,11 @@ void app::app::run() {
         }
 
         reapClosed();
-        armAudioSweep();
+        services.armAudioSweep();
 
         if (exitPolicy.update(
                 hasLiveWindow(),
-                tasks.hasPending() || audioBusy()
+                tasks.hasPending() || services.audioBusy()
             ))
             quit = true;
 
@@ -1229,8 +1132,8 @@ void app::app::run() {
     }
 
     // 창이 다 닫힌 뒤의 대화상자 표시 방지
-    if (sdlDialogs)
-        tasks.cancelOwner(sdlDialogs);
+    if (SdlDialogBackend* sdl = services.sdlDialogs())
+        tasks.cancelOwner(sdl);
 
     // 대화상자를 끝내는 중인 창. 끝낼 수 없는 OS에서도 상한까지만 기다림
     constexpr auto kQuitWait = std::chrono::seconds(5);
