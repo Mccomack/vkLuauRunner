@@ -2,6 +2,9 @@ module;
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 #include <cstddef>
+#if defined(__APPLE__)
+#include "cocoaMetalLayer.h"
+#endif
 
 export module window;
 
@@ -241,6 +244,9 @@ vk::raii::SurfaceKHR Window::createSurface(
     vk::SurfaceKHR::CType surface{};
 
     SDL_Vulkan_CreateSurface(window, *instance, nullptr, &surface);
+#if defined(__APPLE__)
+    vkPinMetalLayerTopLeft(window);
+#endif
 
     return vk::raii::SurfaceKHR(instance, surface);
 }
