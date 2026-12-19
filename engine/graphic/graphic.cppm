@@ -158,8 +158,23 @@ class graphic::app {
     );
     void initFrameResources(Target& target, bool withText);
 
+    struct Prepared {
+        enum class Status : std::uint8_t {
+            Acquired,
+            Skipped,
+            NeedsRecreate,
+            NotAcquired
+        };
+        Status status;
+        uint32_t imageIndex = 0;
+    };
+
     // present까지 마쳤으면 true
     bool drawTarget(Target& target);
+    Prepared prepare(Target& target);
+    bool waitFrameFences(Target& target);
+    Prepared acquireImage(Target& target);
+    bool render(Target& target, Prepared prepared);
     void collectGpuTimes(Target& target, uint32_t slot);
     void recoverPresentation(Target& target);
     bool settleTarget(Target& target);
@@ -504,39 +519,25 @@ bool graphic::app::drawFrame(TargetId id, bool vsync) {
 }
 
 bool graphic::app::drawTarget(Target& target) {
-    Window& win = *target.window;
-    uint32_t& currentFrame = target.currentFrame;
+    return render(target, prepare(target));
+}
 
-    if (win.isMinimizedFlagSet())
-        return false;
+graphic::app::Prepared graphic::app::prepare(Target& target) {
+    using enum Prepared::Status;
+
+    if (target.window->isMinimizedFlagSet())
+        return {Skipped};
 
     purgeRetired(target);
     if (target.needsRecovery) {
         recoverPresentation(target);
         if (target.needsRecovery)
-            return false;
+            return {Skipped};
     }
 
-    {
-        profiler::Scope wait("Wait fences");
-        if (device.waitForFences(
-                *target.presentFences[currentFrame], vk::True, kWaitTimeoutNs
-            ) == vk::Result::eTimeout) {
-            Logger::Log(
-                "present fence timed out; recreating the swapchain", "Warn"
-            );
-            retirePresent(target);
-        }
-
-        // acquire 전에 기다림: 시간 초과로 건너뛸 때 얻은 이미지가 남지 않게
-        if (device.waitForFences(
-                *target.inFlightFences[currentFrame], vk::True, kWaitTimeoutNs
-            ) == vk::Result::eTimeout) {
-            Logger::Log("frame fence timed out; skipping this frame", "Warn");
-            return false;
-        }
-    }
-    collectGpuTimes(target, currentFrame);
+    if (!waitFrameFences(target))
+        return {Skipped};
+    collectGpuTimes(target, target.currentFrame);
 
     if (images && images->hasPending())
         images->collect(completedSerial());
@@ -549,26 +550,74 @@ bool graphic::app::drawTarget(Target& target) {
     bool presentModeStale = target.vsync != target.swapchainVsync;
     recreateSwapchain(target, incomplete || presentModeStale);
     if (target.swapchainStale)
+        return {Skipped};
+
+    return acquireImage(target);
+}
+
+// inFlight 시간 초과면 false
+bool graphic::app::waitFrameFences(Target& target) {
+    uint32_t currentFrame = target.currentFrame;
+    profiler::Scope wait("Wait fences");
+    if (device.waitForFences(
+            *target.presentFences[currentFrame], vk::True, kWaitTimeoutNs
+        ) == vk::Result::eTimeout) {
+        Logger::Log(
+            "present fence timed out; recreating the swapchain", "Warn"
+        );
+        retirePresent(target);
+    }
+
+    // acquire 전에 기다림: 시간 초과로 건너뛸 때 얻은 이미지가 남지 않게
+    if (device.waitForFences(
+            *target.inFlightFences[currentFrame], vk::True, kWaitTimeoutNs
+        ) == vk::Result::eTimeout) {
+        Logger::Log("frame fence timed out; skipping this frame", "Warn");
         return false;
+    }
+    return true;
+}
+
+graphic::app::Prepared graphic::app::acquireImage(Target& target) {
+    using enum Prepared::Status;
 
     std::optional<profiler::Scope> acquireScope(std::in_place, "Acquire");
     auto [result, imageIndex] = target.swapChain.acquireNextImage(
-        kWaitTimeoutNs, *target.imageAvaliableSemaphores[currentFrame], nullptr
+        kWaitTimeoutNs,
+        *target.imageAvaliableSemaphores[target.currentFrame],
+        nullptr
     );
     acquireScope.reset();
-    if (result == vk::Result::eErrorOutOfDateKHR) {
-        recreateSwapchain(target, true);
+    if (result == vk::Result::eErrorOutOfDateKHR)
+        return {NeedsRecreate};
+    if (result == vk::Result::eTimeout || result == vk::Result::eNotReady)
+        return {NotAcquired};
+    return {Acquired, imageIndex};
+}
 
-        return false;
-    } else if (
-        result == vk::Result::eTimeout || result == vk::Result::eNotReady
-    ) {
-        // 얻지 못하면 세마포어는 그대로
-        Logger::Log(
-            "swapchain image acquire timed out; skipping this frame", "Warn"
-        );
-        return false;
+bool graphic::app::render(Target& target, Prepared prepared) {
+    using enum Prepared::Status;
+
+    switch (prepared.status) {
+        case Skipped:
+            return false;
+        case NeedsRecreate:
+            recreateSwapchain(target, true);
+            return false;
+        case NotAcquired:
+            // 얻지 못하면 세마포어는 그대로
+            Logger::Log(
+                "swapchain image acquire timed out; skipping this frame", "Warn"
+            );
+            return false;
+        case Acquired:
+            break;
     }
+
+    Window& win = *target.window;
+    uint32_t& currentFrame = target.currentFrame;
+    uint32_t imageIndex = prepared.imageIndex;
+    vk::Result result;
 
     bool submitted = false;
     try {
