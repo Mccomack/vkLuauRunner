@@ -10,21 +10,17 @@ import std;
 namespace fs = std::filesystem;
 
 export class Config {
-    Config();
-
     bool loaded;
     const fs::path path;
 
     nlohmann::json j;
 
    public:
-    explicit Config(fs::path Path);
+    explicit Config(fs::path Path = os::appPath / "config.json");
     ~Config();
 
     Config(const Config&) = delete;
     Config& operator=(const Config&) = delete;
-
-    static Config& getInstance();
 
     bool New();
 
@@ -60,11 +56,6 @@ export class Config {
     }
 };
 
-Config::Config()
-    : loaded(false),
-      path(os::appPath / "config.json"),
-      j(nullptr) {}
-
 Config::Config(fs::path Path)
     : loaded(false),
       path(Path),
@@ -74,12 +65,6 @@ Config::~Config() {
     if (loaded) {
         this->Save();
     }
-}
-
-Config& Config::getInstance() {
-    static Config instance;
-
-    return instance;
 }
 
 // create config file if not exists.

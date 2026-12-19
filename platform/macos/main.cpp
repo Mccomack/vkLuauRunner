@@ -18,13 +18,10 @@ import cocoaNotifyBackend;
 import cocoaDialogDismisser;
 import cocoaTrackingTimer;
 
-namespace {
-    Config& config = Config::getInstance();
-}
-
 int main(int argc, char** argv) {
     std::ios_base::sync_with_stdio(false);
 
+    Config config;
     config.New();
     config.Load();
 

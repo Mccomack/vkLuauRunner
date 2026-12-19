@@ -16,13 +16,10 @@ import luau;
 import menu;
 import notifySendBackend;
 
-namespace {
-    Config& config = Config::getInstance();
-}
-
 int main(int argc, char** argv) {
     std::ios_base::sync_with_stdio(false);
 
+    Config config;
     config.New();
     config.Load();
 
