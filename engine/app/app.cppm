@@ -11,6 +11,7 @@ import fsio;
 import graphic;
 import frameDriver;
 import exitPolicy;
+import loopPolicy;
 import luauWindowImpl;
 import luauEngineImpl;
 import luauGamepadImpl;
@@ -39,31 +40,6 @@ import std;
 
 export namespace app {
     class app;
-
-    constexpr int kDefaultFpsLimit = 60;
-    constexpr std::chrono::nanoseconds kMaxIdle = std::chrono::milliseconds(10);
-    constexpr std::chrono::nanoseconds kPausedMaxIdle = std::chrono::seconds(1);
-
-    bool isContinuousInput(const SDL_Event& e) {
-        switch (e.type) {
-            case SDL_EVENT_MOUSE_MOTION:
-            case SDL_EVENT_MOUSE_WHEEL:
-            case SDL_EVENT_FINGER_MOTION:
-            case SDL_EVENT_PEN_MOTION:
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    // 정상 루프가 이번에 깨어났을 시점인지
-    bool trackingStepDue(
-        std::chrono::nanoseconds untilNextDraw,
-        std::chrono::nanoseconds sinceLastTick
-    ) {
-        return untilNextDraw <= std::chrono::nanoseconds::zero() ||
-               sinceLastTick >= kMaxIdle;
-    }
 
     // OS가 메인 스레드를 자기 루프에 가둔 동안(창 끌기, 크기 조절)에도
     // 메인 스레드에서 도는 주기 타이머
@@ -1175,7 +1151,8 @@ void app::app::run() {
 
             inputHandler.process(e);
             // 상한을 넘은 이동도 호버는 갱신: 호버 신호는 바뀔 때만
-            bool toLua = !isContinuousInput(e) || pause.admitContinuousInput();
+            bool toLua =
+                !input::isContinuousInput(e) || pause.admitContinuousInput();
             if (!toLua && e.type != SDL_EVENT_MOUSE_MOTION)
                 continue;
 

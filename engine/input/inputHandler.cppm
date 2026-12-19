@@ -12,6 +12,18 @@ import std;
 
 export namespace input {
     class handler;
+
+    bool isContinuousInput(const SDL_Event& e) {
+        switch (e.type) {
+            case SDL_EVENT_MOUSE_MOTION:
+            case SDL_EVENT_MOUSE_WHEEL:
+            case SDL_EVENT_FINGER_MOTION:
+            case SDL_EVENT_PEN_MOTION:
+                return true;
+            default:
+                return false;
+        }
+    }
 }
 
 // 메인 스레드 전용. SDL 이벤트를 받아 키와 마우스 상태를 추적
