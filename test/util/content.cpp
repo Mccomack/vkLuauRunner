@@ -5,7 +5,6 @@
 
 import std;
 import content;
-import osinfo;
 import vfs;
 
 namespace fs = std::filesystem;
@@ -351,7 +350,6 @@ namespace {
                 setEnv(content::kEnvName, oldEnv->c_str());
             else
                 unsetEnv(content::kEnvName);
-            content::reset();
         }
 
         static content::Launch init(std::vector<std::string> a) {
@@ -364,29 +362,18 @@ namespace {
     };
 }
 
-TEST(ContentInit, ResetRestoresDefaultRoot) {
-    InitGuard g;
-    Dir d;
-
-    InitGuard::init({"--content", d.path.string()});
-    ASSERT_NE(content::root(), os::appPath);
-    EXPECT_EQ(content::root(), fs::absolute(d.path));
-
-    content::reset();
-    EXPECT_EQ(content::root(), os::appPath);
-    EXPECT_TRUE(content::args().empty());
-}
-
 TEST(ContentInit, CliSetsRoot) {
     InitGuard g;
-    Dir d;
+    Dir d, e;
 
-    InitGuard::init({"--content", d.path.string()});
-    EXPECT_EQ(content::root(), fs::absolute(d.path));
-
-    Dir e;
-    InitGuard::init({"--content=" + e.path.string()});
-    EXPECT_EQ(content::root(), fs::absolute(e.path));
+    EXPECT_EQ(
+        InitGuard::init({"--content", d.path.string()}).root,
+        fs::absolute(d.path)
+    );
+    EXPECT_EQ(
+        InitGuard::init({"--content=" + e.path.string()}).root,
+        fs::absolute(e.path)
+    );
 }
 
 TEST(ContentInit, EnvSetsRootAndCliOverridesIt) {
@@ -394,37 +381,34 @@ TEST(ContentInit, EnvSetsRootAndCliOverridesIt) {
     Dir env, cli;
 
     setEnv(content::kEnvName, env.path.string().c_str());
-    InitGuard::init({});
-    EXPECT_EQ(content::root(), fs::absolute(env.path));
+    EXPECT_EQ(InitGuard::init({}).root, fs::absolute(env.path));
 
-    InitGuard::init({"--content", cli.path.string()});
-    EXPECT_EQ(content::root(), fs::absolute(cli.path));
+    EXPECT_EQ(
+        InitGuard::init({"--content", cli.path.string()}).root,
+        fs::absolute(cli.path)
+    );
 
     setEnv(content::kEnvName, (env.path / "nope").string().c_str());
-    InitGuard::init({"--content", cli.path.string()});
-    EXPECT_EQ(content::root(), fs::absolute(cli.path));
+    EXPECT_EQ(
+        InitGuard::init({"--content", cli.path.string()}).root,
+        fs::absolute(cli.path)
+    );
 }
 
-TEST(ContentInit, MissingDirectoryThrowsAndKeepsRootAndArgs) {
+TEST(ContentInit, MissingDirectoryThrows) {
     InitGuard g;
     Dir d;
 
-    InitGuard::init({"--content", d.path.string()});
     EXPECT_THROW(
         InitGuard::init({"--content", (d.path / "nope").string()}),
         std::runtime_error
     );
-    EXPECT_EQ(content::root(), fs::absolute(d.path));
-    EXPECT_EQ(
-        content::args(), (std::vector<std::string>{"--content", d.path.string()})
-    );
 
     setEnv(content::kEnvName, (d.path / "nope").string().c_str());
     EXPECT_THROW(InitGuard::init({}), std::runtime_error);
-    EXPECT_EQ(content::root(), fs::absolute(d.path));
 }
 
-TEST(ContentInit, ArgsAreStoredWithoutTheProgramName) {
+TEST(ContentInit, ArgsExcludeTheProgramName) {
     InitGuard g;
     Dir d;
 
@@ -435,8 +419,6 @@ TEST(ContentInit, ArgsAreStoredWithoutTheProgramName) {
     };
     EXPECT_EQ(launch.args, expected);
     EXPECT_EQ(launch.root, fs::absolute(d.path));
-    EXPECT_EQ(content::args(), expected);
 
-    InitGuard::init({});
-    EXPECT_TRUE(content::args().empty());
+    EXPECT_TRUE(InitGuard::init({}).args.empty());
 }

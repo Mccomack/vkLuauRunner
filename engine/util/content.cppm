@@ -89,22 +89,11 @@ export namespace content {
         std::vector<std::string> args;
     };
 
-    // 시작 때 한 번. 안 부르면 root()는 os::appPath
+    // --content 값이 비거나 cli, env 폴더 없으면 std::runtime_error
     Launch init(int argc, char** argv);
-
-    void reset();
-
-    const fs::path& root();
-
-    // init에 받은 명령줄 인자 (프로그램 이름 제외)
-    const std::vector<std::string>& args();
 }
 
 namespace {
-    fs::path gRoot;
-    bool gInitialized = false;
-    std::vector<std::string> gArgs;
-
     fs::path explicitDir(const fs::path& p) {
         std::error_code ec;
         fs::path abs = fs::absolute(p, ec);
@@ -366,25 +355,7 @@ content::Launch content::init(int argc, char** argv) {
 
     s.fallback = os::appPath;
 
-    Launch launch{
+    return Launch{
         locate(s), std::vector<std::string>(args.begin(), args.end())
     };
-    gRoot = launch.root;
-    gArgs = launch.args;
-    gInitialized = true;
-    return launch;
-}
-
-void content::reset() {
-    gInitialized = false;
-    gRoot.clear();
-    gArgs.clear();
-}
-
-const fs::path& content::root() {
-    return gInitialized ? gRoot : os::appPath;
-}
-
-const std::vector<std::string>& content::args() {
-    return gArgs;
 }
