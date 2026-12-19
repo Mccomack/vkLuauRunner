@@ -2,12 +2,14 @@ module;
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 #include <cstddef>
+#include <cstdlib>
 #if defined(__APPLE__)
 #include "cocoaMetalLayer.h"
 #endif
 
 export module window;
 
+import logger;
 import std;
 import vulkan;
 
@@ -209,6 +211,13 @@ export class VideoSystem {
     VideoSystem& operator=(const VideoSystem&) = delete;
 };
 
+namespace {
+    bool envOn(const char* name) {
+        const char* value = std::getenv(name);
+        return value && std::string_view(value) == "1";
+    }
+}
+
 void Window::initSDL(uint32_t width, uint32_t height, bool visible) {
     SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
 
@@ -245,7 +254,10 @@ vk::raii::SurfaceKHR Window::createSurface(
 
     SDL_Vulkan_CreateSurface(window, *instance, nullptr, &surface);
 #if defined(__APPLE__)
-    vkPinMetalLayerTopLeft(window);
+    if (envOn("VKLR_NO_GRAVITY"))
+        Logger::Log("VKLR_NO_GRAVITY: contentsGravity left as default", "Info");
+    else
+        vkPinMetalLayerTopLeft(window);
     vkPresentMetalLayerWithTransaction(window);
 #endif
 
@@ -254,6 +266,11 @@ vk::raii::SurfaceKHR Window::createSurface(
 
 void VideoSystem::initVideo() {
     SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
+    // SDL_Metal_CreateView 전에만 반영: 첫 창 생성 전
+    if (envOn("VKLR_NO_AUTORESIZE")) {
+        SDL_SetHint(SDL_HINT_VIDEO_METAL_AUTO_RESIZE_DRAWABLE, "0");
+        Logger::Log("VKLR_NO_AUTORESIZE: drawable auto resize off", "Info");
+    }
 
     if (!SDL_Init(SDL_INIT_VIDEO))
         throw std::runtime_error(SDL_GetError());
