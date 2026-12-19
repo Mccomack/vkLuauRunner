@@ -28,7 +28,7 @@ import sdlDialogBackend;
 import ui;
 import profiler;
 import profilerPause;
-import profilerWindow;
+import profilerControl;
 
 import logger;
 
@@ -80,25 +80,9 @@ class app::app {
     graphic::app renderer;
     input::handler inputHandler;
 
-    const bool profilerAllowed;
     // renderer보다 먼저 해제
-    std::unique_ptr<ProfilerWindow> profilerWindow;
-    void toggleProfiler();
-    void openProfiler();
-    // 앱이 정지해 있으면 재개: 정지를 풀 창이 없어짐
-    void closeProfiler();
-    void drawProfiler();
-
-    profiler::Pause pause;
-    // 중단점을 부른 프레임. 기록 중이 아니었으면 비어 있음
-    std::optional<std::uint64_t> breakFrame;
-    // 프로파일러 보기 고정과 함께 바꿈
-    void setPaused(bool paused);
-    void requestBreakpoint();
-    // 프레임 간격과 예약 작업에서 정지한 시간을 뺌
-    void shiftClocks(std::chrono::steady_clock::duration by);
-    // 루프 바퀴나 pump의 프레임 경계
-    void finishTick();
+    ProfilerControl profilerControl;
+    profiler::Pause& pause = profilerControl.pause();
 
     ExitPolicy exitPolicy;
 
@@ -234,7 +218,16 @@ class app::app {
         Backends backends = {}
     )
         : renderer(launch.root),
-          profilerAllowed(options.profilerAllowed),
+          profilerControl(
+              options.profilerAllowed,
+              renderer,
+              [this](std::chrono::steady_clock::duration by) {
+                  lastTick += by;
+                  for (Entry& s : entries)
+                      s.lastRender += by;
+                  tasks.shiftTimers(by);
+              }
+          ),
           menus(
               backends.menu ? std::move(backends.menu)
                             : std::make_unique<menu::NullBackend>()
@@ -249,9 +242,11 @@ class app::app {
           desktop(std::move(backends.notify)),
           trackingTimer(std::move(backends.trackingTimer)),
           engineImpl(launch.args, [this] { quitRequested = true; }) {
-        if (profilerAllowed) {
+        if (profilerControl.isAllowed()) {
             menus->addProfilerItem();
-            engineImpl.onBreakpoint = [this] { requestBreakpoint(); };
+            engineImpl.onBreakpoint = [this] {
+                profilerControl.requestBreakpoint();
+            };
         }
         menus->setTextMeasure([this](std::string_view text, float size) {
             return renderer.measureText(text, size).x;
@@ -463,7 +458,7 @@ void app::app::onMenuSignal(const SDL_Event& event) {
             luau::object::engine(*luaState).notifyAboutMenuClicked();
             return;
         case menu::Signal::ProfilerClick:
-            toggleProfiler();
+            profilerControl.toggle();
             return;
         case menu::Signal::ContextClick: {
             LuauWindowImpl* impl = nullptr;
@@ -665,9 +660,7 @@ FrameDriver* app::app::frameDriverOf(SDL_WindowID id) {
 }
 
 std::chrono::nanoseconds app::app::untilNextDraw() {
-    std::chrono::nanoseconds wait = pause.paused() ? kPausedMaxIdle : kMaxIdle;
-    if (profilerWindow)
-        wait = std::min(wait, profilerWindow->untilNextDraw());
+    std::chrono::nanoseconds wait = profilerControl.untilNextDraw();
     for (Entry& s : entries)
         if (s.window && !s.closing && s.frames.getFpsLimit() != 0)
             wait = std::min(wait, s.frames.untilNextFrame());
@@ -773,16 +766,7 @@ void app::app::renderFrames() {
         if (presented && lua)
             postFromLoop([&] { s.object.notifyRender(dt); });
     }
-
-    // 그리지 않는 동안에도 한 프레임이 끝없이 커지지 않게
-    constexpr std::int64_t kMaxFrameNs = 250'000'000;
-    profiler::Recorder& rec = profiler::recorder();
-    if (pause.running() && rec.enabled() &&
-        (drew || pause.stepping() ||
-         profiler::nowNs() - rec.currentStartNs() > kMaxFrameNs))
-        rec.endFrame();
-    finishTick();
-    drawProfiler();
+    profilerControl.endTick(drew);
 }
 
 // 이벤트 폴링과 창 정리는 정상 루프로 미룸. Lua 핸들러는 drain에서 실행
@@ -800,7 +784,7 @@ void app::app::pumpFrame() {
         if (trackingStepDue(untilNextDraw(), sinceTick)) {
             // 스텝은 정상 루프 한 바퀴로만
             if (pause.stepping()) {
-                drawProfiler();
+                profilerControl.draw();
             } else {
                 if (pause.running()) {
                     drainTasks();
@@ -818,111 +802,6 @@ void app::app::pumpFrame() {
         Logger::Log("unknown exception while pumping frame", "Error");
     }
     pumpAllowed = true;
-}
-
-void app::app::toggleProfiler() {
-    if (profilerWindow)
-        closeProfiler();
-    else
-        openProfiler();
-}
-
-void app::app::openProfiler() {
-    if (profilerWindow || !profilerAllowed)
-        return;
-    try {
-        profilerWindow = std::make_unique<ProfilerWindow>(
-            renderer,
-            ProfilerWindow::Controls{
-                .reason = [this] { return pause.reason(); },
-                .setPaused = [this](bool paused) { setPaused(paused); },
-                .step = [this] { pause.requestStep(); },
-            }
-        );
-    } catch (const std::exception& e) {
-        Logger::Log(std::format("cannot open profiler: {}", e.what()), "Error");
-    }
-}
-
-void app::app::closeProfiler() {
-    setPaused(false);
-    profilerWindow.reset();
-}
-
-// 프로파일러 실패로 앱을 끝내지 않음
-void app::app::drawProfiler() {
-    if (!profilerWindow)
-        return;
-    try {
-        profilerWindow->drawIfDue();
-    } catch (const std::exception& e) {
-        Logger::Log(std::format("profiler closed: {}", e.what()), "Error");
-        closeProfiler();
-    }
-}
-
-void app::app::setPaused(bool paused) {
-    auto now = std::chrono::steady_clock::now();
-    profiler::Recorder& rec = profiler::recorder();
-    if (paused) {
-        pause.pause(profiler::PauseReason::User, now);
-        profiler::pauseGate().setPaused(true);
-        rec.setPaused(true);
-    } else if (pause.paused()) {
-        shiftClocks(pause.resume(now));
-        profiler::pauseGate().setPaused(false);
-        breakFrame.reset();
-        rec.setPaused(false);
-        rec.restartFrame();
-    }
-    if (profilerWindow)
-        profilerWindow->redrawSoon();
-}
-
-void app::app::requestBreakpoint() {
-    if (!pause.running())
-        return;
-    pause.requestBreak();
-    profiler::Recorder& rec = profiler::recorder();
-    if (rec.enabled() && !breakFrame)
-        breakFrame = rec.currentFrame();
-}
-
-void app::app::shiftClocks(std::chrono::steady_clock::duration by) {
-    lastTick += by;
-    for (Entry& s : entries)
-        s.lastRender += by;
-    tasks.shiftTimers(by);
-    profiler::pauseGate().addShift(by);
-}
-
-void app::app::finishTick() {
-    bool stepped = pause.stepping();
-    if (stepped)
-        profiler::pauseGate().endStep();
-    if (!pause.endTick(std::chrono::steady_clock::now())) {
-        if (stepped)
-            profiler::recorder().refreeze();
-        return;
-    }
-
-    profiler::Recorder& rec = profiler::recorder();
-    if (breakFrame && rec.currentFrame() == *breakFrame)
-        rec.endFrame();
-    openProfiler();
-    if (!profilerWindow) {
-        Logger::Log("debug.breakpoint: no profiler window, resuming", "Warn");
-        setPaused(false);
-        return;
-    }
-    Logger::Log("debug.breakpoint: paused. Space resumes, N steps", "Info");
-    profiler::pauseGate().setPaused(true);
-    rec.setPaused(true);
-    rec.refreeze();
-    if (breakFrame)
-        rec.select(*breakFrame);
-    breakFrame.reset();
-    profilerWindow->redrawSoon();
 }
 
 void app::app::beforeRender(app& obj) {
@@ -1046,13 +925,7 @@ void app::app::run() {
     while (!quit) {
         beforeRender(*this);
 
-        if (auto paused = pause.beginTick(std::chrono::steady_clock::now())) {
-            shiftClocks(*paused);
-            profiler::recorder().restartFrame();
-            // 워커가 한 바퀴 돌고 메인 drain이 그 메시지를 받음
-            profiler::pauseGate().beginStep();
-            profiler::pauseGate().awaitStep(profiler::PauseGate::kStepWait);
-        }
+        profilerControl.beginTick();
 
         if (pause.running())
             drainTasks();
@@ -1073,23 +946,13 @@ void app::app::run() {
                 continue;
 
             // 엔진 단축키: 스크립트에 전달하지 않음
-            if (profilerAllowed &&
-                (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) &&
-                e.key.key == SDLK_F3) {
-                if (e.key.down && !e.key.repeat)
-                    toggleProfiler();
+            if (profilerControl.handleEvent(e))
                 continue;
-            }
-            if (profilerWindow && profilerWindow->handleEvent(e)) {
-                if (profilerWindow->wantsClose())
-                    closeProfiler();
-                continue;
-            }
 
             // 닫기 처리기가 Lua를 부름: 정지한 채 막지 않음
             if (e.type == SDL_EVENT_QUIT ||
                 e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
-                setPaused(false);
+                profilerControl.setPaused(false);
 
             inputHandler.process(e);
             // 상한을 넘은 이동도 호버는 갱신: 호버 신호는 바뀔 때만
