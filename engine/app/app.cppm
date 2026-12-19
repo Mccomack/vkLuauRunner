@@ -117,7 +117,7 @@ class app::app {
     bool pollEvent(SDL_Event& e);
     void drainTasks();
     void stepFrame();
-    void renderFrames();
+    void renderFrames(WindowList::FrameCaller caller);
     void pumpFrame();
     template <typename F>
     void postFromLoop(F&& notify);
@@ -386,10 +386,12 @@ bool app::app::pollEvent(SDL_Event& e) {
 void app::app::drainTasks() {
     profiler::Scope scope("Tasks");
     postedByLoop = 0;
-    tasks.drain();
+    std::size_t ran = tasks.drain();
     // 스텝은 워커 메시지의 Event 핸들러까지 같은 스텝에 닿게 한 번 더
     if (pause.stepping() && tasks.hasReady())
-        tasks.drain();
+        ran += tasks.drain();
+    if (ran > 0)
+        windows.forgetResizeDraws();
 }
 
 // 다른 스레드가 이 사이 post해도 waker의 SDL 이벤트가 대기를 깨움
@@ -414,13 +416,13 @@ void app::app::stepFrame() {
     });
 }
 
-void app::app::renderFrames() {
+void app::app::renderFrames(WindowList::FrameCaller caller) {
     // 끝나지 않는 정지 프레임에 구간이 쌓이지 않게
     std::optional<profiler::Ignore> pausedDraw;
     if (!pause.running())
         pausedDraw.emplace();
 
-    profilerControl.endTick(windows.drawFrames());
+    profilerControl.endTick(windows.drawFrames(caller));
 }
 
 // 이벤트 폴링과 창 정리는 정상 루프로 미룸. Lua 핸들러는 drain에서 실행
@@ -444,7 +446,7 @@ void app::app::pumpFrame() {
                     drainTasks();
                     stepFrame();
                 }
-                renderFrames();
+                renderFrames(WindowList::FrameCaller::TrackingPump);
             }
         }
         windows.markLoopTick();
@@ -590,7 +592,7 @@ void app::app::run() {
             ))
             quit = true;
 
-        renderFrames();
+        renderFrames(WindowList::FrameCaller::Loop);
 
         afterRender(*this);
 

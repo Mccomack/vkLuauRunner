@@ -7,6 +7,7 @@ export module windowList;
 import window;
 import graphic;
 import frameDriver;
+import lastResizeDraw;
 import loopPolicy;
 import luauWindowImpl;
 import input;
@@ -43,6 +44,7 @@ export class WindowList {
         SDL_WindowID id;
         // 타이머 스레드의 drawOverlay가 읽음
         std::atomic<bool> closing{false};
+        app::LastResizeDraw lastResizeDraw;
         // 그리기를 멈췄고 대화상자가 돌아오길 기다리는 중
         bool detached = false;
         std::chrono::steady_clock::time_point lastRender =
@@ -81,8 +83,15 @@ export class WindowList {
 
     bool drawEntry(Entry& entry);
     void drawOverlay(Entry& entry);
+    Entry* liveEntryOf(SDL_WindowID id);
+
+    static app::DrawSize drawSizeOf(const Window& window) {
+        return {window.getPixelSize(), window.cachedSize()};
+    }
 
    public:
+    enum class FrameCaller { Loop, TrackingPump };
+
     WindowList(
         graphic::app& renderer,
         input::handler& inputs,
@@ -138,7 +147,6 @@ export class WindowList {
         const luau::object::WindowObject::Spec& spec
     );
     SDL_Window* sdlWindowOf(luau::object::WindowObject* object);
-    FrameDriver* frameDriverOf(SDL_WindowID id);
     void onMenuClick(SDL_WindowID window, int tag, std::uintptr_t generation);
     void onContextMenuClick(
         SDL_WindowID window,
@@ -151,8 +159,9 @@ export class WindowList {
     void requestCloseAll(bool force = false);
     void forceCloseAll() { requestCloseAll(true); }
 
-    // 그린 창이 있으면 true
-    bool drawFrames();
+    // 그린 창이 있으면 true. 추적 펌프는 감시자가 이미 그린 화면을 건너뜀
+    bool drawFrames(FrameCaller caller);
+    void forgetResizeDraws();
     std::chrono::nanoseconds untilNextFrame(std::chrono::nanoseconds atMost);
     void markLoopTick();
     void shiftClocks(Duration by);
@@ -395,11 +404,11 @@ bool WindowList::drawEntry(Entry& entry) {
     return renderer.drawFrame(entry.target, entry.frames.getVSync());
 }
 
-FrameDriver* WindowList::frameDriverOf(SDL_WindowID id) {
+WindowList::Entry* WindowList::liveEntryOf(SDL_WindowID id) {
     std::scoped_lock lock(entriesMutex);
     for (Entry& s : entries)
         if (s.window && !s.closing && s.id == id)
-            return &s.frames;
+            return &s;
     return nullptr;
 }
 
@@ -413,7 +422,7 @@ std::chrono::nanoseconds WindowList::untilNextFrame(
 }
 
 // 정지 중에는 Lua 이벤트 없이 그림: 서 있는 Lua 큐에 쌓이지 않게
-bool WindowList::drawFrames() {
+bool WindowList::drawFrames(FrameCaller caller) {
     bool drew = false;
     for (Entry& s : entries) {
         if (!s.window || s.closing)
@@ -435,12 +444,36 @@ bool WindowList::drawFrames() {
             if (s.closing)
                 continue;
         }
+        bool pumping = caller == FrameCaller::TrackingPump;
+        app::DrawSize size = drawSizeOf(*s.window);
+        if (pumping && s.lastResizeDraw.covers(size)) {
+            Logger::Logf(
+                Logger::Level::Trace,
+                "PUMP skip same size {}x{}",
+                size.pixel.first,
+                size.pixel.second
+            );
+            continue;
+        }
+        if (pumping)
+            Logger::Logf(
+                Logger::Level::Trace,
+                "PUMP draw {}x{}",
+                size.pixel.first,
+                size.pixel.second
+            );
         bool presented = s.frames.draw();
+        s.lastResizeDraw.forget();
         drew = true;
         if (presented && lua)
             postFromLoop([&] { s.object.notifyRender(dt); });
     }
     return drew;
+}
+
+void WindowList::forgetResizeDraws() {
+    for (Entry& s : entries)
+        s.lastResizeDraw.forget();
 }
 
 void WindowList::markLoopTick() {
@@ -486,8 +519,9 @@ bool WindowList::resizingEventWatcher(void* userdata, SDL_Event* e) {
             );
             // 예외의 SDL C 프레임 통과 금지
             try {
-                if (FrameDriver* f = self->frameDriverOf(e->window.windowID))
-                    f->drawNow();
+                Entry* entry = self->liveEntryOf(e->window.windowID);
+                if (entry && entry->frames.drawNow())
+                    entry->lastResizeDraw.record(drawSizeOf(*entry->window));
             } catch (const std::exception& ex) {
                 Logger::Log(ex.what(), "Error");
             } catch (...) {
