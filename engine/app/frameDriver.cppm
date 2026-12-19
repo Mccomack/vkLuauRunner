@@ -16,6 +16,7 @@ export class FrameDriver {
     std::function<bool()> drawFn;
 
     std::atomic<int> fpsLimit{-1};
+    std::atomic<bool> vsync{true};
     std::atomic<int64_t> frameIntervalNs{0};
     std::atomic<int64_t> lastFrameNs{0};
     std::atomic<int64_t> lastLoopTickNs{0};
@@ -62,6 +63,9 @@ export class FrameDriver {
     }
 
     int getFpsLimit() const { return fpsLimit; }
+
+    void setVSync(bool enabled) { vsync = enabled; }
+    bool getVSync() const { return vsync; }
 
     // 마지막 1초간 그린 프레임 수
     void setFps(int fps) { measuredFps = fps; }

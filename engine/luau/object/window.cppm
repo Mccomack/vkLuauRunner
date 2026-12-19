@@ -63,6 +63,9 @@ export namespace luau::object {
         virtual int fpsLimit() const = 0;
         virtual void setFpsLimit(int fps) = 0;
         virtual int fps() const = 0;
+        // 끄면 IMMEDIATE. 미지원이면 켠 것과 같고 경고 한 번
+        virtual bool vsync() const = 0;
+        virtual void setVSync(bool enabled) = 0;
 
         // 포커스가 없는 창은 항상 false
         virtual bool keyDown(input::keyboard key) const = 0;
@@ -152,6 +155,7 @@ export namespace luau::object {
         Property<bool> focused;
         Property<int> fpsLimit;
         Property<int> fps;
+        Property<bool> vsync;
         Property<float> mouseX;
         Property<float> mouseY;
         Property<bool> mouseInside;
@@ -434,6 +438,11 @@ WindowObject::WindowObject(LuauWindow& window)
     });
 
     fps.bindGet([this](const int&) { return win.fps(); });
+    vsync.bindGet([this](const bool&) { return win.vsync(); });
+    vsync.bindSet([this](const bool&, const bool& req) {
+        win.setVSync(req);
+        return req;
+    });
     mouseX.bindGet([this](const float&) { return win.mousePosition().first; });
     mouseY.bindGet([this](const float&) { return win.mousePosition().second; });
     mouseInside.bindGet([this](const bool&) { return win.mouseInside(); });
@@ -514,6 +523,7 @@ WindowObject::WindowObject(LuauWindow& window)
         prop<EnumItem>{"Mode", kWindow, kWindow, &mode},
         prop<bool>{"Visible", kWindow, kWindow, &visible},
         prop<int>{"FpsLimit", kWindow, kWindow, &fpsLimit},
+        prop<bool>{"VSync", kWindow, kWindow, &vsync},
         prop<int>{"PixelWidth", kWindow, kWindow, &pixelWidth, true},
         prop<int>{"PixelHeight", kWindow, kWindow, &pixelHeight, true},
         prop<bool>{"Minimized", kWindow, kWindow, &minimized, true},

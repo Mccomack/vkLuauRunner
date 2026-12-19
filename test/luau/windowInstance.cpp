@@ -42,6 +42,9 @@ namespace {
         void setVisible(bool v) override { shown = v; calls.push_back("visible"); }
         int fpsLimit() const override { return fpsCap; }
         void setFpsLimit(int v) override { fpsCap = v; }
+        bool vsyncOn = true;
+        bool vsync() const override { return vsyncOn; }
+        void setVSync(bool v) override { vsyncOn = v; }
         bool textInput() const override { return text; }
         void setTextInput(bool v) override { text = v; }
         bool relativeMouse() const override { return relative; }
@@ -390,6 +393,7 @@ TEST(WindowInstance, CloneCopiesPropertiesAndDescendants) {
             Name = "Main", Title = "T", Size = Vector2.new(640, 480), Visible = false,
             MinSize = Vector2.new(320, 200), Position = Vector2.new(5, 6),
             Resizable = false, AlwaysOnTop = true, Opacity = 0.75, FpsLimit = 30,
+            VSync = false,
             TextInputEnabled = true, Mode = Enum.WindowMode.Borderless,
         })
         gui = Instance.new("ScreenGui", { Name = "Hud", Parent = win })
@@ -410,6 +414,7 @@ TEST(WindowInstance, CloneCopiesPropertiesAndDescendants) {
     EXPECT_TRUE(c.onTop);
     EXPECT_FLOAT_EQ(c.alpha, 0.75f);
     EXPECT_EQ(c.fpsCap, 30);
+    EXPECT_FALSE(c.vsyncOn);
     EXPECT_TRUE(c.text);
     EXPECT_EQ(c.m, WindowMode::Borderless);
     EXPECT_EQ(c.calls.back(), "mode");

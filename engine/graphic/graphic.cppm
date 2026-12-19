@@ -82,6 +82,10 @@ class graphic::app {
         std::optional<uint32_t> abandonedAcquire;
         // 다시 만들기가 필요하지만 최소화 등으로 미룸
         bool swapchainStale = false;
+        bool vsync = true;
+        // 요청 기준: 미지원으로 대체돼도 매 프레임 재생성하지 않게
+        bool swapchainVsync = true;
+        bool vsyncFallbackWarned = false;
 
         std::optional<graphic::text::Renderer> textRenderer;
 
@@ -150,6 +154,10 @@ class graphic::app {
     void initDevice(const vk::raii::SurfaceKHR& firstSurface);
 
     void initSwapchain(Target& target);
+    void warnIfVsyncUnavailable(
+        Target& target,
+        const std::vector<vk::PresentModeKHR>& presentModes
+    );
     void initFrameResources(Target& target, bool withText);
 
     // present까지 마쳤으면 true
@@ -174,8 +182,8 @@ class graphic::app {
     void removeTarget(TargetId id);
 
     void drawFrame();
-    // 모르는 id는 false
-    bool drawFrame(TargetId id);
+    // 모르는 id는 false. vsync가 바뀌면 스왑체인 재생성
+    bool drawFrame(TargetId id, bool vsync);
 
     void drawText(
         std::string_view utf8,
@@ -359,16 +367,18 @@ void graphic::app::recreateSwapchain(Target& target, bool forced) {
 
     // oldSwapchain 인계 금지: 스케일링 사용 시 MoltenVK에서 화면이 검게 됨
     target.swapChain = nullptr;
+    target.swapchainVsync = target.vsync;
     // 생성에 쓴 extent 그대로: currentExtent는 호출마다 달라질 수 있음
     std::tie(target.swapChain, target.swapChainExtent) =
         swapchain::createSwapChain(
-            physicalDevice, device, target.surface, win
+            physicalDevice, device, target.surface, win, target.swapchainVsync
         );
 
     SwapChainSupportDetails swapchainSupport =
         querySwapChainSupport(physicalDevice, target.surface);
     target.swapChainSurfaceFormat =
         swapchain::chooseSwapSurfaceFormat(swapchainSupport.formats);
+    warnIfVsyncUnavailable(target, swapchainSupport.presentModes);
 
     target.swapChainImages =
         swapchain::createImages(device, target.swapChain);
@@ -485,11 +495,14 @@ void graphic::app::drawFrame() {
         drawTarget(*target);
 }
 
-bool graphic::app::drawFrame(TargetId id) {
+bool graphic::app::drawFrame(TargetId id, bool vsync) {
     std::scoped_lock lock(renderMutex);
 
     auto it = targets.find(id);
-    return it != targets.end() && drawTarget(*it->second);
+    if (it == targets.end())
+        return false;
+    it->second->vsync = vsync;
+    return drawTarget(*it->second);
 }
 
 bool graphic::app::drawTarget(Target& target) {
@@ -535,7 +548,8 @@ bool graphic::app::drawTarget(Target& target) {
                       target.swapChainImageViews.empty() ||
                       target.renderFinishedSemaphores.size() !=
                           target.swapChainImages.size();
-    recreateSwapchain(target, incomplete);
+    bool presentModeStale = target.vsync != target.swapchainVsync;
+    recreateSwapchain(target, incomplete || presentModeStale);
     if (target.swapchainStale)
         return false;
 
@@ -759,9 +773,14 @@ void graphic::app::collectGpuTimes(Target& target, uint32_t slot) {
 }
 
 void graphic::app::initSwapchain(Target& target) {
+    target.swapchainVsync = target.vsync;
     std::tie(target.swapChain, target.swapChainExtent) =
         swapchain::createSwapChain(
-            physicalDevice, device, target.surface, *target.window
+            physicalDevice,
+            device,
+            target.surface,
+            *target.window,
+            target.swapchainVsync
         );
     target.swapChainImages =
         swapchain::createImages(device, target.swapChain);
@@ -770,9 +789,30 @@ void graphic::app::initSwapchain(Target& target) {
         querySwapChainSupport(physicalDevice, target.surface);
     target.swapChainSurfaceFormat =
         swapchain::chooseSwapSurfaceFormat(swapchainSupport.formats);
+    warnIfVsyncUnavailable(target, swapchainSupport.presentModes);
 
     target.swapChainImageViews = swapchain::createImageViews(
         device, target.swapChainImages, target.swapChainSurfaceFormat
+    );
+}
+
+void graphic::app::warnIfVsyncUnavailable(
+    Target& target,
+    const std::vector<vk::PresentModeKHR>& presentModes
+) {
+    vk::PresentModeKHR chosen =
+        swapchain::chooseSwapPresentMode(presentModes, target.swapchainVsync);
+    if (target.swapchainVsync || chosen == vk::PresentModeKHR::eImmediate ||
+        target.vsyncFallbackWarned)
+        return;
+
+    target.vsyncFallbackWarned = true;
+    Logger::Log(
+        std::format(
+            "VSync off: IMMEDIATE present mode unsupported, using {}",
+            vk::to_string(chosen)
+        ),
+        "Warn"
     );
 }
 

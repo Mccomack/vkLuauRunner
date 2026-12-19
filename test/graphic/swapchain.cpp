@@ -41,7 +41,7 @@ TEST(Swapchain, PresentModePrefersMailbox) {
     };
 
     EXPECT_EQ(
-        graphic::swapchain::chooseSwapPresentMode(modes),
+        graphic::swapchain::chooseSwapPresentMode(modes, true),
         vk::PresentModeKHR::eMailbox
     );
 }
@@ -50,8 +50,41 @@ TEST(Swapchain, PresentModeFallsBackToFifo) {
     std::vector<vk::PresentModeKHR> modes{vk::PresentModeKHR::eImmediate};
 
     EXPECT_EQ(
-        graphic::swapchain::chooseSwapPresentMode(modes),
+        graphic::swapchain::chooseSwapPresentMode(modes, true),
         vk::PresentModeKHR::eFifo
+    );
+}
+
+TEST(Swapchain, PresentModeWithoutVsyncPrefersImmediate) {
+    std::vector<vk::PresentModeKHR> modes{
+        vk::PresentModeKHR::eFifo,
+        vk::PresentModeKHR::eMailbox,
+        vk::PresentModeKHR::eImmediate,
+    };
+
+    EXPECT_EQ(
+        graphic::swapchain::chooseSwapPresentMode(modes, false),
+        vk::PresentModeKHR::eImmediate
+    );
+}
+
+TEST(Swapchain, PresentModeWithoutVsyncFallsBackToFifo) {
+    std::vector<vk::PresentModeKHR> modes{vk::PresentModeKHR::eFifo};
+
+    EXPECT_EQ(
+        graphic::swapchain::chooseSwapPresentMode(modes, false),
+        vk::PresentModeKHR::eFifo
+    );
+}
+
+TEST(Swapchain, PresentModeWithoutVsyncFallsBackToMailbox) {
+    std::vector<vk::PresentModeKHR> modes{
+        vk::PresentModeKHR::eFifo, vk::PresentModeKHR::eMailbox
+    };
+
+    EXPECT_EQ(
+        graphic::swapchain::chooseSwapPresentMode(modes, false),
+        vk::PresentModeKHR::eMailbox
     );
 }
 

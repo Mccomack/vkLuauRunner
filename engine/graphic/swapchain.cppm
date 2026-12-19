@@ -14,8 +14,10 @@ export namespace graphic::swapchain {
     vk::SurfaceFormatKHR chooseSwapSurfaceFormat(
         const std::vector<vk::SurfaceFormatKHR>& avaliableFormats
     );
+    // vsync false는 IMMEDIATE, 미지원이면 vsync true와 같은 선택
     vk::PresentModeKHR chooseSwapPresentMode(
-        const std::vector<vk::PresentModeKHR>& avaliablePresentModes
+        const std::vector<vk::PresentModeKHR>& avaliablePresentModes,
+        bool vsync
     );
     vk::Extent2D chooseSwapExtent(
         const vk::SurfaceCapabilitiesKHR& capabilities,
@@ -35,6 +37,7 @@ export namespace graphic::swapchain {
         const vk::raii::Device& device,
         const vk::raii::SurfaceKHR& surface,
         const Window& window,
+        bool vsync,
         vk::SwapchainKHR oldSwapchain = nullptr
     );
     std::vector<vk::Image> createImages(
@@ -62,8 +65,15 @@ vk::SurfaceFormatKHR graphic::swapchain::chooseSwapSurfaceFormat(
 }
 
 vk::PresentModeKHR graphic::swapchain::chooseSwapPresentMode(
-    const std::vector<vk::PresentModeKHR>& avaliablePresentModes
+    const std::vector<vk::PresentModeKHR>& avaliablePresentModes,
+    bool vsync
 ) {
+    if (!vsync &&
+        std::ranges::contains(
+            avaliablePresentModes, vk::PresentModeKHR::eImmediate
+        ))
+        return vk::PresentModeKHR::eImmediate;
+
     for (const vk::PresentModeKHR& avaliablePresentMode :
          avaliablePresentModes) {
         if (avaliablePresentMode == vk::PresentModeKHR::eMailbox) {
@@ -147,6 +157,7 @@ graphic::swapchain::createSwapChain(
     const vk::raii::Device& device,
     const vk::raii::SurfaceKHR& surface,
     const Window& window,
+    bool vsync,
     vk::SwapchainKHR oldSwapchain
 ) {
     graphic::QueueFamilyIndices indices =
@@ -157,7 +168,7 @@ graphic::swapchain::createSwapChain(
     vk::SurfaceFormatKHR surfaceFormat =
         chooseSwapSurfaceFormat(swapChainSupport.formats);
     vk::PresentModeKHR presentMode =
-        chooseSwapPresentMode(swapChainSupport.presentModes);
+        chooseSwapPresentMode(swapChainSupport.presentModes, vsync);
     vk::Extent2D extent =
         chooseSwapExtent(swapChainSupport.capabilities, window);
 

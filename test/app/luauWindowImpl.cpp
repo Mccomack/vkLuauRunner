@@ -203,6 +203,17 @@ TEST_F(LuauWindowImplTest, ClosedOnlyAfterDetach) {
     EXPECT_FALSE(impl->menuItem("any"));
 }
 
+TEST_F(LuauWindowImplTest, VSyncIsKeptByTheFrameDriverEvenAfterDetach) {
+    EXPECT_TRUE(impl->vsync());
+    impl->setVSync(false);
+    EXPECT_FALSE(frames.getVSync());
+
+    impl->detach();
+    EXPECT_FALSE(impl->vsync());
+    impl->setVSync(true);
+    EXPECT_TRUE(impl->vsync());
+}
+
 TEST_F(LuauWindowImplTest, OpacityMinSizeAndDensityForwarded) {
     impl->setMinSize(320, 200);
     EXPECT_EQ(impl->minSize(), (std::pair{320, 200}));

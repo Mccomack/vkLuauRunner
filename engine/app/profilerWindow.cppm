@@ -585,5 +585,5 @@ void ProfilerWindow::drawIfDue() {
         paint.text(*tooltip, x + pad, y + pad, kText);
     }
 
-    renderer.drawFrame(target);
+    renderer.drawFrame(target, true);
 }

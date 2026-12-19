@@ -532,6 +532,7 @@ declare extern type Window extends Instance with
     Mode: EnumWindowMode
     Visible: boolean
     FpsLimit: number
+    VSync: boolean
     Fps: number
 
     PixelWidth: number
@@ -711,6 +712,7 @@ type WindowProps = {
     Mode: EnumWindowMode?,
     Visible: boolean?,
     FpsLimit: number?,
+    VSync: boolean?,
     TextInputEnabled: boolean?,
     RelativeMouse: boolean?,
     CursorVisible: boolean?,

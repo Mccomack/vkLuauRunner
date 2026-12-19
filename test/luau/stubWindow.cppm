@@ -31,6 +31,8 @@ export namespace testing_support {
         int fpsLimit() const override { return 60; }
         int fps() const override { return 0; }
         void setFpsLimit(int) override {}
+        bool vsync() const override { return true; }
+        void setVSync(bool) override {}
         bool keyDown(input::keyboard) const override { return false; }
         bool mouseButtonDown(input::mouseButton) const override {
             return false;

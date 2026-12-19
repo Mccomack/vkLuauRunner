@@ -48,6 +48,7 @@ namespace {
         "AlwaysOnTop",
         "Opacity",
         "FpsLimit",
+        "VSync",
         "TextInputEnabled",
         "RelativeMouse",
         "Mode",

@@ -743,7 +743,7 @@ bool app::app::drawEntry(Entry& entry) {
         drawOverlay(entry);
     }
 
-    return renderer.drawFrame(entry.target);
+    return renderer.drawFrame(entry.target, entry.frames.getVSync());
 }
 
 FrameDriver* app::app::frameDriverOf(SDL_WindowID id) {

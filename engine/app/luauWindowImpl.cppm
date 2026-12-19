@@ -171,6 +171,8 @@ export class LuauWindowImpl : public luau::object::LuauWindow {
     int fpsLimit() const override { return frames.getFpsLimit(); }
     void setFpsLimit(int fps) override { frames.setFpsLimit(fps); }
     int fps() const override { return frames.getFps(); }
+    bool vsync() const override { return frames.getVSync(); }
+    void setVSync(bool enabled) override { frames.setVSync(enabled); }
 
     bool keyDown(input::keyboard key) const override {
         return focused() && inputs.isKeyDown(key);

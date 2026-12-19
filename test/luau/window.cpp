@@ -52,6 +52,9 @@ namespace {
         void focus() override { calls.push_back("focus"); }
         int fpsLimit() const override { return limit; }
         void setFpsLimit(int v) override { limit = v; }
+        bool vsyncOn = true;
+        bool vsync() const override { return vsyncOn; }
+        void setVSync(bool v) override { vsyncOn = v; }
         int fps() const override { return measuredFps; }
         int measuredFps = 0;
 
@@ -289,6 +292,27 @@ TEST(Window, FpsLimitReadsAndWritesBackend) {
 
     f.run("Window.FpsLimit = -30");
     EXPECT_EQ(f.fake.limit, -1);
+}
+
+TEST(Window, VSyncDefaultsOnAndWritesBackend) {
+    Fixture f;
+
+    EXPECT_THAT(f.run("print('v=' .. tostring(Window.VSync))"), testing::HasSubstr("v=true"));
+
+    f.run("Window.VSync = false");
+    EXPECT_FALSE(f.fake.vsyncOn);
+    EXPECT_THAT(f.run("print('v=' .. tostring(Window.VSync))"), testing::HasSubstr("v=false"));
+
+    f.run("Window.VSync = true");
+    EXPECT_TRUE(f.fake.vsyncOn);
+}
+
+TEST(Window, VSyncRejectsNonBoolean) {
+    Fixture f;
+
+    EXPECT_THAT(f.error("Window.VSync = 1"), testing::HasSubstr("boolean expected"));
+    EXPECT_THAT(f.error("Window.VSync = 'off'"), testing::HasSubstr("boolean expected"));
+    EXPECT_TRUE(f.fake.vsyncOn);
 }
 
 TEST(Window, FractionsAreRounded) {
