@@ -16,6 +16,7 @@ import macSystemHooks;
 import cocoaNotifyBackend;
 import cocoaDialogDismisser;
 import cocoaTrackingTimer;
+import cocoaSurfaceHooks;
 
 int main(int argc, char** argv) {
     std::ios_base::sync_with_stdio(false);
@@ -60,7 +61,8 @@ int main(int argc, char** argv) {
              .notify = std::make_unique<CocoaNotifyBackend>(),
              .shortcuts = std::make_unique<CarbonShortcutBackend>(),
              .dialogDismisser = std::make_unique<CocoaDialogDismisser>(),
-             .trackingTimer = std::make_unique<CocoaTrackingTimer>()}
+             .trackingTimer = std::make_unique<CocoaTrackingTimer>(),
+             .surface = std::make_unique<CocoaSurfaceHooks>()}
         );
         CocoaSleepWatcher sleepWatcher;
         app.run();
