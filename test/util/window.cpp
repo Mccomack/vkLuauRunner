@@ -95,3 +95,32 @@ TEST_F(WindowTest, CachedMetricsFollowRefresh) {
     win->refreshMetrics();
     EXPECT_EQ(win->cachedSize(), (std::pair{500, 400}));
 }
+
+TEST_F(WindowTest, StartsWithActualPixelSize) {
+    auto [pw, ph] = win->queryPixelSize();
+    EXPECT_EQ(
+        win->getPixelSize(),
+        (std::pair{static_cast<uint32_t>(pw), static_cast<uint32_t>(ph)})
+    );
+}
+
+TEST_F(WindowTest, FinalSizeDoesNotRequestSwapchainRecreation) {
+    win->resetSizeChangedFlag();
+    win->setFinalSize(500, 400);
+    EXPECT_FALSE(win->isSizeChangedFlagSet());
+    EXPECT_EQ(win->getFinalSize(), (std::pair{500u, 400u}));
+}
+
+TEST_F(WindowTest, SamePixelSizeDoesNotRequestSwapchainRecreation) {
+    win->setPixelSize(1000, 800);
+    win->resetSizeChangedFlag();
+    win->setPixelSize(1000, 800);
+    EXPECT_FALSE(win->isSizeChangedFlagSet());
+}
+
+TEST_F(WindowTest, ChangedPixelSizeRequestsSwapchainRecreation) {
+    win->setPixelSize(1000, 800);
+    win->resetSizeChangedFlag();
+    win->setPixelSize(1000, 801);
+    EXPECT_TRUE(win->isSizeChangedFlagSet());
+}

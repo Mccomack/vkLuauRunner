@@ -81,14 +81,16 @@ export class Window {
     bool isSizeChangedFlagSet() const { return sizeChanged.load(); }
     bool isMinimizedFlagSet() const { return minimized.load(); }
 
+    // 메인 스레드 전용. DPI 변경도 픽셀 크기로 들어옴
     void setPixelSize(uint32_t w, uint32_t h) {
-        pixelSize.store(pack(w, h), std::memory_order_relaxed);
-        sizeChanged.store(true, std::memory_order_relaxed);
+        uint64_t packed = pack(w, h);
+        if (pixelSize.exchange(packed, std::memory_order_relaxed) != packed)
+            sizeChanged.store(true, std::memory_order_relaxed);
     }
 
+    // 재생성 요청 없음: SDL이 픽셀 크기 변화를 PIXEL_SIZE_CHANGED로 따로 보냄
     void setFinalSize(uint32_t w, uint32_t h) {
         finalSize.store(pack(w, h), std::memory_order_relaxed);
-        sizeChanged.store(true, std::memory_order_relaxed);
     }
 
     void resetSizeChangedFlag() {
@@ -217,7 +219,8 @@ void Window::initSDL(uint32_t width, uint32_t height, bool visible) {
     if (!window)
         throw std::runtime_error(SDL_GetError());
 
-    setPixelSize(width, height);
+    auto [pixelW, pixelH] = queryPixelSize();
+    setPixelSize(pixelW, pixelH);
     setFinalSize(width, height);
     syncMinimizedFlag();
     refreshMetrics();
