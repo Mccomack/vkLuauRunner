@@ -162,6 +162,7 @@ export class WindowList {
     // 그린 창이 있으면 true. 추적 펌프는 감시자가 이미 그린 화면을 건너뜀
     bool drawFrames(FrameCaller caller);
     void forgetResizeDraws();
+    void suspendVSync(SDL_WindowID id, bool suspended);
     std::chrono::nanoseconds untilNextFrame(std::chrono::nanoseconds atMost);
     void markLoopTick();
     void shiftClocks(Duration by);
@@ -401,7 +402,7 @@ bool WindowList::drawEntry(Entry& entry) {
         drawOverlay(entry);
     }
 
-    return renderer.drawFrame(entry.target, entry.frames.getVSync());
+    return renderer.drawFrame(entry.target, entry.frames.presentsWithVSync());
 }
 
 WindowList::Entry* WindowList::liveEntryOf(SDL_WindowID id) {
@@ -446,7 +447,8 @@ bool WindowList::drawFrames(FrameCaller caller) {
         }
         bool pumping = caller == FrameCaller::TrackingPump;
         app::DrawSize size = drawSizeOf(*s.window);
-        if (pumping && s.lastResizeDraw.covers(size)) {
+        if (pumping && !s.frames.isVSyncSuspended() &&
+            s.lastResizeDraw.covers(size)) {
             Logger::Logf(
                 Logger::Level::Trace,
                 "PUMP skip same size {}x{}",
@@ -474,6 +476,11 @@ bool WindowList::drawFrames(FrameCaller caller) {
 void WindowList::forgetResizeDraws() {
     for (Entry& s : entries)
         s.lastResizeDraw.forget();
+}
+
+void WindowList::suspendVSync(SDL_WindowID id, bool suspended) {
+    if (Entry* entry = liveEntryOf(id))
+        entry->frames.setVSyncSuspended(suspended);
 }
 
 void WindowList::markLoopTick() {
