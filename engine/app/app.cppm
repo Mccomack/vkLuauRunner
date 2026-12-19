@@ -106,6 +106,8 @@ class app::app {
 
     ExitPolicy exitPolicy;
 
+    luau::TaskScheduler& tasks = luau::TaskScheduler::getInstance();
+
     // entries보다 오래 살아야 함
     std::unique_ptr<menu::Backend> menus;
     // luaState보다 오래 살아야 함
@@ -250,7 +252,7 @@ class app::app {
     void notifyAudioEnded() {
         if (audioWakeQueued.exchange(true))
             return;
-        luau::TaskScheduler::getInstance().post(
+        tasks.post(
             [this] {
                 audioWakeQueued = false;
                 if (auto* a = audioService.find())
@@ -267,7 +269,7 @@ class app::app {
         if (audioSweepArmed || !audioBusy())
             return;
         audioSweepArmed = true;
-        luau::TaskScheduler::getInstance().postDelayed(
+        tasks.postDelayed(
             kAudioSweepInterval,
             [this] {
                 audioSweepArmed = false;
@@ -437,7 +439,7 @@ class app::app {
 
         // 콜백이 더 불리지 않게 한 뒤 올려 둔 작업을 지움
         audioImpl.close();
-        luau::TaskScheduler::getInstance().cancelOwner(&audioImpl);
+        tasks.cancelOwner(&audioImpl);
 
         for (Entry& s : entries)
             s.frames.stop();
@@ -767,7 +769,6 @@ std::chrono::nanoseconds app::app::untilNextDraw() {
 // 다른 스레드의 post는 wakeEventType 이벤트로 깨움
 // 정지 중에는 쌓인 작업과 예약 작업을 보지 않음: 깨어나도 그리기만
 void app::app::waitForWork() {
-    luau::TaskScheduler& tasks = luau::TaskScheduler::getInstance();
     // Frame, Render 핸들러만 남았으면 스스로 깨우지 않게 쉼
     bool hasOutsideWork = tasks.readyCount() > postedByLoop;
     if (pause.paused() ? pause.stepPending() : hasOutsideWork)
@@ -803,7 +804,6 @@ bool app::app::pollEvent(SDL_Event& e) {
 void app::app::drainTasks() {
     profiler::Scope scope("Tasks");
     postedByLoop = 0;
-    luau::TaskScheduler& tasks = luau::TaskScheduler::getInstance();
     tasks.drain();
     // 스텝은 워커 메시지의 Event 핸들러까지 같은 스텝에 닿게 한 번 더
     if (pause.stepping() && tasks.hasReady())
@@ -813,7 +813,6 @@ void app::app::drainTasks() {
 // 다른 스레드가 이 사이 post해도 waker의 SDL 이벤트가 대기를 깨움
 template <typename F>
 void app::app::postFromLoop(F&& notify) {
-    luau::TaskScheduler& tasks = luau::TaskScheduler::getInstance();
     std::size_t before = tasks.readyCount();
     notify();
     std::size_t after = tasks.readyCount();
@@ -985,7 +984,7 @@ void app::app::shiftClocks(std::chrono::steady_clock::duration by) {
     lastTick += by;
     for (Entry& s : entries)
         s.lastRender += by;
-    luau::TaskScheduler::getInstance().shiftTimers(by);
+    tasks.shiftTimers(by);
     profiler::pauseGate().addShift(by);
 }
 
@@ -1082,8 +1081,8 @@ namespace {
     std::atomic<bool> wakePending{false};
 
     // 메인 스레드의 post는 건너뜀: 다음 반복에서 어차피 처리
-    void installWaker() {
-        luau::TaskScheduler::getInstance().setWaker(
+    void installWaker(luau::TaskScheduler& tasks) {
+        tasks.setWaker(
             [main = std::this_thread::get_id()] {
                 if (std::this_thread::get_id() == main ||
                     wakePending.exchange(true))
@@ -1099,7 +1098,7 @@ namespace {
 
 void app::app::run() {
     SDL_Event e;
-    installWaker();
+    installWaker(tasks);
 
     EventRouter router(
         {
@@ -1215,7 +1214,7 @@ void app::app::run() {
 
         if (exitPolicy.update(
                 hasLiveWindow(),
-                luau::TaskScheduler::getInstance().hasPending() || audioBusy()
+                tasks.hasPending() || audioBusy()
             ))
             quit = true;
 
@@ -1231,7 +1230,7 @@ void app::app::run() {
 
     // 창이 다 닫힌 뒤의 대화상자 표시 방지
     if (sdlDialogs)
-        luau::TaskScheduler::getInstance().cancelOwner(sdlDialogs);
+        tasks.cancelOwner(sdlDialogs);
 
     // 대화상자를 끝내는 중인 창. 끝낼 수 없는 OS에서도 상한까지만 기다림
     constexpr auto kQuitWait = std::chrono::seconds(5);
@@ -1246,7 +1245,7 @@ void app::app::run() {
     if (hasClosingWindow())
         Logger::Log("file dialog still open at exit", "Warn");
 
-    luau::TaskScheduler::getInstance().setWaker({});
+    tasks.setWaker({});
     // 워커가 계속 넣는 작업, 멈춘 마운트의 작업 때문에 무한정 기다리지 않음
     luau::worker::closeWorkers(*luaState);
     constexpr auto kFsWait = std::chrono::seconds(5);
@@ -1260,5 +1259,5 @@ void app::app::run() {
             ),
             "Warn"
         );
-    luau::TaskScheduler::getInstance().drain();
+    tasks.drain();
 }
