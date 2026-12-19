@@ -8,6 +8,8 @@ module;
 
 export module window;
 
+import resizeToggles;
+
 import std;
 import vulkan;
 
@@ -192,6 +194,15 @@ export class Window {
     void restore() { SDL_RestoreWindow(window); }
     void minimize() { SDL_MinimizeWindow(window); }
     void focus() { SDL_RaiseWindow(window); }
+
+    // 메인 스레드 전용
+    bool inLiveResize() const {
+#if defined(__APPLE__)
+        return vkWindowInLiveResize(window);
+#else
+        return false;
+#endif
+    }
 };
 
 // 창이 없는 동안에도 Vulkan 인스턴스를 만들 수 있게 함. 모든 창과 렌더러보다
@@ -246,6 +257,8 @@ vk::raii::SurfaceKHR Window::createSurface(
     SDL_Vulkan_CreateSurface(window, *instance, nullptr, &surface);
 #if defined(__APPLE__)
     vkPinMetalLayerTopLeft(window);
+    if (resizeToggles::flags().transaction)
+        vkPresentMetalLayerWithTransaction(window);
 #endif
 
     return vk::raii::SurfaceKHR(instance, surface);

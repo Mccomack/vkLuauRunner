@@ -35,6 +35,7 @@ import profilerWindow;
 
 import osinfo;
 import logger;
+import resizeToggles;
 
 import std;
 
@@ -216,6 +217,8 @@ class app::app {
     bool eventsCut = false;
     std::unique_ptr<TrackingTimer> trackingTimer;
     FrameDriver* frameDriverOf(SDL_WindowID id);
+    // OS 리사이즈 루프를 막으므로 상한 있음
+    void waitResizePresent(SDL_WindowID id);
     bool hasLiveWindow();
     void requestCloseAll(bool force = false);
     void forceCloseAll() { requestCloseAll(true); }
@@ -343,6 +346,9 @@ class app::app {
         };
 
         SDL_AddEventWatch(resizingEventWatcher, this);
+
+        if (std::string active = resizeToggles::describe(); !active.empty())
+            Logger::Log("resize toggles: " + active, "Info");
 
         luaHost.keepRunning = askToKeepRunning;
         luau::limitResumeTime(*luaState, luaHost, kResumeLimit);
@@ -754,6 +760,20 @@ FrameDriver* app::app::frameDriverOf(SDL_WindowID id) {
     return nullptr;
 }
 
+void app::app::waitResizePresent(SDL_WindowID id) {
+    constexpr auto kResizeWaitCap = std::chrono::milliseconds(40);
+
+    std::optional<graphic::app::TargetId> target;
+    {
+        std::scoped_lock lock(entriesMutex);
+        for (Entry& s : entries)
+            if (s.window && !s.closing && s.id == id)
+                target = s.target;
+    }
+    if (target)
+        renderer.waitLastPresent(*target, kResizeWaitCap);
+}
+
 std::chrono::nanoseconds app::app::untilNextDraw() {
     std::chrono::nanoseconds wait = pause.paused() ? kPausedMaxIdle : kMaxIdle;
     if (profilerWindow)
@@ -1035,6 +1055,8 @@ bool app::app::resizingEventWatcher(void* userdata, SDL_Event* e) {
                 self->withWindow(e->window.windowID, [&](Window& win, auto&) {
                     win.setPixelSize(e->window.data1, e->window.data2);
                     win.refreshMetrics();
+                    if (resizeToggles::flags().immediate)
+                        resizeToggles::setLiveResizing(win.inLiveResize());
                 });
             if (!found)
                 break;
@@ -1049,6 +1071,8 @@ bool app::app::resizingEventWatcher(void* userdata, SDL_Event* e) {
             try {
                 if (FrameDriver* f = self->frameDriverOf(e->window.windowID))
                     f->drawNow();
+                if (resizeToggles::flags().wait)
+                    self->waitResizePresent(e->window.windowID);
             } catch (const std::exception& ex) {
                 Logger::Log(ex.what(), "Error");
             } catch (...) {
@@ -1195,6 +1219,8 @@ void app::app::run() {
         }
 
         eventsScope.reset();
+        // 기본 run loop 모드로 돌아왔으면 라이브 리사이즈는 끝남
+        resizeToggles::setLiveResizing(false);
 
         auto tick = std::chrono::steady_clock::now();
         if (tick - lastPowerPoll >= luau::object::kPowerPollInterval) {
