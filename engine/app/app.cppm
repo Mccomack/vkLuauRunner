@@ -15,7 +15,7 @@ import loopPolicy;
 import luauWindowImpl;
 import luauEngineImpl;
 import luauGamepadImpl;
-import pointerRouter;
+import eventRouter;
 import input;
 import luau;
 import menu;
@@ -1101,6 +1101,41 @@ void app::app::run() {
     SDL_Event e;
     installWaker();
 
+    EventRouter router(
+        {
+            .dispatch = [this](SDL_WindowID id, const WindowVisit& visit) {
+                dispatch(id, visit);
+            },
+            .menus = *menus,
+            .input = inputHandler,
+        },
+        {
+            .gamepadImpl = gamepadImpl,
+            .gamepad = gamepadService,
+            .clipboard = clipboardService,
+            .power = powerService,
+            .shortcutImpl = shortcutImpl,
+            .shortcut = shortcutService,
+            .desktop = desktop,
+            .themeChanged =
+                [this] {
+                    luau::object::engine(*luaState).notifyThemeChanged(
+                        engineImpl.theme()
+                    );
+                },
+            .menuSignal = [this](const SDL_Event& e) { onMenuSignal(e); },
+            .menuClick =
+                [this](SDL_WindowID window, int tag, std::uintptr_t gen) {
+                    onMenuClick(window, tag, gen);
+                },
+        },
+        {
+            .hasLiveWindow = [this] { return hasLiveWindow(); },
+            .requestCloseAll = [this] { requestCloseAll(); },
+            .quit = [this] { quit = true; },
+        }
+    );
+
     while (!quit) {
         beforeRender(*this);
 
@@ -1156,216 +1191,7 @@ void app::app::run() {
             if (!toLua && e.type != SDL_EVENT_MOUSE_MOTION)
                 continue;
 
-            switch (e.type) {
-                // SDL 자동 종료 대신 직접 처리 (BindOnClose 취소용)
-                case SDL_EVENT_QUIT:
-                    if (hasLiveWindow())
-                        requestCloseAll();
-                    else
-                        quit = true;
-                    break;
-                case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-                    dispatch(e.window.windowID, [](Window&, auto& obj) {
-                        obj.requestClose();
-                    });
-                    break;
-                case SDL_EVENT_WINDOW_RESIZED:
-                    dispatch(e.window.windowID, [&](Window& win, auto& obj) {
-                        win.setFinalSize(e.window.data1, e.window.data2);
-                        obj.notifyResized(e.window.data1, e.window.data2);
-                    });
-                    break;
-                case SDL_EVENT_WINDOW_MOVED:
-                    dispatch(e.window.windowID, [&](Window&, auto& obj) {
-                        obj.notifyMoved(e.window.data1, e.window.data2);
-                    });
-                    break;
-                case SDL_EVENT_WINDOW_FOCUS_GAINED:
-                    dispatch(e.window.windowID, [&](Window& win, auto& obj) {
-                        menus->windowActivated(win);
-                        obj.notifyFocusChanged(true);
-                    });
-                    break;
-                case SDL_EVENT_WINDOW_FOCUS_LOST:
-                    dispatch(e.window.windowID, [](Window&, auto& obj) {
-                        obj.notifyFocusChanged(false);
-                    });
-                    break;
-                case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-                    dispatch(e.window.windowID, [&](Window& win, auto&) {
-                        win.setPixelSize(e.window.data1, e.window.data2);
-                    });
-                    break;
-                case SDL_EVENT_WINDOW_MINIMIZED:
-                case SDL_EVENT_WINDOW_MAXIMIZED:
-                case SDL_EVENT_WINDOW_RESTORED:
-                case SDL_EVENT_WINDOW_SHOWN:
-                case SDL_EVENT_WINDOW_HIDDEN:
-                case SDL_EVENT_WINDOW_OCCLUDED:
-                case SDL_EVENT_WINDOW_EXPOSED:
-                    dispatch(e.window.windowID, [](Window& win, auto&) {
-                        win.syncMinimizedFlag();
-                    });
-                    break;
-                case SDL_EVENT_KEY_DOWN:
-                case SDL_EVENT_KEY_UP: {
-                    input::keyboard key = input::fromScancode(e.key.scancode);
-                    std::string mods = input::modifierNames(e.key.mod);
-                    dispatch(e.key.windowID, [&](Window&, auto& obj) {
-                        if (e.key.down)
-                            obj.notifyKeyDown(key, e.key.repeat, mods);
-                        else
-                            obj.notifyKeyUp(key, mods);
-                    });
-                    break;
-                }
-                case SDL_EVENT_TEXT_INPUT:
-                    dispatch(e.text.windowID, [&](Window&, auto& obj) {
-                        obj.notifyTextInput(e.text.text);
-                    });
-                    break;
-                case SDL_EVENT_MOUSE_MOTION:
-                    dispatch(e.motion.windowID, [&](Window&, auto& obj) {
-                        if (toLua)
-                            obj.notifyMouseMoved(
-                                e.motion.x,
-                                e.motion.y,
-                                e.motion.xrel,
-                                e.motion.yrel
-                            );
-                        guiBridge::routePointer(e, obj);
-                    });
-                    break;
-                case SDL_EVENT_MOUSE_BUTTON_DOWN:
-                case SDL_EVENT_MOUSE_BUTTON_UP: {
-                    auto button = input::mouseButtonFromSDL(e.button.button);
-                    if (!button)
-                        break;
-                    dispatch(e.button.windowID, [&](Window&, auto& obj) {
-                        if (e.button.down)
-                            obj.notifyMouseDown(
-                                *button, e.button.x, e.button.y
-                            );
-                        else
-                            obj.notifyMouseUp(*button, e.button.x, e.button.y);
-                        guiBridge::routePointer(e, obj);
-                    });
-                    break;
-                }
-                case SDL_EVENT_MOUSE_WHEEL: {
-                    // 방향이 뒤집힌 장치(자연 스크롤)도 SDL이 보정한 값
-                    float dx = e.wheel.x;
-                    float dy = e.wheel.y;
-                    dispatch(e.wheel.windowID, [&](Window&, auto& obj) {
-                        obj.notifyMouseWheel(dx, dy);
-                    });
-                    break;
-                }
-                case SDL_EVENT_WINDOW_MOUSE_ENTER:
-                    dispatch(e.window.windowID, [](Window&, auto& obj) {
-                        obj.notifyMouseEntered();
-                    });
-                    break;
-                case SDL_EVENT_WINDOW_MOUSE_LEAVE:
-                    dispatch(e.window.windowID, [&](Window&, auto& obj) {
-                        obj.notifyMouseLeft();
-                        guiBridge::routePointer(e, obj);
-                    });
-                    break;
-                case SDL_EVENT_SYSTEM_THEME_CHANGED:
-                    luau::object::engine(*luaState).notifyThemeChanged(
-                        engineImpl.theme()
-                    );
-                    break;
-                case SDL_EVENT_DROP_FILE:
-                    if (e.drop.data)
-                        dispatch(e.drop.windowID, [&](Window&, auto& obj) {
-                            obj.notifyFileDropped(
-                                e.drop.data, e.drop.x, e.drop.y
-                            );
-                        });
-                    break;
-                case SDL_EVENT_GAMEPAD_ADDED:
-                case SDL_EVENT_GAMEPAD_REMOVED:
-                case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-                case SDL_EVENT_GAMEPAD_BUTTON_UP:
-                case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-                    gamepadImpl.process(e, gamepadService.find());
-                    break;
-                // 게임패드와 함께 오는 조이스틱 이벤트, 쓰지 않는 게임패드
-                // 이벤트
-                case SDL_EVENT_JOYSTICK_AXIS_MOTION:
-                case SDL_EVENT_JOYSTICK_BALL_MOTION:
-                case SDL_EVENT_JOYSTICK_HAT_MOTION:
-                case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
-                case SDL_EVENT_JOYSTICK_BUTTON_UP:
-                case SDL_EVENT_JOYSTICK_ADDED:
-                case SDL_EVENT_JOYSTICK_REMOVED:
-                case SDL_EVENT_JOYSTICK_BATTERY_UPDATED:
-                case SDL_EVENT_JOYSTICK_UPDATE_COMPLETE:
-                case SDL_EVENT_GAMEPAD_REMAPPED:
-                case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
-                case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
-                case SDL_EVENT_GAMEPAD_TOUCHPAD_UP:
-                case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
-                case SDL_EVENT_GAMEPAD_UPDATE_COMPLETE:
-                case SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED:
-                case SDL_EVENT_PEN_PROXIMITY_IN:
-                case SDL_EVENT_PEN_PROXIMITY_OUT:
-                case SDL_EVENT_PEN_AXIS:
-                case SDL_EVENT_PEN_BUTTON_DOWN:
-                case SDL_EVENT_PEN_BUTTON_UP:
-                    break;
-                case SDL_EVENT_FINGER_DOWN:
-                case SDL_EVENT_FINGER_MOTION:
-                case SDL_EVENT_FINGER_UP:
-                case SDL_EVENT_FINGER_CANCELED:
-                case SDL_EVENT_PEN_DOWN:
-                case SDL_EVENT_PEN_UP:
-                case SDL_EVENT_PEN_MOTION:
-                    dispatch(pointer::windowOf(e), [&](Window& win, auto& obj) {
-                        pointer::route(e, win.size(), inputHandler, obj);
-                    });
-                    break;
-                case SDL_EVENT_CLIPBOARD_UPDATE:
-                    if (auto* c = clipboardService.find())
-                        c->notifyChanged();
-                    break;
-                default:
-                    if (e.type == menu::eventType() &&
-                        menu::signalOf(e) != menu::Signal::Click) {
-                        onMenuSignal(e);
-                        break;
-                    }
-                    if (e.type == menu::eventType()) {
-                        onMenuClick(
-                            e.user.windowID, e.user.code, menu::generationOf(e)
-                        );
-                        break;
-                    }
-                    if (e.type == globalshortcut::eventType()) {
-                        auto* s = shortcutService.find();
-                        auto a = shortcutImpl.acceleratorFor(e.user.code);
-                        if (s && a)
-                            s->notifyTriggered(*a);
-                        break;
-                    }
-                    if (e.type == power::eventType()) {
-                        if (auto* p = powerService.find()) {
-                            if (e.user.code == power::kSuspend)
-                                p->notifySuspend();
-                            else
-                                p->notifyResume();
-                        }
-                        break;
-                    }
-                    if (desktop.handleEvent(e))
-                        break;
-                    Logger::Debugf(
-                        "SDL Event didn't handled. event type: {}", e.type
-                    );
-                    break;
-            }
+            router.handle(e, toLua);
         }
 
         eventsScope.reset();
