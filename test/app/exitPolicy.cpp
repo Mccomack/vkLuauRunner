@@ -1,21 +1,28 @@
 #include <gtest/gtest.h>
 import app;
+import exitPolicy;
 
 import std;
 
-TEST(AppExit, KeepsRunningWhileAWindowIsOpen) {
-    EXPECT_FALSE(app::shouldExit(true, true, false));
-    EXPECT_FALSE(app::shouldExit(true, false, true));
+TEST(ExitPolicy, ExitsWhenTheLastWindowClosesEvenWithPendingTasks) {
+    app::ExitPolicy policy;
+    EXPECT_FALSE(policy.update(false, true));
+    EXPECT_FALSE(policy.update(true, true));
+    EXPECT_FALSE(policy.update(true, false));
+    EXPECT_TRUE(policy.update(false, true));
 }
 
-TEST(AppExit, ExitsOnceTheLastWindowClosesEvenWithPendingTasks) {
-    EXPECT_TRUE(app::shouldExit(false, true, true));
-    EXPECT_TRUE(app::shouldExit(false, true, false));
+TEST(ExitPolicy, WindowlessScriptWaitsForPendingTasks) {
+    app::ExitPolicy policy;
+    EXPECT_FALSE(policy.update(false, true));
+    EXPECT_FALSE(policy.update(false, true));
+    EXPECT_TRUE(policy.update(false, false));
 }
 
-TEST(AppExit, WindowlessScriptWaitsForPendingTasks) {
-    EXPECT_FALSE(app::shouldExit(false, false, true));
-    EXPECT_TRUE(app::shouldExit(false, false, false));
+TEST(ExitPolicy, CountsAWindowClosedBeforeTheLoopSawIt) {
+    app::ExitPolicy policy;
+    policy.windowOpened();
+    EXPECT_TRUE(policy.update(false, true));
 }
 
 TEST(AppTracking, StepsWhenAFrameIsDue) {

@@ -10,6 +10,7 @@ import content;
 import fsio;
 import graphic;
 import frameDriver;
+import exitPolicy;
 import luauWindowImpl;
 import luauEngineImpl;
 import luauGamepadImpl;
@@ -38,10 +39,6 @@ import std;
 
 export namespace app {
     class app;
-
-    bool shouldExit(bool liveWindow, bool everHadWindow, bool pendingTasks) {
-        return !liveWindow && (everHadWindow || !pendingTasks);
-    }
 
     constexpr int kDefaultFpsLimit = 60;
     constexpr std::chrono::nanoseconds kMaxIdle = std::chrono::milliseconds(10);
@@ -136,7 +133,7 @@ class app::app {
     // 루프 바퀴나 pump의 프레임 경계
     void finishTick();
 
-    bool everHadWindow = false;
+    ExitPolicy exitPolicy;
 
     // entries보다 오래 살아야 함
     std::unique_ptr<menu::Backend> menus;
@@ -544,7 +541,7 @@ luau::object::WindowObject& app::app::createWindow(
     s.frames.setFpsLimit(kDefaultFpsLimit);
     s.frames.start();
     s.object.setOnClose([&s] { s.closing = true; });
-    everHadWindow = true;
+    exitPolicy.windowOpened();
 
     return s.object;
 }
@@ -1417,15 +1414,10 @@ void app::app::run() {
         reapClosed();
         armAudioSweep();
 
-        if (hasLiveWindow())
-            everHadWindow = true;
-        else if (
-            shouldExit(
-                false,
-                everHadWindow,
+        if (exitPolicy.update(
+                hasLiveWindow(),
                 luau::TaskScheduler::getInstance().hasPending() || audioBusy()
-            )
-        )
+            ))
             quit = true;
 
         renderFrames();
