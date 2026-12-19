@@ -223,6 +223,61 @@ TEST(FrameDriver, UntilNextFrameCountsDownToInterval) {
     EXPECT_EQ(driver.untilNextFrame(), 0ns);
 }
 
+TEST(FrameDriver, DrawNowWithinIntervalDrawsOnce) {
+    int calls = 0;
+    FrameDriver driver([&] { calls++; return true; });
+    driver.setFpsLimit(4);
+
+    EXPECT_TRUE(driver.drawNow());
+    for (int k = 0; k < 5; k++)
+        EXPECT_FALSE(driver.drawNow());
+    EXPECT_EQ(calls, 1);
+}
+
+TEST(FrameDriver, SkippedDrawNowLeavesOneFrameForNextTick) {
+    int calls = 0;
+    FrameDriver driver([&] { calls++; return true; });
+    driver.setFpsLimit(4);
+
+    ASSERT_TRUE(driver.drawNow());
+    ASSERT_FALSE(driver.drawNow());
+    EXPECT_FALSE(driver.isFrameDue());
+
+    std::this_thread::sleep_for(300ms);
+    ASSERT_TRUE(driver.isFrameDue());
+    driver.draw();
+    EXPECT_FALSE(driver.isFrameDue());
+    EXPECT_EQ(calls, 2);
+}
+
+TEST(FrameDriver, TickAfterSkippedDrawNowDrawsLatestSize) {
+    int size = 0;
+    int drawnSize = -1;
+    FrameDriver driver([&] { drawnSize = size; return true; });
+    driver.setFpsLimit(4);
+
+    size = 100;
+    ASSERT_TRUE(driver.drawNow());
+    size = 200;
+    ASSERT_FALSE(driver.drawNow());
+    EXPECT_EQ(drawnSize, 100);
+
+    std::this_thread::sleep_for(300ms);
+    ASSERT_TRUE(driver.isFrameDue());
+    driver.draw();
+    EXPECT_EQ(drawnSize, 200);
+}
+
+TEST(FrameDriver, UnlimitedFpsDrawNowAlwaysDraws) {
+    int calls = 0;
+    FrameDriver driver([&] { calls++; return true; });
+    driver.setFpsLimit(-1);
+
+    for (int k = 0; k < 3; k++)
+        EXPECT_TRUE(driver.drawNow());
+    EXPECT_EQ(calls, 3);
+}
+
 // 교착 시 멈춘 스레드가 참조하므로 ctx는 해제하지 않음
 TEST(FrameDriver, StopFromTimerThreadDrawFnDoesNotDeadlock) {
     struct Ctx {

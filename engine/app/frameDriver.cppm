@@ -75,9 +75,9 @@ export class FrameDriver {
 
     bool isFrameDue();
 
-    // 프레임 간격 무시, 타이머 스레드가 정지로 보고 중복해서 그리지 않도록 시각
-    // 갱신
-    void drawNow();
+    // 루프 밖(OS 리사이즈 루프의 이벤트)에서 그림. 간격 전이면 건너뜀: 프레임이
+    // 예정으로 남아 다음 루프나 타이머 틱이 최신 상태로 그림. 그렸으면 true
+    bool drawNow();
 
     // 실제로 그렸으면 true
     bool draw();
@@ -148,11 +148,13 @@ bool FrameDriver::isFrameDue() {
     return true;
 }
 
-void FrameDriver::drawNow() {
-    int64_t now = nowNs();
-    lastFrameNs = now;
-    lastLoopTickNs = now;
-    draw();
+// 그렸을 때만 루프 틱 갱신: 타이머 스레드가 중복해서 그리지 않게
+bool FrameDriver::drawNow() {
+    if (!isFrameDue())
+        return false;
+
+    lastLoopTickNs = nowNs();
+    return draw();
 }
 
 bool FrameDriver::draw() {
