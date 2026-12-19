@@ -4,6 +4,9 @@ module;
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec4.hpp>
+#if defined(__APPLE__)
+#include "util/cocoaMetalLayer.h"
+#endif
 
 export module graphic;
 
@@ -662,6 +665,12 @@ bool graphic::app::drawTarget(Target& target) {
 
         profiler::Scope presentScope("Present");
         device.resetFences(*target.presentFences[currentFrame]);
+#if defined(__APPLE__)
+        vkBeginPresentTransaction();
+        struct TransactionGuard {
+            ~TransactionGuard() { vkCommitPresentTransaction(); }
+        } transactionGuard;
+#endif
         result = presentQueue.presentKHR(presentInfo);
     } catch (...) {
         target.needsRecovery = true;

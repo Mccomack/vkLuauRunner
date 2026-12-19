@@ -2,6 +2,7 @@
 
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/CAMetalLayer.h>
+#import <QuartzCore/CATransaction.h>
 
 static NSWindow* cocoaWindowOf(SDL_Window* window) {
     return (__bridge NSWindow*)SDL_GetPointerProperty(
@@ -27,4 +28,12 @@ void vkPresentMetalLayerWithTransaction(SDL_Window* window) {
         if ([view.layer isKindOfClass:[CAMetalLayer class]])
             ((CAMetalLayer*)view.layer).presentsWithTransaction = YES;
     }
+}
+
+void vkBeginPresentTransaction(void) {
+    [CATransaction begin];
+}
+
+void vkCommitPresentTransaction(void) {
+    [CATransaction commit];
 }
