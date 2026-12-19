@@ -45,6 +45,23 @@ class graphic::app {
    private:
     const std::filesystem::path contentRoot;
 
+    // FIFO 창의 펜스 대기와 acquire를 메인 밖에서 미리 하는 스레드
+    struct AcquireAhead {
+        acquire::Token token;
+        // 획득 스레드가 세움. 메인이 토큰을 되찾은 뒤 retirePresent
+        std::atomic<bool> presentTimedOut{false};
+        std::thread thread;
+
+        explicit AcquireAhead(std::function<void()> wake)
+            : token(std::move(wake)) {}
+        // 획득 중이면 끝날 때까지 막힘(최대 펜스 둘과 acquire의 시간 제한)
+        ~AcquireAhead() {
+            token.stop();
+            if (thread.joinable())
+                thread.join();
+        }
+    };
+
     // 창 하나의 그리기 자원. surface가 맨 앞이라 맨 나중에 해제된다
     struct Target {
         Window* window = nullptr;
@@ -97,6 +114,11 @@ class graphic::app {
             gpuPending{};
 
         uint32_t currentFrame = 0;
+
+        // 맨 뒤: 스왑체인과 동기화 객체보다 먼저 멈춤. swapchainVsync일 때만.
+        // 토큰이 MainOwned가 아니면 currentFrame, 그 슬롯의 펜스와
+        // imageAvaliableSemaphore, swapChain 교체 금지
+        std::unique_ptr<AcquireAhead> ahead;
     };
 
     mutable std::mutex renderMutex;
@@ -163,7 +185,9 @@ class graphic::app {
             Acquired,
             Skipped,
             NeedsRecreate,
-            NotAcquired
+            NotAcquired,
+            // 획득 스레드가 아직 이미지를 얻지 못함
+            NotReady
         };
         Status status;
         uint32_t imageIndex = 0;
@@ -172,7 +196,23 @@ class graphic::app {
     // present까지 마쳤으면 true
     bool drawTarget(Target& target);
     Prepared prepare(Target& target);
-    bool waitFrameFences(Target& target);
+    bool maintain(Target& target);
+    Prepared acquireInline(Target& target);
+    Prepared takeAhead(Target& target);
+    bool wantsOwnership(const Target& target) const;
+    void reclaimAhead(Target& target);
+    void requestNextImage(Target& target);
+    void syncAhead(Target& target);
+    void acquireLoop(Target& target, AcquireAhead& ahead);
+    acquire::Result acquireAhead(Target& target, AcquireAhead& ahead);
+
+    enum class FenceWait : std::uint8_t {
+        Signaled,
+        PresentTimedOut,
+        FrameTimedOut
+    };
+    FenceWait waitFrameFences(const Target& target);
+    bool waitInFlight(const Target& target);
     Prepared acquireImage(Target& target);
     bool render(Target& target, Prepared prepared);
     void collectGpuTimes(Target& target, uint32_t slot);
@@ -381,6 +421,7 @@ void graphic::app::recreateSwapchain(Target& target, bool forced) {
     // oldSwapchain 인계 금지: 스케일링 사용 시 MoltenVK에서 화면이 검게 됨
     target.swapChain = nullptr;
     target.swapchainVsync = target.vsync;
+    syncAhead(target);
     // 생성에 쓴 extent 그대로: currentExtent는 호출마다 달라질 수 있음
     std::tie(target.swapChain, target.swapChainExtent) =
         swapchain::createSwapChain(
@@ -427,15 +468,8 @@ void graphic::app::retirePresent(Target& target) {
 
 // device.waitIdle은 present까지 기다려 끝나지 않을 수 있음. 시간 초과면 false
 bool graphic::app::settleTarget(Target& target) {
-    std::vector<vk::Fence> inFlight;
-    for (const vk::raii::Fence& f : target.inFlightFences)
-        inFlight.push_back(*f);
-    if (!inFlight.empty() &&
-        device.waitForFences(inFlight, vk::True, kWaitTimeoutNs) ==
-            vk::Result::eTimeout) {
-        Logger::Log("frame fences timed out", "Warn");
+    if (!waitInFlight(target))
         return false;
-    }
 
     std::vector<vk::Fence> present;
     for (const vk::raii::Fence& f : target.presentFences)
@@ -447,6 +481,19 @@ bool graphic::app::settleTarget(Target& target) {
             "present fences timed out; recreating the swapchain", "Warn"
         );
         retirePresent(target);
+    }
+    return true;
+}
+
+bool graphic::app::waitInFlight(const Target& target) {
+    std::vector<vk::Fence> inFlight;
+    for (const vk::raii::Fence& f : target.inFlightFences)
+        inFlight.push_back(*f);
+    if (!inFlight.empty() &&
+        device.waitForFences(inFlight, vk::True, kWaitTimeoutNs) ==
+            vk::Result::eTimeout) {
+        Logger::Log("frame fences timed out", "Warn");
+        return false;
     }
     return true;
 }
@@ -519,7 +566,10 @@ bool graphic::app::drawFrame(TargetId id, bool vsync) {
 }
 
 bool graphic::app::drawTarget(Target& target) {
-    return render(target, prepare(target));
+    bool presented = render(target, prepare(target));
+    if (presented)
+        requestNextImage(target);
+    return presented;
 }
 
 graphic::app::Prepared graphic::app::prepare(Target& target) {
@@ -528,19 +578,28 @@ graphic::app::Prepared graphic::app::prepare(Target& target) {
     if (target.window->isMinimizedFlagSet())
         return {Skipped};
 
+    Prepared prepared =
+        target.ahead ? takeAhead(target) : acquireInline(target);
+    if (prepared.status != Acquired)
+        return prepared;
+
+    collectGpuTimes(target, target.currentFrame);
+    if (images && images->hasPending())
+        images->collect(completedSerial());
+    return prepared;
+}
+
+// 펜스 대기 앞: recreateSwapchain이 모든 펜스를 기다림. 토큰을 쥔 동안만.
+// 획득해도 되면 true
+bool graphic::app::maintain(Target& target) {
     purgeRetired(target);
+    if (target.ahead && target.ahead->presentTimedOut.exchange(false))
+        retirePresent(target);
     if (target.needsRecovery) {
         recoverPresentation(target);
         if (target.needsRecovery)
-            return {Skipped};
+            return false;
     }
-
-    if (!waitFrameFences(target))
-        return {Skipped};
-    collectGpuTimes(target, target.currentFrame);
-
-    if (images && images->hasPending())
-        images->collect(completedSerial());
 
     // 직전 재생성이 중간에 throw했으면 다시 시도
     bool incomplete = not *target.swapChain ||
@@ -549,14 +608,123 @@ graphic::app::Prepared graphic::app::prepare(Target& target) {
                           target.swapChainImages.size();
     bool presentModeStale = target.vsync != target.swapchainVsync;
     recreateSwapchain(target, incomplete || presentModeStale);
-    if (target.swapchainStale)
-        return {Skipped};
+    return !target.swapchainStale;
+}
 
+graphic::app::Prepared graphic::app::acquireInline(Target& target) {
+    using enum Prepared::Status;
+
+    if (!maintain(target))
+        return {Skipped};
+    switch (waitFrameFences(target)) {
+        case FenceWait::PresentTimedOut:
+            retirePresent(target);
+            return {Skipped};
+        case FenceWait::FrameTimedOut:
+            return {Skipped};
+        case FenceWait::Signaled:
+            break;
+    }
     return acquireImage(target);
 }
 
-// inFlight 시간 초과면 false
-bool graphic::app::waitFrameFences(Target& target) {
+// 토큰을 쥐고 있으면(첫 프레임, 재생성 뒤) 메인에서 바로 얻음
+graphic::app::Prepared graphic::app::takeAhead(Target& target) {
+    using enum Prepared::Status;
+
+    acquire::Token& token = target.ahead->token;
+    if (token.phase() != acquire::Phase::MainOwned) {
+        if (!wantsOwnership(target)) {
+            std::optional<acquire::Taken> taken = token.tryTake();
+            if (!taken)
+                return {NotReady};
+            if (auto* image = std::get_if<acquire::Image>(&*taken))
+                return {Acquired, image->index};
+            return {NeedsRecreate};
+        }
+        reclaimAhead(target);
+    }
+    return acquireInline(target);
+}
+
+// 나머지 재생성 조건은 손본 뒤에만 넘기므로 획득 스레드가 쥔 동안 생기지 않음
+bool graphic::app::wantsOwnership(const Target& target) const {
+    return target.vsync != target.swapchainVsync ||
+           target.window->isSizeChangedFlagSet() ||
+           target.ahead->presentTimedOut;
+}
+
+// 얻어 둔 채 버린 이미지는 currentFrame 슬롯이라 abandonedAcquire로 처리
+void graphic::app::reclaimAhead(Target& target) {
+    if (!target.ahead->token.invalidate())
+        return;
+    target.abandonedAcquire = target.currentFrame;
+    target.needsRecovery = true;
+}
+
+// 다음 이미지의 펜스 대기와 acquire를 메인의 다른 일과 겹침
+void graphic::app::requestNextImage(Target& target) {
+    if (target.ahead && !target.swapchainStale && !target.needsRecovery)
+        target.ahead->token.release();
+}
+
+// 토큰이 MainOwned일 때만: 멈출 때 기다리지 않음
+void graphic::app::syncAhead(Target& target) {
+    if (target.swapchainVsync == static_cast<bool>(target.ahead))
+        return;
+    if (!target.swapchainVsync) {
+        target.ahead.reset();
+        return;
+    }
+    auto ahead = std::make_unique<AcquireAhead>(std::function<void()>{});
+    ahead->thread = std::thread([this, &target, &a = *ahead] {
+        acquireLoop(target, a);
+    });
+    target.ahead = std::move(ahead);
+}
+
+// 획득 스레드. renderMutex 금지: Target은 토큰을 쥔 동안만 만짐
+void graphic::app::acquireLoop(Target& target, AcquireAhead& ahead) {
+    while (ahead.token.waitToAcquire())
+        ahead.token.finishAcquire(acquireAhead(target, ahead));
+}
+
+// 획득 스레드. 시간 초과의 뒤처리는 메인이 maintain에서
+graphic::acquire::Result graphic::app::acquireAhead(
+    Target& target,
+    AcquireAhead& ahead
+) {
+    using acquire::Outcome;
+    using enum Prepared::Status;
+    try {
+        switch (waitFrameFences(target)) {
+            case FenceWait::PresentTimedOut:
+                ahead.presentTimedOut = true;
+                return {Outcome::Timeout};
+            case FenceWait::FrameTimedOut:
+                return {Outcome::Timeout};
+            case FenceWait::Signaled:
+                break;
+        }
+        Prepared prepared = acquireImage(target);
+        switch (prepared.status) {
+            case Acquired:
+                return {Outcome::Acquired, prepared.imageIndex};
+            case NeedsRecreate:
+                return {Outcome::OutOfDate};
+            default:
+                Logger::Log("swapchain image acquire timed out", "Warn");
+                return {Outcome::NotReady};
+        }
+    } catch (const std::exception& e) {
+        // 메인이 재생성하며 같은 오류를 자기 스레드에서 다시 만남
+        Logger::Log(e.what(), "Error");
+        return {Outcome::OutOfDate};
+    }
+}
+
+// 획득 스레드에서도 부름: Target을 바꾸지 않음
+graphic::app::FenceWait graphic::app::waitFrameFences(const Target& target) {
     uint32_t currentFrame = target.currentFrame;
     profiler::Scope wait("Wait fences");
     if (device.waitForFences(
@@ -565,7 +733,7 @@ bool graphic::app::waitFrameFences(Target& target) {
         Logger::Log(
             "present fence timed out; recreating the swapchain", "Warn"
         );
-        retirePresent(target);
+        return FenceWait::PresentTimedOut;
     }
 
     // acquire 전에 기다림: 시간 초과로 건너뛸 때 얻은 이미지가 남지 않게
@@ -573,9 +741,9 @@ bool graphic::app::waitFrameFences(Target& target) {
             *target.inFlightFences[currentFrame], vk::True, kWaitTimeoutNs
         ) == vk::Result::eTimeout) {
         Logger::Log("frame fence timed out; skipping this frame", "Warn");
-        return false;
+        return FenceWait::FrameTimedOut;
     }
-    return true;
+    return FenceWait::Signaled;
 }
 
 graphic::app::Prepared graphic::app::acquireImage(Target& target) {
@@ -600,6 +768,7 @@ bool graphic::app::render(Target& target, Prepared prepared) {
 
     switch (prepared.status) {
         case Skipped:
+        case NotReady:
             return false;
         case NeedsRecreate:
             recreateSwapchain(target, true);
@@ -835,6 +1004,7 @@ void graphic::app::initSwapchain(Target& target) {
     target.swapChainImageViews = swapchain::createImageViews(
         device, target.swapChainImages, target.swapChainSurfaceFormat
     );
+    syncAhead(target);
 }
 
 void graphic::app::warnIfVsyncUnavailable(
@@ -1027,17 +1197,28 @@ graphic::app::TargetId graphic::app::addTarget(Window& targetWindow) {
 }
 
 void graphic::app::removeTarget(TargetId id) {
+    std::unique_ptr<Target> removed;
+    {
+        std::scoped_lock lock(renderMutex);
+        auto it = targets.find(id);
+        if (it == targets.end())
+            return;
+        // completedSerial에서 빠지기 전에: 제출이 쓰는 이미지가 풀리지 않게.
+        // GPU가 멈춘 경우에만 전체 대기
+        if (!waitInFlight(*it->second))
+            device.waitIdle();
+        removed = std::move(it->second);
+        targets.erase(it);
+        measureGen++;
+    }
+    // 획득이 끝날 때까지 막혀서 renderMutex 밖
+    removed->ahead.reset();
+
     std::scoped_lock lock(renderMutex);
-
-    auto it = targets.find(id);
-    if (it == targets.end())
-        return;
-
-    // GPU가 멈춘 경우에만 전체 대기
-    if (!settleTarget(*it->second))
+    if (!settleTarget(*removed))
         device.waitIdle();
-    targets.erase(it);
-    measureGen++;
+    // 명령 풀 공유: 락 안에서 해제
+    removed.reset();
 }
 
 void graphic::app::drawText(
@@ -1154,6 +1335,8 @@ glm::vec2 graphic::app::measureText(
 void graphic::app::cleanup() {
     if (!deviceReady)
         return;
+    for (auto& [id, target] : targets)
+        target->ahead.reset();
     bool settled = true;
     for (auto& [id, target] : targets)
         settled = settleTarget(*target) && settled;
