@@ -31,6 +31,7 @@ export class WindowList {
     using PostFromLoop = std::function<void(const std::function<void()>&)>;
     // 지금 파괴해도 되면 true. 파일 대화상자가 아직 쥐고 있으면 false
     using ReleaseDialogs = std::function<bool(Window&)>;
+    using ConfigureSurface = std::function<void(Window&)>;
 
    private:
     struct Entry {
@@ -72,6 +73,7 @@ export class WindowList {
     std::function<void()> windowOpened;
     ReleaseDialogs releaseDialogs;
     PostFromLoop postFromLoop;
+    ConfigureSurface configureSurface;
 
     std::list<Entry> entries;
     // 크기 변경 감시자(OS 스레드)가 읽음
@@ -88,7 +90,8 @@ export class WindowList {
         profiler::Pause& pause,
         std::function<void()> windowOpened,
         ReleaseDialogs releaseDialogs,
-        PostFromLoop postFromLoop
+        PostFromLoop postFromLoop,
+        ConfigureSurface configureSurface
     )
         : renderer(renderer),
           inputs(inputs),
@@ -96,7 +99,8 @@ export class WindowList {
           pause(pause),
           windowOpened(std::move(windowOpened)),
           releaseDialogs(std::move(releaseDialogs)),
-          postFromLoop(std::move(postFromLoop)) {}
+          postFromLoop(std::move(postFromLoop)),
+          configureSurface(std::move(configureSurface)) {}
 
     WindowList(const WindowList&) = delete;
     WindowList& operator=(const WindowList&) = delete;
@@ -166,6 +170,7 @@ luau::object::WindowObject& WindowList::createWindow(
     win->setTitle(spec.title);
 
     graphic::app::TargetId target = renderer.addTarget(*win);
+    configureSurface(*win);
 
     std::scoped_lock lock(entriesMutex);
     Entry& s =

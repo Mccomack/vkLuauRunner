@@ -48,6 +48,13 @@ export namespace app {
         ) = 0;
     };
 
+    // 렌더러가 창의 Vulkan 표면을 만든 직후 창마다 한 번. 메인 스레드
+    class SurfaceHooks {
+       public:
+        virtual ~SurfaceHooks() = default;
+        virtual void configure(SDL_Window*) {}
+    };
+
     struct Backends {
         std::unique_ptr<menu::Backend> menu;
         std::unique_ptr<notify::Backend> notify;
@@ -58,6 +65,8 @@ export namespace app {
         std::unique_ptr<DialogDismisser> dialogDismisser;
         // 비면 OS가 메인 스레드를 가둔 동안 갱신이 멈춤
         std::unique_ptr<TrackingTimer> trackingTimer;
+        // 비면 아무것도 안 함
+        std::unique_ptr<SurfaceHooks> surface;
     };
 
     struct Options {
@@ -94,6 +103,7 @@ class app::app {
     std::unique_ptr<menu::Backend> menus;
     // luaState보다 오래 살아야 함
     AppServices services;
+    std::unique_ptr<SurfaceHooks> surfaceHooks;
 
     // luaState보다 먼저 선언 (종료 훅). menus, renderer보다 먼저 해제
     WindowList windows;
@@ -163,6 +173,10 @@ class app::app {
               std::move(backends.dialogDismisser),
               std::move(backends.shortcuts)
           ),
+          surfaceHooks(
+              backends.surface ? std::move(backends.surface)
+                               : std::make_unique<SurfaceHooks>()
+          ),
           windows(
               renderer,
               inputHandler,
@@ -175,7 +189,8 @@ class app::app {
               },
               [this](const std::function<void()>& notify) {
                   postFromLoop(notify);
-              }
+              },
+              [this](Window& window) { surfaceHooks->configure(window); }
           ),
           desktop(std::move(backends.notify)),
           trackingTimer(std::move(backends.trackingTimer)),
