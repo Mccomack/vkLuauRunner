@@ -35,10 +35,6 @@ add_custom_target(shaders ALL DEPENDS ${SPV_FILES})
 
 # 소스코드
 file(GLOB_RECURSE SOURCES "*.cpp")
-if(APPLE)
-    file(GLOB_RECURSE OBJCXX_SOURCES "*.mm")
-    list(APPEND SOURCES ${OBJCXX_SOURCES})
-endif()
 file(GLOB_RECURSE MODULE_SOURCES "*.cppm" "*.ixx")
 
 if(NOT SOURCES AND NOT MODULE_SOURCES)
@@ -47,10 +43,6 @@ endif()
 
 # add_executable(program ${SOURCES})
 add_library(engine STATIC ${SOURCES})
-
-target_compile_options(engine PRIVATE
-    $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>
-)
 
 if(MODULE_SOURCES)
     target_sources(engine PUBLIC
