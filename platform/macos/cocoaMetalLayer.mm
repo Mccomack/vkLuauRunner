@@ -12,3 +12,13 @@ void vkPinMetalLayerTopLeft(void* nsWindow) {
             view.layer.contentsGravity = kCAGravityTopLeft;
     }
 }
+
+// Apple 문서는 메인 스레드에서 waitUntilScheduled 뒤 drawable present를
+// 요구하나 KosmicKrisp는 presentDrawable:를 쓰고 타이머 스레드도 그림
+void vkPresentMetalLayerWithTransaction(void* nsWindow) {
+    NSWindow* window = (__bridge NSWindow*)nsWindow;
+    for (NSView* view in window.contentView.subviews) {
+        if ([view.layer isKindOfClass:[CAMetalLayer class]])
+            ((CAMetalLayer*)view.layer).presentsWithTransaction = YES;
+    }
+}
