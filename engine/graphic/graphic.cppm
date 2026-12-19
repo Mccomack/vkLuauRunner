@@ -21,6 +21,7 @@ export import :text;
 export import :drawBatch;
 import :image;
 export import :imageSlots;
+export import :acquireAhead;
 
 import projinfo;
 import osinfo;
