@@ -75,7 +75,6 @@ void graphic::validationLayer::populateDebugMessengerCreateInfo(
 ) {
     vk::DebugUtilsMessageSeverityFlagsEXT severityFlags{
         vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose |
-        // vk::DebugUtilsMessageSeverityFlagBitsEXT::eInfo |
         vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning |
         vk::DebugUtilsMessageSeverityFlagBitsEXT::eError
     };

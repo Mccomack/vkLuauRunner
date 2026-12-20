@@ -118,15 +118,15 @@ export namespace menu {
             return false;
         }
 
-        // 창 맨 위에서 메뉴가 덮는 높이(논리). 덮이면 안 되는 표시를 그만큼 내림
+        // 창 맨 위에서 메뉴가 덮는 높이(논리). 가리면 안 되는 표시를 내릴 양
         virtual float topInset(SDL_Window* window) {
             (void)window;
             return 0;
         }
     };
 
-    // 창 안에 메뉴바를 직접 그리는 백엔드. OS 메뉴가 없는 Linux용이고 다른 OS에서도
-    // 쓸 수 있음. 상태는 내부 뮤텍스가 지킴
+    // 창 안에 메뉴바를 직접 그리는 백엔드. OS 메뉴가 없는 Linux용, 다른 OS도
+    // 가능. 상태는 내부 뮤텍스가 지킴
     class DrawnBackend : public Backend {
        public:
         // primaryIsMeta: CmdOrCtrl을 Command로 취급(macOS)

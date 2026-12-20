@@ -218,7 +218,6 @@ std::tuple<vk::raii::Device, vk::raii::Queue, vk::raii::Queue> graphic::device::
     }
 
     vk::PhysicalDeviceFeatures deviceFeatures{};
-    // add some things later
 
     vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT maintenance1Features{
         .swapchainMaintenance1 = vk::True

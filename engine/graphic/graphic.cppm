@@ -62,7 +62,7 @@ class graphic::app {
         }
     };
 
-    // 창 하나의 그리기 자원. surface가 맨 앞이라 맨 나중에 해제된다
+    // 창 하나의 그리기 자원. surface가 맨 앞이라 맨 나중에 해제
     struct Target {
         Window* window = nullptr;
         vk::raii::SurfaceKHR surface = nullptr;

@@ -8,7 +8,7 @@ import osinfo;
 import std;
 
 export namespace luau::library {
-    // 전역 읽기 전용 테이블 Platform. 값이 바뀔 일이 없는 상수라 import 최적화와 무관
+    // 전역 읽기 전용 테이블 Platform. 불변 상수라 import 최적화와 무관
     void registerPlatform(lua_State* L, os::OS os);
 }
 

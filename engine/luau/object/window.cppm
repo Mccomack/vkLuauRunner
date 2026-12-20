@@ -75,15 +75,15 @@ export namespace luau::object {
         virtual std::pair<float, float> mousePosition() const = 0;
         virtual bool mouseInside() const = 0;
 
-        // 창 맨 위에서 메뉴바가 덮는 높이(논리). 메뉴가 없거나 창 밖(네이티브)이면 0
+        // 창 맨 위에서 메뉴바가 덮는 높이(논리). 메뉴 없음, 네이티브 메뉴는 0
         virtual float menuBarHeight() const = 0;
         // Virtual은 창 안에 직접 그림, None은 메뉴 미지원
         virtual MenuBarKind menuBarKind() const = 0;
 
-        // 지원하지 않는 플랫폼이면 std::runtime_error. 구조는 menu::validate 통과 후
+        // 미지원 플랫폼은 std::runtime_error. 구조는 menu::validate 통과 후
         virtual void setMenu(const menu::Menu& menu) = 0;
         virtual void clearMenu() = 0;
-        // 모르는 id는 std::invalid_argument. 체크 항목이 아닌데 checked를 주면 마찬가지
+        // 모르는 id, 체크 항목이 아닌데 준 checked는 std::invalid_argument
         virtual void updateMenuItem(
             const std::string& id,
             const std::optional<std::string>& title,
@@ -286,7 +286,7 @@ export namespace luau::object {
         void notifyMoved(int px, int py) { moved.fire(px, py); }
         void notifyFocusChanged(bool f) { focusChanged.fire(f); }
 
-        // mods는 "Ctrl+Alt+Shift+Super" 중 눌린 것을 이 순서로 잇고, 없으면 빈 문자열
+        // mods: "Ctrl+Alt+Shift+Super" 중 눌린 것을 이 순서로. 없으면 빈 문자열
         void notifyKeyDown(
             input::keyboard key,
             bool isRepeat,

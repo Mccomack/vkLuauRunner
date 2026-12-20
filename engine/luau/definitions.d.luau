@@ -388,12 +388,6 @@ declare debug: {
     breakpoint: () -> (),
 }
 
--- declare class test
---     function somemethod(): string
---     function toMoneyFace(str: string): string
--- end
-
--- declare test: test
 declare test: {
     somemethod: () -> string;
     toMoneyFace: (str: stringable) -> string;
@@ -996,7 +990,8 @@ declare Net: {
     Serve: (options: ServeOptions, handler: (request: HttpRequest) -> HttpReply) -> (HttpServer?, string?),
 }
 
--- Fs (권한: storage, fs-read, fs-write). Async는 yield. 실패는 nil 또는 false, 오류, 메시지
+-- Fs (권한: storage, fs-read, fs-write). Async는 yield.
+-- 실패는 nil 또는 false, 오류, 메시지
 -- Fs는 절대 경로나 app:/, data:/ 경로. Fs.App, Fs.Data는 그 루트 기준 상대 경로
 export type FsEntry = {
     Name: string,
@@ -1289,7 +1284,8 @@ export type PlayOptions = {
     Volume: number?,
     Speed: number?,
     Loop: boolean?,
-    -- 거리 감쇠까지 거친 최종 gain의 하한과 상한. 기본은 0과 1: 1 넘게 키우려면 MaxGain을 올림
+    -- 거리 감쇠까지 거친 최종 gain의 하한과 상한. 기본은 0과 1:
+    -- 1 넘게 키우려면 MaxGain을 올림
     MinGain: number?,
     MaxGain: number?,
     Position: vector?,

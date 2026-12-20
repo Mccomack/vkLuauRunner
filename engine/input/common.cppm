@@ -1,5 +1,4 @@
 module;
-//
 
 #define INPUT_STATUS \
     X(eNone)         \
@@ -13,6 +12,4 @@ export namespace input {
 #define X(name) name,
     enum Status { INPUT_STATUS };
 #undef X
-
-    //
 }

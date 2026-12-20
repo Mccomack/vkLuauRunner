@@ -10,18 +10,14 @@ import vulkan;
 
 export class Window {
    private:
-    // 복사생성자 금지
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;
 
     Window(Window&&) = delete;
     Window& operator=(Window&&) = delete;
 
-    // free windows 🤑🤑🤑
     SDL_Window* window;
 
-    // 각각 hdr 적용 전 화면 사이즈, hdr 적용 후 화면 사이즈, 화면 사이즈 변경
-    // 여부.
     std::atomic<uint64_t> pixelSize;
     std::atomic<uint64_t> finalSize;
     std::atomic<bool> sizeChanged;
@@ -30,8 +26,7 @@ export class Window {
     std::atomic<uint64_t> logicalSize;
     std::atomic<float> density{1.0f};
 
-    // 비트연산자 🤓
-    // width 먼저, height 나중
+    // width가 상위 32비트
     uint64_t pack(uint32_t w, uint32_t h) {
         return (static_cast<uint64_t>(w) << 32) | h;
     }
@@ -68,12 +63,11 @@ export class Window {
     // VideoSystem이 살아 있는 동안에만 호출. 창 없이도 쓸 수 있음
     static std::span<const char*> getRequiredInstanceExtensions();
 
-    // 생 pixel 기준 화면 사이즈
     std::pair<uint32_t, uint32_t> getPixelSize() const {
         return unpack(pixelSize);
     }
 
-    // hdr 처리 후 화면 사이즈
+    // 마지막 WINDOW_RESIZED의 논리 크기
     std::pair<uint32_t, uint32_t> getFinalSize() const {
         return unpack(finalSize);
     }

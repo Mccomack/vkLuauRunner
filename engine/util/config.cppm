@@ -67,7 +67,6 @@ Config::~Config() {
     }
 }
 
-// create config file if not exists.
 bool Config::New() {
     if (fs::exists(path))
         return false;
