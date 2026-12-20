@@ -1,5 +1,4 @@
 module;
-#include <SDL3/SDL.h>
 #include <lua.h>
 #include <lualib.h>
 
@@ -41,6 +40,17 @@ export namespace luau::library {
 
     // 모든 State 공용. 다음 호출부터 반영
     void setFsRoots(FsRoots roots);
+
+    // 모든 State의 스레드에서 동시에 불림
+    class FsBackend {
+       public:
+        virtual ~FsBackend() = default;
+        // UTF-8
+        virtual std::optional<std::string> homeFolder() const = 0;
+    };
+
+    // 모든 State보다 오래 살아야 함
+    void setFsBackend(FsBackend* backend);
 
     // 전역 Fs. 같은 State에 한 번만
     void registerFs(lua_State* L);
@@ -704,8 +714,10 @@ namespace {
         return s;
     }
 
+    constinit std::atomic<luau::library::FsBackend*> fsBackend{nullptr};
+
     int pushHomePath(lua_State* L) {
-        const char* home = SDL_GetUserFolder(SDL_FOLDER_HOME);
+        std::optional<std::string> home = fsBackend.load()->homeFolder();
         if (!home) {
             lua_pushnil(L);
             return 1;
@@ -713,7 +725,7 @@ namespace {
         pushString(
             L,
             displayPath(std::filesystem::path(std::u8string_view(
-                reinterpret_cast<const char8_t*>(home)
+                reinterpret_cast<const char8_t*>(home->data()), home->size()
             )))
         );
         return 1;
@@ -817,11 +829,17 @@ void luau::library::setFsRoots(FsRoots r) {
     claimSlot() = std::move(claim);
 }
 
+void luau::library::setFsBackend(FsBackend* backend) {
+    fsBackend = backend;
+}
+
 std::size_t luau::library::fsPendingOps() {
     return pendingOps.load();
 }
 
 void luau::library::registerFs(lua_State* L) {
+    if (!fsBackend.load())
+        throw std::logic_error("registerFs: setFsBackend not called");
     // Fs.HomePath 같은 import가 로드 때 고정되지 않게
     luau::markMutableGlobal("Fs");
     pushFs(L, Scope::App);

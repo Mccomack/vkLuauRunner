@@ -1,5 +1,4 @@
 module;
-#include <SDL3/SDL.h>
 #include <lua.h>
 #include <lualib.h>
 
@@ -12,6 +11,49 @@ import logger;
 import std;
 
 export namespace luau::library {
+    struct SpawnSpec {
+        std::vector<std::string> args;
+        std::optional<std::string> cwd;
+        // nullopt 값은 제거
+        std::vector<std::pair<std::string, std::optional<std::string>>> env;
+        bool hasEnv = false;
+        bool stdinPipe = false;
+        bool mergeStderr = false;
+    };
+
+    // read, write, closeStdin은 IO 스레드에서만. wait, kill은 호출자가
+    // 직렬화. 소멸은 IO 스레드 join 뒤
+    class ChildProcess {
+       public:
+        virtual ~ChildProcess() = default;
+        virtual std::int64_t pid() const = 0;
+        // 0은 아직 데이터 없음, nullopt는 끝 또는 오류
+        virtual std::optional<std::size_t>
+        read(bool isStderr, std::span<char> buf) = 0;
+        // nullopt는 자식이 stdin을 닫음
+        virtual std::optional<std::size_t> write(std::string_view data) = 0;
+        virtual void closeStdin() = 0;
+        virtual bool kill(bool force) = 0;
+        // block이 false면 아직 안 끝났을 때 nullopt
+        virtual std::optional<int> wait(bool block) = 0;
+    };
+
+    // 모든 State의 스레드에서 동시에 불림
+    class ProcessBackend {
+       public:
+        virtual ~ProcessBackend() = default;
+        // 실패하면 std::runtime_error
+        virtual std::unique_ptr<ChildProcess> spawn(const SpawnSpec& spec) = 0;
+        virtual std::optional<std::string> getEnv(const char* name) = 0;
+        // 실패 사유. value가 nullopt면 제거
+        virtual std::optional<std::string> setEnv(
+            const std::string& name, const std::optional<std::string>& value
+        ) = 0;
+    };
+
+    // 모든 State보다 오래 살아야 함
+    void setProcessBackend(ProcessBackend* backend);
+
     // 엔진은 OS API를 직접 못 써서 platform/이 시작할 때 넣음. 없으면 0
     void setProcessId(std::int64_t pid);
 
@@ -38,24 +80,22 @@ export namespace luau::library {
 
 namespace {
     using luau::TaskScheduler;
+    using luau::library::SpawnSpec;
     namespace limits = luau::library::process;
 
     constinit std::atomic<std::int64_t> currentPid{0};
-
-    struct SpawnSpec {
-        std::vector<std::string> args;
-        std::optional<std::string> cwd;
-        // nullopt 값은 제거
-        std::vector<std::pair<std::string, std::optional<std::string>>> env;
-        bool hasEnv = false;
-        bool stdinPipe = false;
-        bool mergeStderr = false;
+    constinit std::atomic<luau::library::ProcessBackend*> processBackend{
+        nullptr
     };
+
+    luau::library::ProcessBackend& backend() {
+        return *processBackend.load();
+    }
 
     struct Child {
         // 소유 State의 스케줄러. 그 State가 닫히기 전에 IO 스레드 join
         TaskScheduler* scheduler;
-        SDL_Process* proc = nullptr;
+        std::unique_ptr<luau::library::ChildProcess> proc;
         std::int64_t pid = 0;
         lua_State* main = nullptr;
         bool stdinPipe = false;
@@ -89,8 +129,6 @@ namespace {
         ~Child() {
             shutdown();
             scheduler->cancelOwner(this);
-            if (proc)
-                SDL_DestroyProcess(proc);
         }
 
         void notify() {
@@ -116,9 +154,8 @@ namespace {
 
             std::scoped_lock lock(m);
             if (proc && !reaped) {
-                SDL_KillProcess(proc, true);
-                int code = 0;
-                SDL_WaitProcess(proc, true, &code);
+                proc->kill(true);
+                proc->wait(true);
                 reaped = true;
             }
         }
@@ -127,7 +164,7 @@ namespace {
             std::scoped_lock lock(m);
             if (reaped)
                 return false;
-            return SDL_KillProcess(proc, force);
+            return proc->kill(force);
         }
 
         void runIo(std::weak_ptr<Child> self);
@@ -140,9 +177,6 @@ namespace {
         static std::vector<std::shared_ptr<Child>> v;
         return v;
     }
-
-    // getenv, setenv 동시 호출 보호. SDL 전역 환경의 지연 생성도 포함
-    std::mutex envMutex;
 
     void reap(const std::shared_ptr<Child>& c) {
         {
@@ -158,32 +192,25 @@ namespace {
     }
 
     void Child::runIo(std::weak_ptr<Child> self) {
-        SDL_IOStream* in = stdinPipe ? SDL_GetProcessInput(proc) : nullptr;
-        SDL_IOStream* out = SDL_GetProcessOutput(proc);
-        SDL_IOStream* err = mergeStderr
-                                ? nullptr
-                                : static_cast<SDL_IOStream*>(SDL_GetPointerProperty(
-                                      SDL_GetProcessProperties(proc),
-                                      SDL_PROP_PROCESS_STDERR_POINTER,
-                                      nullptr
-                                  ));
+        bool in = stdinPipe;
+        bool out = true;
+        bool err = !mergeStderr;
 
         std::string writing;
         std::vector<char> buf(limits::kChunkSize);
         auto idle = std::chrono::milliseconds(1);
         TaskScheduler& scheduler = *this->scheduler;
 
-        auto readFrom = [&](SDL_IOStream*& s, bool isStderr) {
-            if (!s || queued.load() >= limits::kMaxQueuedBytes)
+        auto readFrom = [&](bool& open, bool isStderr) {
+            if (!open || queued.load() >= limits::kMaxQueuedBytes)
                 return false;
 
-            std::size_t n = SDL_ReadIO(s, buf.data(), buf.size());
-            if (n == 0) {
-                SDL_IOStatus st = SDL_GetIOStatus(s);
-                if (st == SDL_IO_STATUS_EOF || st == SDL_IO_STATUS_ERROR)
-                    s = nullptr;
+            std::optional<std::size_t> read = proc->read(isStderr, buf);
+            if (!read)
+                open = false;
+            if (!read || *read == 0)
                 return false;
-            }
+            std::size_t n = *read;
 
             queued += n;
             output.fire(std::string(buf.data(), n), isStderr);
@@ -217,35 +244,34 @@ namespace {
             }
 
             if (in && !writing.empty()) {
-                std::size_t n = SDL_WriteIO(in, writing.data(), writing.size());
-                if (n > 0) {
-                    writing.erase(0, n);
-                    progress = true;
-                } else if (SDL_GetIOStatus(in) == SDL_IO_STATUS_ERROR) {
-                    // 자식이 stdin을 닫음
+                std::optional<std::size_t> n = proc->write(writing);
+                if (!n) {
                     writing.clear();
-                    SDL_CloseIO(in);
-                    in = nullptr;
+                    proc->closeStdin();
+                    in = false;
+                } else if (*n > 0) {
+                    writing.erase(0, *n);
+                    progress = true;
                 }
             }
             if (in && wantClose && writing.empty()) {
-                SDL_CloseIO(in);
-                in = nullptr;
+                proc->closeStdin();
+                in = false;
             }
 
             progress |= readFrom(out, false);
             progress |= readFrom(err, true);
 
             if (!out && !err) {
-                int code = 0;
-                bool done;
+                std::optional<int> status;
                 {
                     std::scoped_lock lock(m);
-                    done = SDL_WaitProcess(proc, false, &code);
-                    if (done)
+                    status = proc->wait(false);
+                    if (status)
                         reaped = true;
                 }
-                if (done) {
+                if (status) {
+                    int code = *status;
                     // 상태 갱신, Exited 전달, 회수 순서 (FIFO)
                     scheduler.post(
                         [self, code] {
@@ -288,13 +314,12 @@ namespace {
         }
 
         if (in)
-            SDL_CloseIO(in);
+            proc->closeStdin();
 
         std::scoped_lock lock(m);
         if (!reaped) {
-            SDL_KillProcess(proc, true);
-            int code = 0;
-            SDL_WaitProcess(proc, true, &code);
+            proc->kill(true);
+            proc->wait(true);
             reaped = true;
         }
     }
@@ -432,89 +457,6 @@ namespace {
             lua_pop(L, 1);
         }
         return spec;
-    }
-
-    // 현재 SDL 환경(SetEnv 반영) 복사 뒤 덮어씀
-    SDL_Environment* buildEnvironment(const SpawnSpec& spec) {
-        SDL_Environment* env = SDL_CreateEnvironment(false);
-        if (!env)
-            throw std::runtime_error(SDL_GetError());
-
-        std::unique_lock lock(envMutex);
-        if (char** vars = SDL_GetEnvironmentVariables(SDL_GetEnvironment())) {
-            for (char** p = vars; *p; p++) {
-                std::string_view entry(*p);
-                // Windows의 "=C:=C:\..." 항목은 이름이 '='로 시작
-                std::size_t eq = entry.find('=', 1);
-                if (eq == std::string_view::npos)
-                    continue;
-                std::string name(entry.substr(0, eq));
-                std::string value(entry.substr(eq + 1));
-                SDL_SetEnvironmentVariable(env, name.c_str(), value.c_str(), true);
-            }
-            SDL_free(vars);
-        }
-        lock.unlock();
-
-        for (const auto& [name, value] : spec.env) {
-            if (value)
-                SDL_SetEnvironmentVariable(env, name.c_str(), value->c_str(), true);
-            else
-                SDL_UnsetEnvironmentVariable(env, name.c_str());
-        }
-        return env;
-    }
-
-    SDL_Process* startProcess(const SpawnSpec& spec) {
-        std::vector<const char*> argv;
-        for (const std::string& a : spec.args)
-            argv.push_back(a.c_str());
-        argv.push_back(nullptr);
-
-        SDL_Environment* env = spec.hasEnv ? buildEnvironment(spec) : nullptr;
-
-        SDL_PropertiesID props = SDL_CreateProperties();
-        SDL_SetPointerProperty(
-            props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data()
-        );
-        if (env)
-            SDL_SetPointerProperty(
-                props, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env
-            );
-        if (spec.cwd)
-            SDL_SetStringProperty(
-                props,
-                SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING,
-                spec.cwd->c_str()
-            );
-        SDL_SetNumberProperty(
-            props,
-            SDL_PROP_PROCESS_CREATE_STDIN_NUMBER,
-            spec.stdinPipe ? SDL_PROCESS_STDIO_APP : SDL_PROCESS_STDIO_NULL
-        );
-        SDL_SetNumberProperty(
-            props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP
-        );
-        if (spec.mergeStderr)
-            SDL_SetBooleanProperty(
-                props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true
-            );
-        else
-            SDL_SetNumberProperty(
-                props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_APP
-            );
-
-        SDL_Process* proc = SDL_CreateProcessWithProperties(props);
-        std::string error = proc ? "" : SDL_GetError();
-        SDL_DestroyProperties(props);
-        if (env)
-            SDL_DestroyEnvironment(env);
-
-        if (!proc)
-            throw std::runtime_error(
-                std::format("cannot start '{}': {}", spec.args[0], error)
-            );
-        return proc;
     }
 
     constexpr const char* kChildMeta = "vkluau.Process.Child";
@@ -664,14 +606,13 @@ namespace {
                 );
         }
 
-        SDL_Process* proc = startProcess(spec);
+        std::unique_ptr<luau::library::ChildProcess> proc =
+            backend().spawn(spec);
 
         TaskScheduler& scheduler = luau::schedulerOf(L);
         auto child = std::make_shared<Child>(scheduler);
-        child->proc = proc;
-        child->pid = SDL_GetNumberProperty(
-            SDL_GetProcessProperties(proc), SDL_PROP_PROCESS_PID_NUMBER, 0
-        );
+        child->pid = proc->pid();
+        child->proc = std::move(proc);
         child->main = lua_mainthread(L);
         child->stdinPipe = spec.stdinPipe;
         child->mergeStderr = spec.mergeStderr;
@@ -704,13 +645,7 @@ namespace {
 
     int lGetEnv(lua_State* L) {
         const char* name = luaL_checkstring(L, 1);
-        std::optional<std::string> value;
-        {
-            std::scoped_lock lock(envMutex);
-            if (const char* v =
-                    SDL_GetEnvironmentVariable(SDL_GetEnvironment(), name))
-                value = v;
-        }
+        std::optional<std::string> value = backend().getEnv(name);
         if (value)
             lua_pushlstring(L, value->data(), value->size());
         else
@@ -726,19 +661,8 @@ namespace {
         if (!lua_isnoneornil(L, 2))
             value = checkedString(L, 2, "Process.SetEnv: value");
 
-        bool ok;
-        {
-            std::scoped_lock lock(envMutex);
-            SDL_Environment* env = SDL_GetEnvironment();
-            ok = value ? SDL_SetEnvironmentVariable(
-                             env, name.c_str(), value->c_str(), true
-                         )
-                       : SDL_UnsetEnvironmentVariable(env, name.c_str());
-        }
-        if (!ok)
-            throw std::runtime_error(
-                std::format("Process.SetEnv: {}", SDL_GetError())
-            );
+        if (std::optional<std::string> error = backend().setEnv(name, value))
+            throw std::runtime_error(std::format("Process.SetEnv: {}", *error));
         return 0;
     }
 
@@ -757,17 +681,21 @@ namespace {
 }
 
 std::optional<std::string> luau::library::currentDirectory() {
-    char* cwd = SDL_GetCurrentDirectory();
-    if (!cwd)
+    std::error_code ec;
+    std::u8string u = std::filesystem::current_path(ec).u8string();
+    if (ec)
         return std::nullopt;
-    std::size_t len = std::strlen(cwd);
+    std::string out(u.begin(), u.end());
+    std::size_t len = out.size();
     // 루트("/", "C:\")가 아니면 끝 구분자 제거
-    if (len > 1 && (cwd[len - 1] == '/' || cwd[len - 1] == '\\') &&
-        cwd[len - 2] != ':')
-        len--;
-    std::string out(cwd, len);
-    SDL_free(cwd);
+    if (len > 1 && (out[len - 1] == '/' || out[len - 1] == '\\') &&
+        out[len - 2] != ':')
+        out.pop_back();
     return out;
+}
+
+void luau::library::setProcessBackend(ProcessBackend* backend) {
+    processBackend = backend;
 }
 
 void luau::library::setProcessId(std::int64_t pid) {
@@ -788,6 +716,10 @@ std::size_t luau::library::processLiveChildren() {
 }
 
 void luau::library::registerProcess(lua_State* L) {
+    if (!processBackend.load())
+        throw std::logic_error(
+            "registerProcess: setProcessBackend not called"
+        );
     static constexpr funcRegInfo kMethods[] = {
         {"GetEnv", limits::kEnvCap, lGetEnv},
         {"SetEnv", limits::kEnvCap, lSetEnv},

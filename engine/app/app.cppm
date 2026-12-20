@@ -11,6 +11,8 @@ import frameDriver;
 import exitPolicy;
 import loopPolicy;
 import luauEngineImpl;
+import luauFsImpl;
+import luauProcessImpl;
 import luauGamepadImpl;
 import eventRouter;
 import input;
@@ -229,6 +231,11 @@ class app::app {
                                : std::nullopt;
             };
         luau::library::setFsRoots(std::move(fsRoots));
+        // 모든 State보다 오래 살게
+        static LuauFsImpl fsImpl;
+        static LuauProcessImpl processImpl;
+        luau::library::setFsBackend(&fsImpl);
+        luau::library::setProcessBackend(&processImpl);
         luau::library::registerDefaultLibraries(*luaState);
         luau::object::engine(*luaState).setBackend(&engineImpl);
         luau::object::registerDefaultObjects(*luaState);
