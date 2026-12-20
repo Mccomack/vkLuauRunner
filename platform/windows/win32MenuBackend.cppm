@@ -108,7 +108,7 @@ export class Win32MenuBackend : public menu::Backend {
         HMENU bar = nullptr;
         SDL_WindowID window = 0;
         std::vector<Shortcut> shortcuts;
-        // 태그 항목이 들어 있는 팝업. ModifyMenu가 하위 메뉴를 뒤지지 않아도 되게
+        // 태그 항목이 든 팝업. ModifyMenu가 하위 메뉴를 뒤지지 않게
         std::unordered_map<int, HMENU> owner;
         std::unordered_map<int, bool> enabled;
     };

@@ -84,7 +84,7 @@ int vkCocoaNotifyInit(VkCocoaNotifyFn onEvent) {
 
     gMode = VK_COCOA_NOTIFY_CENTER;
 
-    // 서명이 없는 번들 등 센터를 쓸 수 없으면 오류가 옴. 사용자가 거부하면 오류 없이 NO
+    // 서명 없는 번들 등 센터를 못 쓰면 오류. 사용자가 거부하면 오류 없이 NO
     [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert |
                                              UNAuthorizationOptionSound)
                           completionHandler:^(BOOL granted, NSError* error) {
