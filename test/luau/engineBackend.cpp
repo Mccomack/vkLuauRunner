@@ -37,8 +37,8 @@ namespace {
         FakeBackend fake;
         std::unique_ptr<luau::State> main;
 
-        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities)
-            : main(std::make_unique<luau::State>(caps)) {
+        Fixture()
+            : main(std::make_unique<luau::State>()) {
             luau::global::registerDefaultFunctions(**main);
             luau::registerEnum(**main);
             luau::object::engine(**main).setBackend(&fake);
@@ -181,16 +181,6 @@ TEST(EngineBackend, EventsPassExactlyTheirOneArgument) {
     EXPECT_THAT(out, testing::HasSubstr("theme\t1\tLight\ttrue"));
 }
 
-TEST(EngineBackend, ScriptsWithoutCapabilitiesCanReadInfoAndQueryLists) {
-    Fixture low(luau::Capability::eNone);
-    low.fake.shown = {DisplayInfo{}};
-
-    EXPECT_THAT(
-        low.run("print(engine.Theme, #engine:GetDisplays(), #engine:GetArgs())"),
-        testing::HasSubstr("Enum.Theme.Dark\t1\t2")
-    );
-}
-
 TEST(EngineBackend, DisplaysAreFreshTablesEachCall) {
     Fixture f;
     DisplayInfo d;
@@ -235,7 +225,7 @@ TEST(EngineBackend, MethodsRejectOtherSelf) {
 
 TEST(EngineBackend, BackendCanBeAttachedAfterRegistrationAndSandbox) {
     FakeBackend fake;
-    luau::State main(luau::kDefaultCapabilities);
+    luau::State main;
     luau::global::registerDefaultFunctions(*main);
     luau::object::addService(*main, luau::service::logInfo());
     luau::sandbox(main);
@@ -249,7 +239,7 @@ TEST(EngineBackend, BackendCanBeAttachedAfterRegistrationAndSandbox) {
 }
 
 TEST(EngineBackend, WithoutBackendAppMembersAreScriptErrors) {
-    luau::State main(luau::kDefaultCapabilities);
+    luau::State main;
     luau::global::registerDefaultFunctions(*main);
     luau::object::registerEngine(*main);
     luau::sandbox(main);

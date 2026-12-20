@@ -145,7 +145,7 @@ class app::app {
     // luaState보다 오래 살아야 함
     luau::Host luaHost;
     // scripts 먼저, luaState 나중에 해제
-    luau::State luaState{luau::kDefaultCapabilities};
+    luau::State luaState;
     std::vector<luau::Environment> scripts;
 
    public:

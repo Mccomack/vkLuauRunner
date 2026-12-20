@@ -50,15 +50,12 @@ namespace luau::library::netdetail {
 }
 
 namespace {
-    using luau::Capability;
     using luau::TaskScheduler;
     using luau::library::netdetail::HandleArg;
     using luau::library::netdetail::HandleState;
     using luau::library::netdetail::Payload;
     namespace ev = net::event;
 
-    constexpr Capability kNet = Capability::eNone;
-    constexpr Capability kListen = Capability::eNone;
     constexpr std::size_t kMaxObjects = 1024;
 
     std::atomic<std::size_t> liveObjects{0};
@@ -1152,19 +1149,17 @@ std::size_t luau::library::netLiveObjects() {
 
 void luau::library::registerNet(lua_State* L) {
     static constexpr funcRegInfo kMethods[] = {
-        {"FetchAsync", kNet, lFetchAsync},
-        {"WebSocketAsync", kNet, lWebSocketAsync},
-        {"ConnectAsync", kNet, lConnectAsync},
-        {"Udp", Capability::eNone, lUdp},
-        {"Listen", kListen, lListen},
-        {"Serve", kListen, lServe},
+        {"FetchAsync", lFetchAsync},
+        {"WebSocketAsync", lWebSocketAsync},
+        {"ConnectAsync", lConnectAsync},
+        {"Udp", lUdp},
+        {"Listen", lListen},
+        {"Serve", lServe},
     };
 
     lua_newtable(L);
     for (const auto& f : kMethods) {
-        lua_pushinteger(L, luau::encodeRequirement(f.cap));
         lua_pushcfunction(L, f.func, f.name.data());
-        lua_pushcclosure(L, &luau::securityWrapper, f.name.data(), 2);
         lua_setfield(L, -2, f.name.data());
     }
     lua_setreadonly(L, -1, true);

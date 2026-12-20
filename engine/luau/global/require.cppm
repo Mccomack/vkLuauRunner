@@ -263,7 +263,6 @@ namespace {
                 std::filesystem::path(*found).parent_path().generic_string();
             {
                 luau::environmentContext init{
-                    .capabilities = ctx->capabilities,
                     .vfs = std::make_shared<VFS>(vfs),
                 };
                 init.vfs->moveTo(dir);

@@ -4,8 +4,6 @@ import std;
 import luau;
 
 using namespace std::chrono_literals;
-using luau::Capability;
-using luau::kDefaultCapabilities;
 
 namespace {
     // Logger 접두어("<시각> [파일:줄]: ") 제거
@@ -18,8 +16,8 @@ namespace {
         std::unique_ptr<luau::State> main;
         std::vector<luau::Environment> scripts;
 
-        explicit Fixture(Capability caps = kDefaultCapabilities)
-            : main(std::make_unique<luau::State>(caps)) {
+        Fixture()
+            : main(std::make_unique<luau::State>()) {
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
             luau::sandbox(*main);

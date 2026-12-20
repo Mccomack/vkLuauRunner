@@ -98,13 +98,13 @@ namespace {
         std::optional<luau::State> main;
         std::optional<luau::Environment> holder;
 
-        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities) {
+        Fixture() {
             host.windowFactory = [this](const WindowObject::Spec& s) -> auto& {
                 Spawned& made = spawned.emplace_back(s);
                 made.fake.rejectMenu = rejectMenus;
                 return made.object;
             };
-            main.emplace(caps);
+            main.emplace();
             luau::setHost(**main, &host);
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);

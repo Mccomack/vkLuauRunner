@@ -4,7 +4,6 @@ import std;
 import luau;
 
 using namespace std::chrono_literals;
-using luau::Capability;
 
 #ifdef _WIN32
 #define POSIX_ONLY() GTEST_SKIP() << "POSIX commands"
@@ -22,8 +21,8 @@ namespace {
     struct Fixture {
         std::unique_ptr<luau::State> main;
 
-        explicit Fixture(Capability caps = luau::kAllCapabilities)
-            : main(std::make_unique<luau::State>(caps)) {
+        Fixture()
+            : main(std::make_unique<luau::State>()) {
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
             luau::sandbox(*main);
@@ -77,9 +76,9 @@ namespace {
     }
 }
 
-TEST(Process, PidAndCwdReadableWithoutPermissions) {
+TEST(Process, PidAndCwdReadable) {
     luau::library::setProcessId(4321);
-    Fixture f(Capability::eNone);
+    Fixture f;
     std::string cwd = std::filesystem::current_path().string();
     EXPECT_EQ(
         f.run("print(Process.Pid) print(Process.Cwd)"),
@@ -91,7 +90,7 @@ TEST(Process, PidAndCwdReadableWithoutPermissions) {
 }
 
 TEST(Process, SetEnvAndGetEnv) {
-    Fixture f(luau::kDefaultCapabilities | Capability::eEnv);
+    Fixture f;
     EXPECT_EQ(
         f.run(R"(
             Process.SetEnv("VKLR_PROCESS_TEST", "abc")

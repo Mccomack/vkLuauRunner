@@ -48,24 +48,21 @@ NotificationObject::NotificationObject(notify::Center& c)
     : Notification(c) {
     supported.bindGet([this](const bool&) { return center.supported(); });
 
-    constexpr Capability kRead = Capability::eNone;
-    constexpr Capability kWrite = Capability::eNone;
-
     regInfo.name = "Notification";
     regInfo.instance = this;
 
     regInfo.methods = {
-        funcRegInfo{"Show", kWrite, lShow},
-        funcRegInfo{"Close", kWrite, lClose},
+        funcRegInfo{"Show", lShow},
+        funcRegInfo{"Close", lClose},
     };
 
     regInfo.properties = {
-        prop<bool>{"Supported", kRead, kWrite, &supported, true},
+        prop<bool>{"Supported", &supported, true},
     };
 
     regInfo.events = {
-        eventProp{"Clicked", kRead, &clickedEvent},
-        eventProp{"Closed", kRead, &closedEvent},
+        eventProp{"Clicked", &clickedEvent},
+        eventProp{"Closed", &closedEvent},
     };
 }
 

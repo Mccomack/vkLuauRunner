@@ -21,5 +21,5 @@ export namespace luau::global {
 
 constexpr void luau::global::registerDefaultFunctions(lua_State* L) {
     for (luau::funcRegInfo funcRegInfo : kDefaultFunctions)
-        luau::registerFunction(L, funcRegInfo.name, funcRegInfo.func, funcRegInfo.cap);
+        luau::registerFunction(L, funcRegInfo.name, funcRegInfo.func);
 }

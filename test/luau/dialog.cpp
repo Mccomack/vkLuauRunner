@@ -50,7 +50,7 @@ namespace {
 
         explicit Fixture(bool withBackend = true)
             : service(withBackend ? &dialogs : nullptr) {
-            main.emplace(luau::kDefaultCapabilities);
+            main.emplace();
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
             luau::object::registerDefaultObjects(**main);

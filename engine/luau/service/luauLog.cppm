@@ -41,15 +41,13 @@ namespace {
 }
 
 const luau::objRegInfo& luau::service::logInfo() {
-    constexpr Capability kAny = Capability::eNone;
-
     static const objRegInfo info{
         .name = "Log",
         .methods = {
-            funcRegInfo{"Debug", kAny, lDebug},
-            funcRegInfo{"Info", kAny, lInfo},
-            funcRegInfo{"Warn", kAny, lWarn},
-            funcRegInfo{"Error", kAny, lError},
+            funcRegInfo{"Debug", lDebug},
+            funcRegInfo{"Info", lInfo},
+            funcRegInfo{"Warn", lWarn},
+            funcRegInfo{"Error", lError},
         },
     };
     return info;

@@ -18,7 +18,6 @@ import luau;
 import net;
 
 using namespace std::chrono_literals;
-using luau::Capability;
 
 namespace {
     std::string strip(const std::string& s) {
@@ -31,8 +30,8 @@ namespace {
     struct Fixture {
         std::unique_ptr<luau::State> main;
 
-        explicit Fixture(Capability caps = luau::kAllCapabilities)
-            : main(std::make_unique<luau::State>(caps)) {
+        Fixture()
+            : main(std::make_unique<luau::State>()) {
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
             luau::sandbox(*main);

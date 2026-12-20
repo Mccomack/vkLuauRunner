@@ -39,12 +39,8 @@ namespace {
             return b;
         }
 
-        explicit Fixture(
-            luau::Capability caps = luau::kDefaultCapabilities,
-            notify::Limits limits = {}
-        )
-            : center(make(fake), limits),
-              main(caps) {
+        explicit Fixture(notify::Limits limits = {})
+            : center(make(fake), limits) {
             luau::global::registerDefaultFunctions(*main);
             luau::library::registerDefaultLibraries(*main);
             luau::object::addService(*main, object.info());
@@ -166,7 +162,7 @@ TEST(Notification, RateLimitIsScriptError) {
     notify::Limits limits;
     limits.burst = 2;
     limits.window = 10s;
-    Fixture f(luau::kDefaultCapabilities, limits);
+    Fixture f(limits);
 
     std::string out = f.run(
         "Notification:Show('a') Notification:Show('b') "

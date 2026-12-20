@@ -15,8 +15,6 @@ namespace {
         Property<short> small{1};
         Property<long long> big{2};
         Property<float> single{0.5f};
-        Property<int> secretRead{7};
-        Property<int> guardedWrite{9};
         int calls = 0;
     };
 
@@ -37,56 +35,26 @@ namespace {
         return 1;
     }
 
-    int thing_privileged(lua_State* L) {
-        lua_pushstring(L, "ok");
-        return 1;
-    }
-
     struct Fixture {
         Thing thing;
         luau::objRegInfo info;
         luau::State main;
         std::optional<luau::Environment> holder;
 
-        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities)
-            : main(caps) {
+        Fixture() {
             info = luau::objRegInfo{
                 .name = "Thing",
                 .instance = &thing,
                 .methods =
-                    {luau::funcRegInfo{
-                         .name = "greet",
-                         .func = thing_greet
-                     },
-                     luau::funcRegInfo{
-                         .name = "privileged",
-                         .cap = luau::Capability::eEnv,
-                         .func = thing_privileged
-                     }},
+                    {luau::funcRegInfo{.name = "greet", .func = thing_greet}},
                 .properties = {
-                    luau::prop<int>{"count", luau::Capability::eNone,
-                                    luau::Capability::eNone, &thing.count},
-                    luau::prop<std::string>{"label", luau::Capability::eNone,
-                                            luau::Capability::eNone,
-                                            &thing.label},
-                    luau::prop<bool>{"flag", luau::Capability::eNone,
-                                     luau::Capability::eNone, &thing.flag},
-                    luau::prop<double>{"ratio", luau::Capability::eNone,
-                                       luau::Capability::eNone, &thing.ratio},
-                    luau::prop<short>{"small", luau::Capability::eNone,
-                                      luau::Capability::eNone, &thing.small},
-                    luau::prop<long long>{"big", luau::Capability::eNone,
-                                          luau::Capability::eNone,
-                                          &thing.big},
-                    luau::prop<float>{"single", luau::Capability::eNone,
-                                      luau::Capability::eNone,
-                                      &thing.single},
-                    luau::prop<int>{"secretRead", luau::Capability::eEnv,
-                                    luau::Capability::eNone,
-                                    &thing.secretRead},
-                    luau::prop<int>{"guardedWrite", luau::Capability::eNone,
-                                    luau::Capability::eEnv,
-                                    &thing.guardedWrite},
+                    luau::prop<int>{"count", &thing.count},
+                    luau::prop<std::string>{"label", &thing.label},
+                    luau::prop<bool>{"flag", &thing.flag},
+                    luau::prop<double>{"ratio", &thing.ratio},
+                    luau::prop<short>{"small", &thing.small},
+                    luau::prop<long long>{"big", &thing.big},
+                    luau::prop<float>{"single", &thing.single},
                 }
             };
 
@@ -328,14 +296,6 @@ TEST(Object, FloatPropertySaturatesOutOfRange) {
     );
 }
 
-TEST(Object, GrantedPermissionCanAccess) {
-    Fixture f(luau::kDefaultCapabilities | luau::Capability::eEnv);
-
-    EXPECT_THAT(f.run("print('v=' .. Thing.secretRead)"), testing::HasSubstr("v=7"));
-    f.run("Thing.guardedWrite = 1");
-    EXPECT_EQ(static_cast<int>(f.thing.guardedWrite), 1);
-}
-
 TEST(Object, UnknownMemberIsAnError) {
     Fixture f;
 
@@ -367,17 +327,6 @@ TEST(Object, MethodWithoutSelfIsRejected) {
     EXPECT_THAT(f.error("Thing.greet({}, 'bob')"), testing::HasSubstr("object expected"));
 }
 
-TEST(Object, MethodPermissionIsEnforced) {
-    Fixture low(luau::kDefaultCapabilities);
-    EXPECT_THAT(
-        low.error("Thing:privileged()"),
-        testing::HasSubstr("Cannot access. permission: \"env\"")
-    );
-
-    Fixture granted(luau::kDefaultCapabilities | luau::Capability::eEnv);
-    EXPECT_THAT(granted.run("print(Thing:privileged())"), testing::HasSubstr("ok"));
-}
-
 TEST(Object, TypeofAndTostring) {
     Fixture f;
 
@@ -395,7 +344,7 @@ TEST(Object, MetatableIsLocked) {
 
 TEST(Object, RegisteringOnAThreadIsVisibleOnlyThere) {
     Fixture f;
-    luau::State main(luau::kDefaultCapabilities);
+    luau::State main;
     luau::global::registerDefaultFunctions(*main);
     luau::library::registerDefaultLibraries(*main);
     luau::sandbox(main);
@@ -429,11 +378,9 @@ TEST(Object, ReregisteringSameNameWithNewInfoDoesNotMixInfos) {
         }},
         .properties = {luau::prop<int>{
             "count",
-            luau::Capability::eNone,
-            luau::Capability::eNone,
             &next.count
         }},
-        .events = {luau::eventProp{"Moved", luau::Capability::eNone, &moved}}
+        .events = {luau::eventProp{"Moved", &moved}}
     };
 
     luau::Environment env(f.main);
@@ -473,7 +420,7 @@ TEST(Object, ReregisteringSameNameWithNewInfoDoesNotMixInfos) {
 }
 
 TEST(Object, WorksInsideCoroutines) {
-    Fixture f(luau::kDefaultCapabilities);
+    Fixture f;
 
     std::string out = f.run(
         "task.spawn(function() Thing.count = 8 print('v=' .. Thing.count) end)"

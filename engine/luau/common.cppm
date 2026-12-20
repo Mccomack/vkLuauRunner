@@ -15,65 +15,6 @@ import std;
 
 
 namespace luau {
-    export enum class Capability : std::uint32_t {
-        eNone = 0,
-        eProcess = 1u << 0,
-        eEnv = 1u << 1,
-        eShortcut = 1u << 2,
-        eWindow = 1u << 3,
-        eClipboard = 1u << 4,
-        eNotification = 1u << 5,
-        eDialog = 1u << 6,
-        eTray = 1u << 7,
-        eInput = 1u << 8,
-        eWorker = 1u << 9,
-        eIpc = 1u << 10,
-        eInstance = 1u << 11,
-        eEngine = 1u << 12,
-        eRequire = 1u << 13,
-        eNet = 1u << 14,
-        eListen = 1u << 15,
-        eStorage = 1u << 16,
-        eFsRead = 1u << 17,
-        eFsWrite = 1u << 18,
-        eAudio = 1u << 19,
-    };
-
-    export constexpr Capability operator|(Capability a, Capability b) {
-        return static_cast<Capability>(
-            std::to_underlying(a) | std::to_underlying(b)
-        );
-    }
-
-    export constexpr Capability operator&(Capability a, Capability b) {
-        return static_cast<Capability>(
-            std::to_underlying(a) & std::to_underlying(b)
-        );
-    }
-
-    export constexpr Capability& operator|=(Capability& a, Capability b) {
-        return a = a | b;
-    }
-
-    export inline constexpr Capability kAllCapabilities =
-        static_cast<Capability>((1u << 20) - 1);
-
-    // 정의된 비트 밖은 0
-    export constexpr Capability operator~(Capability a) {
-        return static_cast<Capability>(~std::to_underlying(a)) &
-               kAllCapabilities;
-    }
-
-    export inline constexpr Capability kDefaultCapabilities =
-        kAllCapabilities &
-        ~(Capability::eProcess | Capability::eEnv | Capability::eShortcut |
-          Capability::eNet | Capability::eListen | Capability::eFsRead |
-          Capability::eFsWrite);
-
-    export constexpr bool hasAll(Capability held, Capability required) {
-        return (held & required) == required;
-    }
-
     export namespace object {
         class WindowObject;
         struct WindowSpec;
@@ -123,8 +64,6 @@ namespace luau {
     export TaskScheduler& schedulerOf(lua_State* L);
 
     struct environmentContext {
-        Capability capabilities = Capability::eNone;
-
         std::shared_ptr<VFS> vfs;
     };
 
@@ -153,15 +92,12 @@ namespace luau {
 
     export struct funcRegInfo {
         std::string_view name;
-        Capability cap = Capability::eNone;
         lua_CFunction func;
     };
 
     export template <typename T>
     struct prop {
         std::string name;
-        Capability readCap = Capability::eNone;
-        Capability writeCap = Capability::eNone;
         Property<T>* value = nullptr;
 
         bool readOnly = false;
@@ -188,7 +124,6 @@ namespace luau {
 
     export struct eventProp {
         std::string name;
-        Capability connectCap = Capability::eNone;
         Event* event = nullptr;
     };
 
@@ -266,24 +201,10 @@ namespace luau {
     void markMutableGlobal(std::string_view name);
     std::vector<std::string> mutableGlobalNames();
 
-    // env 없는 스레드는 eNone만
-    bool canAccess(lua_State* L, Capability required);
-    [[noreturn]] void accessDenied(lua_State* L, Capability required);
-    [[noreturn]] void accessDenied(
-        lua_State* L,
-        Capability required,
-        std::string_view action,
-        std::string_view target
-    );
-
-    // securityWrapper 첫 upvalue
-    int encodeRequirement(Capability required);
-    int securityWrapper(lua_State* L);
     void registerFunction(
         lua_State* L,
         std::string_view name,
-        lua_CFunction func,
-        Capability required
+        lua_CFunction func
     );
     void registerLibrary(lua_State* L, const libRegInfo& regInfo);
 
@@ -301,111 +222,12 @@ namespace luau {
     export void forgetObject(lua_State* L, const objRegInfo& objInfo);
 }
 
-namespace {
-    struct CapabilityEntry {
-        std::string_view name;
-        luau::Capability cap;
-    };
-
-    constexpr CapabilityEntry kCapabilities[] = {
-        {"process", luau::Capability::eProcess},
-        {"env", luau::Capability::eEnv},
-        {"shortcut", luau::Capability::eShortcut},
-        {"window", luau::Capability::eWindow},
-        {"clipboard", luau::Capability::eClipboard},
-        {"notification", luau::Capability::eNotification},
-        {"dialog", luau::Capability::eDialog},
-        {"tray", luau::Capability::eTray},
-        {"input", luau::Capability::eInput},
-        {"worker", luau::Capability::eWorker},
-        {"ipc", luau::Capability::eIpc},
-        {"instance", luau::Capability::eInstance},
-        {"engine", luau::Capability::eEngine},
-        {"require", luau::Capability::eRequire},
-        {"net", luau::Capability::eNet},
-        {"listen", luau::Capability::eListen},
-        {"storage", luau::Capability::eStorage},
-        {"fs-read", luau::Capability::eFsRead},
-        {"fs-write", luau::Capability::eFsWrite},
-        {"audio", luau::Capability::eAudio},
-    };
-
-    std::string capabilityNames(luau::Capability caps) {
-        std::string out;
-        for (const CapabilityEntry& e : kCapabilities) {
-            if (!luau::hasAll(caps, e.cap))
-                continue;
-            if (!out.empty())
-                out += ", ";
-            out += '"';
-            out += e.name;
-            out += '"';
-        }
-        return out;
-    }
-}
-
-bool luau::canAccess(lua_State* L, Capability required) {
-    auto* env = static_cast<environmentContext*>(lua_getthreaddata(L));
-    if (!env)
-        return required == Capability::eNone;
-    return hasAll(env->capabilities, required);
-}
-
-void luau::accessDenied(lua_State* L, Capability required) {
-    // lua_error 전 std::string 소멸 필요
-    {
-        std::string names = capabilityNames(required);
-        lua_pushfstring(L, "Cannot access. permission: %s", names.c_str());
-    }
-    lua_error(L);
-}
-
-void luau::accessDenied(
-    lua_State* L,
-    Capability required,
-    std::string_view action,
-    std::string_view target
-) {
-    // 스크립트 키의 NUL 뒤는 오류 싱크에서 어차피 잘림
-    target = target.substr(0, target.find('\0'));
-    // lua_error 전 std::string 소멸 필요
-    {
-        std::string message = std::format(
-            "Cannot {} '{}'. permission: {}",
-            action,
-            target,
-            capabilityNames(required)
-        );
-        lua_pushlstring(L, message.data(), message.size());
-    }
-    lua_error(L);
-}
-
-int luau::encodeRequirement(Capability required) {
-    return static_cast<int>(std::to_underlying(required));
-}
-
-int luau::securityWrapper(lua_State* L) {
-    auto required = static_cast<Capability>(
-        static_cast<std::uint32_t>(lua_tointeger(L, lua_upvalueindex(1)))
-    );
-    if (!canAccess(L, required))
-        accessDenied(L, required);
-
-    lua_CFunction func = lua_tocfunction(L, lua_upvalueindex(2));
-    return func(L);
-}
-
 void luau::registerFunction(
     lua_State* L,
     std::string_view name,
-    lua_CFunction func,
-    luau::Capability required
+    lua_CFunction func
 ) {
-    lua_pushinteger(L, encodeRequirement(required));
     lua_pushcfunction(L, func, name.data());
-    lua_pushcclosure(L, &luau::securityWrapper, name.data(), 2);
     lua_setglobal(L, name.data());
 }
 
@@ -413,9 +235,7 @@ void luau::registerLibrary(lua_State* L, const libRegInfo& libInfo) {
     lua_newtable(L);
 
     for (const luau::funcRegInfo& funcInfo : libInfo.methods) {
-        lua_pushinteger(L, encodeRequirement(funcInfo.cap));
         lua_pushcfunction(L, funcInfo.func, funcInfo.name.data());
-        lua_pushcclosure(L, &luau::securityWrapper, funcInfo.name.data(), 2);
         lua_setfield(L, -2, funcInfo.name.data());
     }
 

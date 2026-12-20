@@ -20,7 +20,7 @@ namespace {
         std::optional<luau::Environment> holder;
 
         Fixture() {
-            main.emplace(luau::kDefaultCapabilities);
+            main.emplace();
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
             luau::object::registerInstanceLibrary(**main);

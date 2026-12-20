@@ -9,7 +9,7 @@ namespace {
     struct Fixture {
         luau::Host host;
         std::vector<std::string> errors;
-        luau::State main{luau::kDefaultCapabilities};
+        luau::State main;
         std::optional<luau::Environment> env;
 
         Fixture() {

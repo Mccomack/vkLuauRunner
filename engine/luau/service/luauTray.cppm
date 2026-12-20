@@ -95,26 +95,23 @@ TrayObject::TrayObject(TrayBackend& impl, std::string initialTooltip)
     });
     isDestroyed.bindGet([this](const bool&) { return !isAlive(); });
 
-    constexpr Capability kRead = Capability::eNone;
-    constexpr Capability kWrite = Capability::eNone;
-
     regInfo.name = "Tray";
     regInfo.instance = this;
 
     regInfo.methods = {
-        funcRegInfo{"SetMenu", kWrite, lSetMenu},
-        funcRegInfo{"SetMenuItem", kWrite, lSetMenuItem},
-        funcRegInfo{"Destroy", kWrite, lDestroy},
+        funcRegInfo{"SetMenu", lSetMenu},
+        funcRegInfo{"SetMenuItem", lSetMenuItem},
+        funcRegInfo{"Destroy", lDestroy},
     };
 
     regInfo.properties = {
-        prop<std::string>{"Tooltip", kRead, kWrite, &tooltipProp},
-        prop<bool>{"IsDestroyed", kRead, kWrite, &isDestroyed, true},
+        prop<std::string>{"Tooltip", &tooltipProp},
+        prop<bool>{"IsDestroyed", &isDestroyed, true},
     };
 
     regInfo.events = {
-        eventProp{"Clicked", kRead, &clickedEvent},
-        eventProp{"MenuClicked", kRead, &menuClickedEvent},
+        eventProp{"Clicked", &clickedEvent},
+        eventProp{"MenuClicked", &menuClickedEvent},
     };
 
     addStateCloseHook(this, [this](lua_State* main) {
@@ -336,7 +333,7 @@ TrayService::TrayService(Factory f)
     regInfo.name = "Tray";
     regInfo.instance = this;
     regInfo.methods = {
-        funcRegInfo{"Create", Capability::eNone, lCreate},
+        funcRegInfo{"Create", lCreate},
     };
 }
 

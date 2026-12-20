@@ -66,29 +66,27 @@ GamepadObject::GamepadObject(GamepadBackend& impl)
         return req;
     });
 
-    constexpr Capability kCap = Capability::eNone;
-
     regInfo.name = "Gamepad";
     regInfo.instance = this;
 
     regInfo.methods = {
-        funcRegInfo{"GetConnected", kCap, lGetConnected},
-        funcRegInfo{"IsButtonDown", kCap, lIsButtonDown},
-        funcRegInfo{"GetAxis", kCap, lGetAxis},
-        funcRegInfo{"GetRawAxis", kCap, lGetRawAxis},
-        funcRegInfo{"Rumble", kCap, lRumble},
+        funcRegInfo{"GetConnected", lGetConnected},
+        funcRegInfo{"IsButtonDown", lIsButtonDown},
+        funcRegInfo{"GetAxis", lGetAxis},
+        funcRegInfo{"GetRawAxis", lGetRawAxis},
+        funcRegInfo{"Rumble", lRumble},
     };
 
     regInfo.properties = {
-        prop<float>{"Deadzone", kCap, kCap, &deadzoneProp},
+        prop<float>{"Deadzone", &deadzoneProp},
     };
 
     regInfo.events = {
-        eventProp{"Connected", kCap, &connectedEvent},
-        eventProp{"Disconnected", kCap, &disconnectedEvent},
-        eventProp{"ButtonDown", kCap, &buttonDownEvent},
-        eventProp{"ButtonUp", kCap, &buttonUpEvent},
-        eventProp{"AxisMoved", kCap, &axisMovedEvent},
+        eventProp{"Connected", &connectedEvent},
+        eventProp{"Disconnected", &disconnectedEvent},
+        eventProp{"ButtonDown", &buttonDownEvent},
+        eventProp{"ButtonUp", &buttonUpEvent},
+        eventProp{"AxisMoved", &axisMovedEvent},
     };
 }
 

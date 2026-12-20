@@ -442,20 +442,18 @@ namespace {
         return 1;
     }
 
-    constexpr luau::Capability kAny = luau::Capability::eNone;
-
-    constexpr luau::funcRegInfo kUDim[] = {{"new", kAny, udimNew}};
+    constexpr luau::funcRegInfo kUDim[] = {{"new", udimNew}};
     constexpr luau::funcRegInfo kUDim2[] = {
-        {"new", kAny, udim2New},
-        {"fromScale", kAny, udim2FromScale},
-        {"fromOffset", kAny, udim2FromOffset},
+        {"new", udim2New},
+        {"fromScale", udim2FromScale},
+        {"fromOffset", udim2FromOffset},
     };
-    constexpr luau::funcRegInfo kVector2[] = {{"new", kAny, vector2New}};
+    constexpr luau::funcRegInfo kVector2[] = {{"new", vector2New}};
     constexpr luau::funcRegInfo kColor3[] = {
-        {"new", kAny, color3New},
-        {"fromRGB", kAny, color3FromRGB},
-        {"fromHSV", kAny, color3FromHSV},
-        {"fromHex", kAny, color3FromHex},
+        {"new", color3New},
+        {"fromRGB", color3FromRGB},
+        {"fromHSV", color3FromHSV},
+        {"fromHex", color3FromHex},
     };
 }
 

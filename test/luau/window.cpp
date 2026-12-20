@@ -152,10 +152,7 @@ namespace {
         luau::State main;
         std::optional<luau::Environment> holder;
 
-        explicit Fixture(
-            luau::Capability caps = luau::kDefaultCapabilities
-        )
-            : main(caps) {
+        Fixture() {
             window.setCloseTimeout(300ms);
             window.setOnClose([this] { closeCalls++; });
 
@@ -625,9 +622,9 @@ TEST(Window, HandlerCanWaitAndThenAllowBeforeTimeout) {
 }
 
 TEST(Window, HandlerSurvivesBinderEnvironmentDestroyed) {
-    Fixture f(luau::kDefaultCapabilities);
+    Fixture f;
 
-    f.holder.emplace(f.main, luau::kDefaultCapabilities | luau::Capability::eEnv);
+    f.holder.emplace(f.main);
     luau::sandbox(*f.holder);
     f.runHere(
         "Window:BindOnClose(function() print('handled') return false end)"
@@ -785,7 +782,7 @@ TEST(Window, ClosingStateDropsHandlerAndPendingRequest) {
     window.setOnClose([&] { closes++; });
 
     {
-        luau::State main(luau::kDefaultCapabilities);
+        luau::State main;
         luau::global::registerDefaultFunctions(*main);
         luau::library::registerDefaultLibraries(*main);
         luau::registerObject(*main, window.info());
@@ -812,7 +809,7 @@ TEST(Window, DestroyedWindowDoesNotLeaveDanglingWork) {
         WindowObject window(fake);
         window.setCloseTimeout(50ms);
 
-        luau::State main(luau::kDefaultCapabilities);
+        luau::State main;
         luau::global::registerDefaultFunctions(*main);
         luau::library::registerDefaultLibraries(*main);
         luau::registerObject(*main, window.info());
@@ -855,7 +852,7 @@ TEST(Window, MethodRejectsOtherObjectAsSelf) {
         }},
     };
 
-    luau::State main(luau::kDefaultCapabilities);
+    luau::State main;
     luau::global::registerDefaultFunctions(*main);
     luau::library::registerDefaultLibraries(*main);
     luau::registerObject(*main, window.info());
@@ -896,13 +893,10 @@ namespace {
     struct MultiFixture {
         std::list<Spawned> spawned;
         luau::Host host;
-        luau::State main{luau::kDefaultCapabilities};
+        luau::State main;
         std::optional<luau::Environment> holder;
 
-        explicit MultiFixture(
-            luau::Capability caps = luau::kDefaultCapabilities
-        )
-            : main(caps) {
+        MultiFixture() {
             host.windowFactory = [this](const WindowObject::Spec& s) -> auto& {
                 return spawned.emplace_back(s).object;
             };

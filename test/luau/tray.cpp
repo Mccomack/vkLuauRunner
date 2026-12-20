@@ -53,7 +53,7 @@ namespace {
         std::optional<luau::State> main;
         std::optional<luau::Environment> holder;
 
-        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities) {
+        Fixture() {
             root = std::filesystem::temp_directory_path() /
                    std::format(
                        "vklr-tray-{}-{}",
@@ -69,7 +69,7 @@ namespace {
                 return trays.emplace_back(s).object;
             });
 
-            main.emplace(caps);
+            main.emplace();
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
             luau::object::addService(**main, service.info());

@@ -11,7 +11,7 @@ using testing::HasSubstr;
 
 namespace {
     struct Fixture {
-        luau::State main{luau::kDefaultCapabilities};
+        luau::State main;
         std::optional<luau::Environment> env;
 
         // sandbox 전에 호출
@@ -54,8 +54,6 @@ namespace {
             .name = "Holder",
             .properties = {luau::prop<luau::EnumItem>{
                 "Mode",
-                luau::Capability::eNone,
-                luau::Capability::eNone,
                 &mode
             }},
         };
@@ -202,19 +200,6 @@ TEST(Enum, UnknownMembersAreErrors) {
         f.error("print(Enum.WindowMode.Windowed.Bogus)"),
         HasSubstr("'Bogus' is not a valid member of EnumItem")
     );
-}
-
-TEST(Enum, ReadableWithoutCapabilities) {
-    luau::State main(luau::Capability::eNone);
-    luau::global::registerDefaultFunctions(*main);
-    luau::library::registerDefaultLibraries(*main);
-    luau::sandbox(main);
-    luau::Environment env(main);
-    luau::sandbox(env);
-
-    testing::internal::CaptureStdout();
-    luau::run::runLuau(*env, "print(Enum.OS.Linux.Value, #Enum.OS:GetEnumItems())");
-    EXPECT_THAT(testing::internal::GetCapturedStdout(), HasSubstr("2\t4"));
 }
 
 TEST(EnumProperty, ReadsAndWritesOnlyItsOwnType) {

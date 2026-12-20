@@ -41,8 +41,7 @@ namespace {
         Backend fake;
         luau::State main;
 
-        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities)
-            : main(caps) {
+        Fixture() {
             luau::global::registerDefaultFunctions(*main);
             luau::library::registerDefaultLibraries(*main);
             luau::object::engine(*main).setBackend(&fake);

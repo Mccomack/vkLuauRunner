@@ -4,11 +4,8 @@ import std;
 import luau;
 
 namespace {
-    std::string run(
-        const std::string& src,
-        luau::Capability caps = luau::kDefaultCapabilities
-    ) {
-        luau::State main(caps);
+    std::string run(const std::string& src) {
+        luau::State main;
         luau::global::registerDefaultFunctions(*main);
         luau::sandbox(main);
         luau::Environment env(main);
@@ -73,13 +70,4 @@ TEST(Logging, ZeroArgumentsWriteAnEmptyLineAtTheLevel) {
 TEST(Logging, NilArgumentsAreStringified) {
     std::string out = run("warn(nil, 'x')");
     EXPECT_THAT(out, testing::HasSubstr("nil\tx"));
-}
-
-TEST(Logging, ScriptsWithoutCapabilitiesKeepTheirLevels) {
-    std::string out =
-        run("warn('uw') printError('ue')", luau::Capability::eNone);
-    EXPECT_TRUE(hasLevel(out, "Warn"));
-    EXPECT_TRUE(hasLevel(out, "Error"));
-    EXPECT_THAT(out, testing::HasSubstr("uw"));
-    EXPECT_THAT(out, testing::HasSubstr("ue"));
 }

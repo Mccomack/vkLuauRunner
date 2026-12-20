@@ -13,7 +13,7 @@ namespace {
     struct Fixture {
         luau::Event fired;
         luau::objRegInfo info;
-        luau::State main{luau::kDefaultCapabilities};
+        luau::State main;
         luau::Environment* env = nullptr;
         std::optional<luau::Environment> holder;
 
@@ -21,7 +21,7 @@ namespace {
             info = luau::objRegInfo{
                 .name = "Thing",
                 .events = {
-                    luau::eventProp{"Fired", luau::Capability::eNone, &fired}
+                    luau::eventProp{"Fired", &fired}
                 }
             };
 

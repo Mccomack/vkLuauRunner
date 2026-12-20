@@ -12,7 +12,6 @@ import fsio;
 import vfs;
 
 using namespace std::chrono_literals;
-using luau::Capability;
 using testing::HasSubstr;
 using testing::Not;
 
@@ -73,8 +72,6 @@ namespace {
         return 0;
     }
 
-    constexpr Capability kEverything = luau::kAllCapabilities;
-
     struct Fixture {
         TempDir app{"app"};
         TempDir data{"data"};
@@ -85,13 +82,13 @@ namespace {
         std::unique_ptr<luau::State> main;
         std::vector<luau::Environment> scripts;
 
-        explicit Fixture(Capability caps = kEverything, bool withId = true) {
+        explicit Fixture(bool withId = true) {
             luau::library::setFsRoots(
                 {app.path,
                  withId ? std::optional(dataRoot) : std::optional<fs::path>()}
             );
             luau::TaskScheduler::getInstance().drain();
-            main = std::make_unique<luau::State>(caps);
+            main = std::make_unique<luau::State>();
             lua_State* L = *main;
             luau::global::registerDefaultFunctions(L);
             luau::library::registerDefaultLibraries(L);
@@ -431,7 +428,7 @@ TEST(Fs, WorkerUsesStorage) {
 }
 
 TEST(Fs, MissingIdExplainsHowToFixIt) {
-    Fixture f(kEverything, false);
+    Fixture f(false);
     for (const char* call :
          {"Fs.Data:ReadAsync('x')", "Fs:WriteAsync('data:/x', 'y')"})
         EXPECT_THAT(
@@ -509,7 +506,7 @@ TEST(Fs, PendingOpKeepsTheSchedulerBusy) {
 }
 
 TEST(Fs, PathHelpers) {
-    Fixture f(Capability::eNone);
+    Fixture f;
     EXPECT_EQ(
         f.run(R"(
             print(Path.Join("data:/a", "b"), Path.Join("a/", "b", "c.txt"), Path.Join("a", "../../b"))
@@ -535,7 +532,7 @@ TEST(Fs, PathHelpers) {
 }
 
 TEST(Fs, PathJoinKeepsTheBase) {
-    Fixture f(Capability::eNone);
+    Fixture f;
     EXPECT_EQ(
         f.run(R"(
             print(Path.Join("a", "b"), Path.Join("data:/a", "../b"), Path.Join("a", "", "b"))

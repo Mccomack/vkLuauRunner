@@ -36,7 +36,7 @@ namespace {
                   : isolated     ? own
                                  : luau::TaskScheduler::getInstance()
               ) {
-            state.emplace(luau::kDefaultCapabilities);
+            state.emplace();
             if (isolated) {
                 host.scheduler = &own;
                 luau::setHost(*state, &host);
@@ -45,7 +45,7 @@ namespace {
             info = luau::objRegInfo{
                 .name = "Thing",
                 .events = {
-                    luau::eventProp{"Fired", luau::Capability::eNone, &fired}
+                    luau::eventProp{"Fired", &fired}
                 }
             };
 

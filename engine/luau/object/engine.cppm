@@ -171,35 +171,32 @@ EngineObject::EngineObject() {
 
     deltaTime.bindGet([this](const double&) { return app().deltaTime(); });
 
-    constexpr Capability kRead = Capability::eNone;
-    constexpr Capability kWrite = Capability::eNone;
-
     regInfo.name = "Engine";
     regInfo.instance = this;
 
     regInfo.methods = {
-        funcRegInfo{"GetService", kRead, lGetService},
-        funcRegInfo{"Quit", kWrite, lQuit},
-        funcRegInfo{"GetDisplays", kRead, lGetDisplays},
-        funcRegInfo{"GetArgs", kRead, lGetArgs},
-        funcRegInfo{"SetAboutMenuItem", kWrite, lSetAboutMenuItem},
+        funcRegInfo{"GetService", lGetService},
+        funcRegInfo{"Quit", lQuit},
+        funcRegInfo{"GetDisplays", lGetDisplays},
+        funcRegInfo{"GetArgs", lGetArgs},
+        funcRegInfo{"SetAboutMenuItem", lSetAboutMenuItem},
     };
 
     regInfo.properties = {
-        prop<std::string>{"Name", kRead, kWrite, &name, true},
-        prop<std::string>{"Version", kRead, kWrite, &version, true},
-        prop<std::string>{"GitHash", kRead, kWrite, &gitHash, true},
-        prop<bool>{"IsDebug", kRead, kWrite, &debug, true},
-        prop<std::string>{"DataPath", kRead, kWrite, &dataPath, true},
-        prop<EnumItem>{"Theme", kRead, kWrite, &theme, true},
-        prop<std::string>{"Clipboard", kRead, kWrite, &clipboard},
-        prop<double>{"DeltaTime", kRead, kWrite, &deltaTime, true},
+        prop<std::string>{"Name", &name, true},
+        prop<std::string>{"Version", &version, true},
+        prop<std::string>{"GitHash", &gitHash, true},
+        prop<bool>{"IsDebug", &debug, true},
+        prop<std::string>{"DataPath", &dataPath, true},
+        prop<EnumItem>{"Theme", &theme, true},
+        prop<std::string>{"Clipboard", &clipboard},
+        prop<double>{"DeltaTime", &deltaTime, true},
     };
 
     regInfo.events = {
-        eventProp{"Frame", kRead, &frame},
-        eventProp{"ThemeChanged", kRead, &themeChanged},
-        eventProp{"AboutMenuClicked", kRead, &aboutMenuClicked},
+        eventProp{"Frame", &frame},
+        eventProp{"ThemeChanged", &themeChanged},
+        eventProp{"AboutMenuClicked", &aboutMenuClicked},
     };
 
     addService(service::logInfo());

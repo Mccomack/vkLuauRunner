@@ -214,31 +214,29 @@ AudioObject::AudioObject(AudioBackend& impl)
     });
     availableProp.bindGet([this](const bool&) { return audio.available(); });
 
-    constexpr Capability kCap = Capability::eNone;
-
     regInfo.name = "Audio";
     regInfo.instance = this;
 
     regInfo.methods = {
-        funcRegInfo{"Load", kCap, lLoad},
-        funcRegInfo{"Unload", kCap, lUnload},
-        funcRegInfo{"GetSoundInfo", kCap, lGetSoundInfo},
-        funcRegInfo{"Play", kCap, lPlay},
-        funcRegInfo{"Stop", kCap, lStop},
-        funcRegInfo{"Pause", kCap, lPause},
-        funcRegInfo{"Resume", kCap, lResume},
-        funcRegInfo{"IsPlaying", kCap, lIsPlaying},
-        funcRegInfo{"SetVoice", kCap, lSetVoice},
-        funcRegInfo{"SetListener", kCap, lSetListener},
+        funcRegInfo{"Load", lLoad},
+        funcRegInfo{"Unload", lUnload},
+        funcRegInfo{"GetSoundInfo", lGetSoundInfo},
+        funcRegInfo{"Play", lPlay},
+        funcRegInfo{"Stop", lStop},
+        funcRegInfo{"Pause", lPause},
+        funcRegInfo{"Resume", lResume},
+        funcRegInfo{"IsPlaying", lIsPlaying},
+        funcRegInfo{"SetVoice", lSetVoice},
+        funcRegInfo{"SetListener", lSetListener},
     };
 
     regInfo.properties = {
-        prop<float>{"MasterVolume", kCap, kCap, &masterVolume},
-        prop<bool>{"Available", kCap, kCap, &availableProp, true},
+        prop<float>{"MasterVolume", &masterVolume},
+        prop<bool>{"Available", &availableProp, true},
     };
 
     regInfo.events = {
-        eventProp{"Ended", kCap, &endedEvent},
+        eventProp{"Ended", &endedEvent},
     };
 }
 

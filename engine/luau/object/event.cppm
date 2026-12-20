@@ -121,11 +121,7 @@ export namespace luau {
         void disconnectAllLater() const;
 
         // State마다 하나만: objRegInfo::events 경유로만 호출
-        void pushLuau(
-            lua_State* L,
-            std::string_view name,
-            Capability connectCap = Capability::eNone
-        ) const;
+        void pushLuau(lua_State* L, std::string_view name) const;
     };
 
     template <typename... Args>
@@ -348,7 +344,6 @@ namespace {
 
     struct EventHandle {
         std::weak_ptr<luau::Event::Impl> impl;
-        luau::Capability connectCap;
         std::string name;
     };
 
@@ -503,17 +498,13 @@ namespace {
     }
 }
 
-void luau::Event::pushLuau(
-    lua_State* L,
-    std::string_view name,
-    Capability connectCap
-) const {
+void luau::Event::pushLuau(lua_State* L, std::string_view name) const {
     lua_setuserdatadtor(L, kEventTag, destroyEventHandle);
     std::construct_at(
         static_cast<EventHandle*>(
             lua_newuserdatatagged(L, sizeof(EventHandle), kEventTag)
         ),
-        EventHandle{impl, connectCap, std::string(name)}
+        EventHandle{impl, std::string(name)}
     );
 
     if (luaL_newmetatable(L, "luau.Event")) {

@@ -300,13 +300,13 @@ namespace {
     }
 
     constexpr luau::funcRegInfo kMethods[] = {
-        {"Destroy", luau::Capability::eNone, lDestroy},
-        {"Clone", luau::Capability::eNone, lClone},
-        {"GetChildren", luau::Capability::eNone, lGetChildren},
-        {"FindFirstChild", luau::Capability::eNone, lFindFirstChild},
-        {"IsA", luau::Capability::eNone, lIsA},
-        {"GetFullName", luau::Capability::eNone, lGetFullName},
-        {"IsDescendantOf", luau::Capability::eNone, lIsDescendantOf},
+        {"Destroy", lDestroy},
+        {"Clone", lClone},
+        {"GetChildren", lGetChildren},
+        {"FindFirstChild", lFindFirstChild},
+        {"IsA", lIsA},
+        {"GetFullName", lGetFullName},
+        {"IsDescendantOf", lIsDescendantOf},
     };
 }
 
@@ -317,9 +317,7 @@ void luau::instance::pushClassMeta(lua_State* L, Class cls) {
 
     lua_newtable(L);
     auto add = [L](const luau::funcRegInfo& f) {
-        lua_pushinteger(L, luau::encodeRequirement(f.cap));
         lua_pushcfunction(L, f.func, f.name.data());
-        lua_pushcclosure(L, &luau::securityWrapper, f.name.data(), 2);
         lua_setfield(L, -2, f.name.data());
     };
     std::ranges::for_each(kMethods, add);
@@ -412,7 +410,7 @@ void luau::object::registerInstanceLibrary(lua_State* L) {
     luau::setObjectResolver(resolveWindow);
 
     static constexpr funcRegInfo kLib[] = {
-        {"new", Capability::eNone, lNew},
+        {"new", lNew},
     };
     luau::registerLibrary(L, libRegInfo{"Instance", kLib});
 }

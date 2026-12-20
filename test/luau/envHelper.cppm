@@ -3,13 +3,14 @@ import luau;
 import std;
 
 export namespace luauHelper {
-    luau::Environment getEnv(const luau::Capability caps) {
-        static std::unordered_map<luau::Capability, luau::State> states;
-        auto [it, inserted] = states.try_emplace(caps, caps);
-        if (inserted)
-            luau::sandbox(it->second);
+    luau::Environment getEnv() {
+        static luau::State state = [] {
+            luau::State s;
+            luau::sandbox(s);
+            return s;
+        }();
 
-        auto env = luau::Environment(it->second);
+        auto env = luau::Environment(state);
         luau::sandbox(env);
 
         return env;

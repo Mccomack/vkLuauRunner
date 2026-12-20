@@ -47,25 +47,22 @@ GlobalShortcutObject::GlobalShortcutObject(GlobalShortcutBackend& impl)
     : GlobalShortcut(impl) {
     supported.bindGet([this](const bool&) { return shortcuts.supported(); });
 
-    constexpr Capability kRead = Capability::eNone;
-    constexpr Capability kCap = Capability::eNone;
-
     regInfo.name = "GlobalShortcut";
     regInfo.instance = this;
 
     regInfo.methods = {
-        funcRegInfo{"Register", kCap, lRegister},
-        funcRegInfo{"Unregister", kCap, lUnregister},
-        funcRegInfo{"UnregisterAll", kCap, lUnregisterAll},
-        funcRegInfo{"IsRegistered", kCap, lIsRegistered},
+        funcRegInfo{"Register", lRegister},
+        funcRegInfo{"Unregister", lUnregister},
+        funcRegInfo{"UnregisterAll", lUnregisterAll},
+        funcRegInfo{"IsRegistered", lIsRegistered},
     };
 
     regInfo.properties = {
-        prop<bool>{"Supported", kRead, kCap, &supported, true},
+        prop<bool>{"Supported", &supported, true},
     };
 
     regInfo.events = {
-        eventProp{"Triggered", kCap, &triggeredEvent},
+        eventProp{"Triggered", &triggeredEvent},
     };
 }
 

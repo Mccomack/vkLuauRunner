@@ -25,8 +25,8 @@ namespace {
         PowerObject power{fake};
         std::unique_ptr<luau::State> main;
 
-        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities)
-            : main(std::make_unique<luau::State>(caps)) {
+        Fixture()
+            : main(std::make_unique<luau::State>()) {
             luau::global::registerDefaultFunctions(**main);
             luau::registerEnum(**main);
             luau::object::addService(**main, power.info());
@@ -127,19 +127,6 @@ TEST(Power, PropertiesAreReadOnly) {
             f.error(std::string("Power.") + name + " = 1"),
             testing::HasSubstr("read-only")
         ) << name;
-}
-
-TEST(Power, ReadableWithoutPermissions) {
-    Fixture low(luau::Capability::eNone);
-    EXPECT_THAT(
-        low.run(
-            "print(Power.State, Power:GetInfo().Percent) "
-            "Power.Changed:Connect(function() end) "
-            "Power.Suspend:Connect(function() end) "
-            "Power.Resume:Connect(function() end) print('ok')"
-        ),
-        testing::AllOf(testing::HasSubstr("OnBattery\t80"), testing::HasSubstr(": ok"))
-    );
 }
 
 TEST(Power, PollFiresOnlyWhenStateOrPercentChanges) {

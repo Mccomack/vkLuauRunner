@@ -38,8 +38,8 @@ namespace {
         ClipboardObject clipboard{fake};
         std::unique_ptr<luau::State> main;
 
-        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities)
-            : main(std::make_unique<luau::State>(caps)) {
+        Fixture()
+            : main(std::make_unique<luau::State>()) {
             luau::global::registerDefaultFunctions(**main);
             luau::object::addService(**main, clipboard.info());
             luau::sandbox(*main);

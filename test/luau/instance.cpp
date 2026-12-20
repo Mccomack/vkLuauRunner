@@ -21,8 +21,8 @@ namespace {
         std::optional<luau::State> main;
         std::optional<luau::Environment> holder;
 
-        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities) {
-            main.emplace(caps);
+        Fixture() {
+            main.emplace();
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
             luau::object::registerInstanceLibrary(**main);

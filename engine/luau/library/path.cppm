@@ -9,7 +9,7 @@ import :library.process;
 import std;
 
 export namespace luau::library {
-    // 전역 Path. 능력 없이 쓰는 문자열 함수
+    // 전역 Path
     void registerPath(lua_State* L);
 }
 

@@ -7,10 +7,9 @@ import osinfo;
 namespace {
     std::string run(
         const std::string& src,
-        os::OS osName,
-        luau::Capability caps = luau::kDefaultCapabilities
+        os::OS osName
     ) {
-        luau::State main(caps);
+        luau::State main;
         luau::global::registerDefaultFunctions(*main);
         luau::registerEnum(*main);
         luau::library::registerPlatform(*main, osName);
@@ -62,15 +61,8 @@ TEST(Platform, ReassigningTheGlobalOnlyShadowsItInThatScript) {
     EXPECT_THAT(run("print(Platform.OS)", os::Linux), testing::HasSubstr("Enum.OS.Linux"));
 }
 
-TEST(Platform, ReadableWithoutCapabilities) {
-    EXPECT_THAT(
-        run("print(Platform.OS)", os::Windows, luau::Capability::eNone),
-        testing::HasSubstr("Windows")
-    );
-}
-
 TEST(Platform, DefaultLibrariesUseTheHostOs) {
-    luau::State main(luau::kDefaultCapabilities);
+    luau::State main;
     luau::global::registerDefaultFunctions(*main);
     luau::library::registerDefaultLibraries(*main);
     luau::sandbox(main);

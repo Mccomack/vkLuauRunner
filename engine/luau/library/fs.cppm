@@ -160,7 +160,7 @@ namespace {
         throw std::invalid_argument(std::move(message));
     }
 
-    // 실제 경로는 능력 확인 뒤에 붙임
+    // 실제 경로는 placeOf에서 붙임
     struct Target {
         Scope scope;
         std::vector<std::string> parts;

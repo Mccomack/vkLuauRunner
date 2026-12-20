@@ -12,7 +12,6 @@ import profilerView;
 namespace fs = std::filesystem;
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
-using luau::Capability;
 using testing::ElementsAre;
 using testing::HasSubstr;
 
@@ -40,7 +39,7 @@ namespace {
         std::unique_ptr<luau::State> main;
         std::vector<luau::Environment> scripts;
 
-        explicit Fixture(Capability caps = luau::kDefaultCapabilities) {
+        Fixture() {
             static std::atomic<int> counter = 0;
             base = fs::temp_directory_path() /
                    std::format(
@@ -52,7 +51,7 @@ namespace {
             vfs = std::make_shared<VFS>(base / "root");
 
             luau::TaskScheduler::getInstance().drain();
-            main = std::make_unique<luau::State>(caps);
+            main = std::make_unique<luau::State>();
             lua_State* L = *main;
             luau::global::registerDefaultFunctions(L);
             luau::library::registerDefaultLibraries(L);
@@ -500,7 +499,7 @@ TEST(Worker, NestedWorkersRelayAndStopWithParent) {
 }
 
 TEST(Worker, IpcAndEnvWorkInsideWorker) {
-    Fixture f(luau::kDefaultCapabilities | Capability::eEnv);
+    Fixture f;
     f.write("ipc.luau", R"(
         local c = Ipc.Channel("x")
         c.Message:Connect(function(v) Parent:Send("ipc " .. v) end)
@@ -519,7 +518,7 @@ TEST(Worker, IpcAndEnvWorkInsideWorker) {
 
 #ifndef _WIN32
 TEST(Worker, ProcessSpawnRunsOnWorkerScheduler) {
-    Fixture f(luau::kAllCapabilities);
+    Fixture f;
     f.write("proc.luau", R"(
         local c = Process.Spawn({"/bin/sh", "-c", "echo out; exit 3"})
         local text = ""

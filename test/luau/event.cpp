@@ -10,20 +10,17 @@ using namespace std::chrono_literals;
 namespace {
     struct Fixture {
         std::optional<luau::Event> fired{std::in_place};
-        luau::Event guarded;
         luau::objRegInfo info;
         luau::State main;
         std::optional<luau::Environment> holder;
 
-        explicit Fixture(luau::Capability caps = luau::kDefaultCapabilities)
-            : main(caps) {
+        Fixture() {
             luau::TaskScheduler::getInstance().drain();
 
             info = luau::objRegInfo{
                 .name = "Thing",
                 .events = {
-                    luau::eventProp{"Fired", luau::Capability::eNone, &*fired},
-                    luau::eventProp{"Guarded", luau::Capability::eEnv, &guarded},
+                    luau::eventProp{"Fired", &*fired},
                 }
             };
 
@@ -405,7 +402,7 @@ TEST(Event, ConnectRequiresFunction) {
 }
 
 TEST(Event, HandlerSurvivesItsEnvironmentBeingDestroyed) {
-    Fixture f(luau::kDefaultCapabilities | luau::Capability::eEnv);
+    Fixture f;
 
     f.run(
         "Thing.Fired:Connect(function() print('handled') end)"
@@ -420,11 +417,11 @@ TEST(Event, ClosingStateDropsItsHandlersAndTasks) {
     luau::Event ev;
     luau::objRegInfo info{
         .name = "Thing",
-        .events = {luau::eventProp{"Fired", luau::Capability::eNone, &ev}}
+        .events = {luau::eventProp{"Fired", &ev}}
     };
 
     {
-        luau::State main(luau::kDefaultCapabilities);
+        luau::State main;
         luau::global::registerDefaultFunctions(*main);
         luau::library::registerDefaultLibraries(*main);
         luau::registerObject(*main, info);
@@ -453,10 +450,10 @@ TEST(Event, TwoStatesDoNotAffectEachOther) {
     luau::Event ev;
     luau::objRegInfo info{
         .name = "Thing",
-        .events = {luau::eventProp{"Fired", luau::Capability::eNone, &ev}}
+        .events = {luau::eventProp{"Fired", &ev}}
     };
 
-    luau::State a(luau::kDefaultCapabilities);
+    luau::State a;
     luau::global::registerDefaultFunctions(*a);
     luau::registerObject(*a, info);
     luau::sandbox(a);
@@ -464,7 +461,7 @@ TEST(Event, TwoStatesDoNotAffectEachOther) {
     luau::sandbox(envA);
 
     {
-        luau::State b(luau::kDefaultCapabilities);
+        luau::State b;
         luau::global::registerDefaultFunctions(*b);
         luau::registerObject(*b, info);
         luau::sandbox(b);

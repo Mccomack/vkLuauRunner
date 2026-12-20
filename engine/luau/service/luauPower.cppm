@@ -61,26 +61,24 @@ PowerObject::PowerObject(PowerBackend& impl)
         return power.info().state == PowerState::OnBattery;
     });
 
-    constexpr Capability kAny = Capability::eNone;
-
     regInfo.name = "Power";
     regInfo.instance = this;
 
     regInfo.methods = {
-        funcRegInfo{"GetInfo", kAny, lGetInfo},
+        funcRegInfo{"GetInfo", lGetInfo},
     };
 
     regInfo.properties = {
-        prop<EnumItem>{"State", kAny, kAny, &state, true},
-        prop<int>{"Percent", kAny, kAny, &percent, true},
-        prop<int>{"SecondsLeft", kAny, kAny, &secondsLeft, true},
-        prop<bool>{"OnBattery", kAny, kAny, &onBattery, true},
+        prop<EnumItem>{"State", &state, true},
+        prop<int>{"Percent", &percent, true},
+        prop<int>{"SecondsLeft", &secondsLeft, true},
+        prop<bool>{"OnBattery", &onBattery, true},
     };
 
     regInfo.events = {
-        eventProp{"Changed", kAny, &changedEvent},
-        eventProp{"Suspend", kAny, &suspendEvent},
-        eventProp{"Resume", kAny, &resumeEvent},
+        eventProp{"Changed", &changedEvent},
+        eventProp{"Suspend", &suspendEvent},
+        eventProp{"Resume", &resumeEvent},
     };
 }
 

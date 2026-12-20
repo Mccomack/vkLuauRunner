@@ -47,11 +47,8 @@ namespace {
         GlobalShortcutObject shortcuts{fake};
         std::unique_ptr<luau::State> main;
 
-        explicit Fixture(
-            luau::Capability caps =
-                luau::kDefaultCapabilities | luau::Capability::eShortcut
-        )
-            : main(std::make_unique<luau::State>(caps)) {
+        Fixture()
+            : main(std::make_unique<luau::State>()) {
             luau::global::registerDefaultFunctions(**main);
             luau::object::addService(**main, shortcuts.info());
             luau::sandbox(*main);

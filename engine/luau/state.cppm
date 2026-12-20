@@ -36,8 +36,6 @@ class luau::State {
     }
 
    public:
-    struct environmentContext* __sharedEnvData = nullptr;
-
     State() {
         L = luaL_newstate();
         alive = std::make_shared<char>();
@@ -55,20 +53,12 @@ class luau::State {
         };
     }
 
-    State(Capability capabilities)
-        : State() {
-        __sharedEnvData =
-            new struct environmentContext{.capabilities = capabilities};
-    }
-
     State(const State&) = delete;
 
     State(State&& other) noexcept
         : L(other.L),
-          alive(std::move(other.alive)),
-          __sharedEnvData(other.__sharedEnvData) {
+          alive(std::move(other.alive)) {
         other.L = nullptr;
-        other.__sharedEnvData = nullptr;
     }
 
     State& operator=(const State&) = delete;
@@ -78,13 +68,10 @@ class luau::State {
             alive.reset();
             if (L)
                 shutdown(L);
-            delete __sharedEnvData;
 
             L = other.L;
             alive = std::move(other.alive);
-            __sharedEnvData = other.__sharedEnvData;
             other.L = nullptr;
-            other.__sharedEnvData = nullptr;
         }
 
         return *this;
@@ -93,20 +80,14 @@ class luau::State {
     lua_State* operator*() const { return L; }
     operator lua_State*() const { return L; }
 
-    void registerFunction(
-        std::string_view name,
-        lua_CFunction func,
-        Capability required
-    ) const {
-        return luau::registerFunction(L, name, func, required);
+    void registerFunction(std::string_view name, lua_CFunction func) const {
+        return luau::registerFunction(L, name, func);
     };
 
     ~State() {
         alive.reset();
         if (L)
             shutdown(L);
-        if (__sharedEnvData)
-            delete __sharedEnvData;
     }
 };
 
@@ -138,17 +119,9 @@ class luau::Environment {
         threadRef = lua_ref(main, -1);
         lua_pop(main, 1);
 
-        environmentContext init;
-        if (_host.__sharedEnvData)
-            init.capabilities = _host.__sharedEnvData->capabilities;
-
-        context = newContext(init);
+        context = newContext({});
         envData = context.get();
         setContext(thread, context);
-    };
-    Environment(State& _host, Capability capabilities)
-        : Environment(_host) {
-        envData->capabilities = capabilities;
     };
 
     Environment(const Environment&) = delete;
@@ -178,12 +151,8 @@ class luau::Environment {
     lua_State* operator*() const { return thread; }
     operator lua_State*() const { return thread; }
 
-    void registerFunction(
-        const std::string& name,
-        lua_CFunction func,
-        Capability required
-    ) const {
-        return luau::registerFunction(thread, name, func, required);
+    void registerFunction(const std::string& name, lua_CFunction func) const {
+        return luau::registerFunction(thread, name, func);
     };
 
     ~Environment() { release(); }

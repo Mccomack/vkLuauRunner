@@ -17,7 +17,6 @@ export namespace luau::ipc {
     inline constexpr int kMaxDepth = 32;
     inline constexpr std::size_t kMaxEntries = 65536;
     inline constexpr std::size_t kMaxBytes = 8 * 1024 * 1024;
-    inline constexpr Capability kCap = Capability::eNone;
 
     inline constexpr value::Limits kLimits{
         .who = "Ipc",
@@ -59,19 +58,13 @@ namespace {
             regInfo.name = "Channel";
             regInfo.instance = this;
             regInfo.methods = {
-                luau::funcRegInfo{"Send", luau::ipc::kCap, lSend},
+                luau::funcRegInfo{"Send", lSend},
             };
             regInfo.properties = {
-                luau::prop<std::string>{
-                    "Name",
-                    luau::Capability::eNone,
-                    luau::ipc::kCap,
-                    &name,
-                    true
-                },
+                luau::prop<std::string>{"Name", &name, true},
             };
             regInfo.events = {
-                luau::eventProp{"Message", luau::ipc::kCap, &message},
+                luau::eventProp{"Message", &message},
             };
         }
 
@@ -157,7 +150,7 @@ void luau::ipc::registerIpc(lua_State* L) {
     }();
 
     static constexpr funcRegInfo kMethods[] = {
-        {"Channel", kCap, lChannel},
+        {"Channel", lChannel},
     };
     luau::registerLibrary(L, libRegInfo{"Ipc", kMethods});
 }

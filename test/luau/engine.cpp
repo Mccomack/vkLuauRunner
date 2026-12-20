@@ -5,7 +5,6 @@ import std;
 import luau;
 import projinfo;
 
-using luau::Capability;
 using testing::AllOf;
 using testing::HasSubstr;
 
@@ -50,8 +49,8 @@ namespace {
         luau::object::ClipboardObject clipboardObject{clipboard};
         std::unique_ptr<luau::State> main;
 
-        explicit Fixture(Capability caps = luau::kDefaultCapabilities)
-            : main(std::make_unique<luau::State>(caps)) {
+        Fixture()
+            : main(std::make_unique<luau::State>()) {
             luau::global::registerDefaultFunctions(**main);
             luau::library::registerDefaultLibraries(**main);
             luau::object::registerDefaultObjects(**main);
@@ -200,20 +199,18 @@ TEST(Engine, LogWritesEachLevelLikePrint) {
     EXPECT_THAT(f.run("engine:GetService('Log'):Warn()"), testing::EndsWith("]: \n"));
 }
 
-TEST(Engine, LogNeedsMethodCallAndWorksWithoutPermissions) {
+TEST(Engine, LogNeedsMethodCall) {
     Fixture f;
     EXPECT_THAT(f.error("engine:GetService('Log').Info('x')"), HasSubstr("invalid argument #1"));
     EXPECT_THAT(
         f.error("engine:GetService('Log').Info(engine:GetService('Power'))"),
         HasSubstr("Log expected")
     );
-
-    Fixture none(Capability::eNone);
-    EXPECT_TRUE(hasLevel(none.run("engine:GetService('Log'):Warn('x')"), "Warn"));
+    EXPECT_TRUE(hasLevel(f.run("engine:GetService('Log'):Warn('x')"), "Warn"));
 }
 
 TEST(Engine, DefaultObjectsProvideEngineWithLog) {
-    luau::State main(luau::kDefaultCapabilities);
+    luau::State main;
     luau::global::registerDefaultFunctions(*main);
     luau::object::registerDefaultObjects(*main);
     luau::sandbox(main);
@@ -232,7 +229,7 @@ TEST(Engine, DefaultObjectsProvideEngineWithLog) {
 }
 
 TEST(Engine, AddRejectsUnknownServices) {
-    luau::State main(luau::kDefaultCapabilities);
+    luau::State main;
     luau::objRegInfo bogus{.name = "Camera"};
     EXPECT_THROW(luau::object::addService(*main, bogus), std::invalid_argument);
 }
@@ -252,7 +249,7 @@ namespace {
         std::unique_ptr<luau::State> main;
 
         LazyFixture()
-            : main(std::make_unique<luau::State>(luau::kDefaultCapabilities)) {
+            : main(std::make_unique<luau::State>()) {
             addTo(**main);
             luau::sandbox(*main);
         }
@@ -262,8 +259,8 @@ namespace {
             luau::object::addService(L, "Clipboard", service.factory());
         }
 
-        std::string run(Capability caps, const std::string& src) {
-            luau::Environment env(*main, caps);
+        std::string run(const std::string& src) {
+            luau::Environment env(*main);
             luau::sandbox(env);
             testing::internal::CaptureStdout();
             try {
@@ -283,18 +280,16 @@ TEST(Engine, LazyServiceIsCreatedOnceOnFirstGetService) {
     EXPECT_EQ(f.service.find(), nullptr);
 
     EXPECT_THAT(
-        f.run(
-            luau::kDefaultCapabilities,
-            "local a = engine:GetService('Clipboard') "
+        f.run("local a = engine:GetService('Clipboard') "
             "print(rawequal(a, engine:GetService('Clipboard')), a:GetText())"
         ),
         HasSubstr("true\tclip")
     );
-    f.run(luau::kDefaultCapabilities, "engine:GetService('Clipboard')");
+    f.run("engine:GetService('Clipboard')");
     EXPECT_EQ(f.made, 1);
     EXPECT_NE(f.service.find(), nullptr);
 
-    luau::State other(luau::kDefaultCapabilities);
+    luau::State other;
     f.addTo(*other);
     luau::Environment env(other);
     luau::run::runLuau(*env, "assert(engine:GetService('Clipboard'))");
@@ -305,16 +300,14 @@ TEST(Engine, FailedFactoryIsScriptErrorAndRetries) {
     LazyFixture f;
     f.fail = true;
     EXPECT_THAT(
-        f.run(luau::kDefaultCapabilities, "engine:GetService('Clipboard')"),
+        f.run("engine:GetService('Clipboard')"),
         HasSubstr("clipboard backend is down")
     );
     EXPECT_EQ(f.service.find(), nullptr);
 
     f.fail = false;
     EXPECT_THAT(
-        f.run(
-            luau::kDefaultCapabilities,
-            "print(engine:GetService('Clipboard'):HasText())"
+        f.run("print(engine:GetService('Clipboard'):HasText())"
         ),
         HasSubstr("true")
     );

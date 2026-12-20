@@ -11,7 +11,7 @@ namespace {
     // base/root/scripts/...가 루트, base/outside.luau는 밖
     struct Fixture {
         fs::path base;
-        luau::State main{luau::kDefaultCapabilities};
+        luau::State main;
         std::optional<luau::Environment> holder;
 
         static void write(const fs::path& p, const std::string& s) {
@@ -55,11 +55,6 @@ namespace {
 
             luau::global::registerDefaultFunctions(*main);
             luau::library::registerDefaultLibraries(*main);
-            main.registerFunction(
-                "envOnly",
-                [](lua_State*) { return 0; },
-                luau::Capability::eEnv
-            );
             luau::sandbox(main);
 
             vfs = std::make_shared<VFS>(base / "root");
@@ -329,8 +324,7 @@ TEST(Require, FailedModuleSpawnedThreadKeepsContext) {
     f.writeScript(
         "spawner.luau",
         "task.delay(0.02, function() "
-        "print('env=' .. tostring((pcall(envOnly))) .. "
-        "' req=' .. require('lib/util')) end) "
+        "print('req=' .. require('lib/util')) end) "
         "error('spawnerfail')"
     );
 
@@ -341,7 +335,7 @@ TEST(Require, FailedModuleSpawnedThreadKeepsContext) {
     out += f.pump(std::chrono::milliseconds(300));
 
     EXPECT_THAT(out, testing::HasSubstr("spawnerfail"));
-    EXPECT_THAT(out, testing::HasSubstr("env=false req=util:3"));
+    EXPECT_THAT(out, testing::HasSubstr("req=util:3"));
 }
 
 TEST(Require, RepeatedFailuresDoNotLeakContexts) {
@@ -496,7 +490,7 @@ TEST(Require, ModuleGlobalsDoNotLeak) {
 }
 
 TEST(Require, FailsWithoutVfs) {
-    luau::State main(luau::kDefaultCapabilities);
+    luau::State main;
     luau::global::registerDefaultFunctions(*main);
     luau::sandbox(main);
     luau::Environment env(main);

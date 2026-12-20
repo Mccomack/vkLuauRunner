@@ -31,7 +31,6 @@ import std;
 export namespace luau::worker {
     inline constexpr std::size_t kMaxWorkers = 256;
     inline constexpr std::size_t kMaxQueuedBytes = std::size_t{1} << 30;
-    inline constexpr Capability kCap = Capability::eNone;
     inline constexpr value::Limits kLimits{
         .who = "Worker",
         .maxDepth = 32,
@@ -76,7 +75,6 @@ namespace {
         std::string path;
         std::string source;
         std::shared_ptr<VFS> vfs;
-        luau::Capability capabilities = luau::Capability::eNone;
         std::shared_ptr<Group> group;
         TaskScheduler* parentScheduler = nullptr;
         lua_State* parentMain = nullptr;
@@ -309,28 +307,18 @@ namespace {
         info.name = "WorkerHandle";
         info.instance = this;
         info.methods = {
-            luau::funcRegInfo{"Send", worker::kCap, handleSend},
-            luau::funcRegInfo{"Terminate", worker::kCap, handleTerminate},
+            luau::funcRegInfo{"Send", handleSend},
+            luau::funcRegInfo{"Terminate", handleTerminate},
         };
         info.properties = {
-            luau::prop<std::string>{
-                "Name", luau::Capability::eNone, worker::kCap, &name, true
-            },
-            luau::prop<std::string>{
-                "Path", luau::Capability::eNone, worker::kCap, &path, true
-            },
-            luau::prop<bool>{
-                "Running",
-                luau::Capability::eNone,
-                worker::kCap,
-                &running,
-                true
-            },
+            luau::prop<std::string>{"Name", &name, true},
+            luau::prop<std::string>{"Path", &path, true},
+            luau::prop<bool>{"Running", &running, true},
         };
         info.events = {
-            luau::eventProp{"OnMessage", worker::kCap, &onMessage},
-            luau::eventProp{"OnError", worker::kCap, &onError},
-            luau::eventProp{"OnExit", worker::kCap, &onExit},
+            luau::eventProp{"OnMessage", &onMessage},
+            luau::eventProp{"OnError", &onError},
+            luau::eventProp{"OnExit", &onExit},
         };
     }
 
@@ -392,11 +380,11 @@ namespace {
         info.name = "Parent";
         info.instance = this;
         info.methods = {
-            luau::funcRegInfo{"Send", luau::Capability::eNone, parentSend},
-            luau::funcRegInfo{"Close", luau::Capability::eNone, parentClose},
+            luau::funcRegInfo{"Send", parentSend},
+            luau::funcRegInfo{"Close", parentClose},
         };
         info.events = {
-            luau::eventProp{"OnMessage", luau::Capability::eNone, &inbox},
+            luau::eventProp{"OnMessage", &inbox},
         };
     }
 
@@ -416,13 +404,13 @@ namespace {
 
     void openWorkerLibraries(lua_State* L, WorkerContext& ctx) {
         static constexpr luau::funcRegInfo kGlobals[] = {
-            {"print", luau::Capability::eNone, luau::global::lprint},
-            {"warn", luau::Capability::eNone, luau::global::lwarn},
-            {"printError", luau::Capability::eNone, luau::global::lprintError},
-            {"require", luau::Capability::eNone, luau::global::lrequire},
+            {"print", luau::global::lprint},
+            {"warn", luau::global::lwarn},
+            {"printError", luau::global::lprintError},
+            {"require", luau::global::lrequire},
         };
         for (const luau::funcRegInfo& f : kGlobals)
-            luau::registerFunction(L, f.name, f.func, f.cap);
+            luau::registerFunction(L, f.name, f.func);
 
         luau::registerLibrary(L, luau::library::kTaskLibrary);
         luau::registerEnum(L);
@@ -506,7 +494,7 @@ namespace {
                 reportError(s, msg, trace);
         };
 
-        luau::State state(s.capabilities);
+        luau::State state;
         lua_State* L = state;
         luau::setHost(L, &host);
         armInterrupt(L);
@@ -695,7 +683,6 @@ namespace {
         s->source = std::move(*source);
         s->vfs = std::make_shared<VFS>(location->vfs);
         s->vfs->moveTo(file.parent_path().generic_string());
-        s->capabilities = ctx->capabilities;
         s->group = group;
         s->parentScheduler = &luau::schedulerOf(L);
         s->parentMain = main;
@@ -748,7 +735,7 @@ void luau::worker::registerWorker(lua_State* L) {
     }();
 
     static constexpr funcRegInfo kMethods[] = {
-        {"new", kCap, lNew},
+        {"new", lNew},
     };
     luau::registerLibrary(L, libRegInfo{"Worker", kMethods});
 }

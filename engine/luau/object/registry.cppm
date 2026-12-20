@@ -267,15 +267,13 @@ void luau::pushObject(
     if (luaL_newmetatable(L, mtName.c_str())) {
         lua_newtable(L);
         for (const luau::funcRegInfo& f : info.methods) {
-            lua_pushinteger(L, luau::encodeRequirement(f.cap));
             lua_pushcfunction(L, f.func, f.name.data());
-            lua_pushcclosure(L, &luau::securityWrapper, f.name.data(), 2);
             lua_setfield(L, -2, f.name.data());
         }
         for (const luau::eventProp& ev : info.events) {
             if (!ev.event)
                 continue;
-            ev.event->pushLuau(L, ev.name, ev.connectCap);
+            ev.event->pushLuau(L, ev.name);
             lua_setfield(L, -2, ev.name.c_str());
         }
         lua_setreadonly(L, -1, true);
