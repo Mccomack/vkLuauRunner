@@ -407,19 +407,6 @@ TEST(Require, WaitingThreadOutlivesItsEnvironment) {
     );
 }
 
-TEST(Require, ModuleInheritsCallerPermissions) {
-    Fixture f;
-    f.writeScript("elevate.luau", "return tostring((pcall(envOnly)))");
-
-    std::string out = f.run(
-        "print('caller=' .. tostring((pcall(envOnly)))) "
-        "print('module=' .. require('elevate'))"
-    );
-
-    EXPECT_THAT(out, testing::HasSubstr("caller=false"));
-    EXPECT_THAT(out, testing::HasSubstr("module=false"));
-}
-
 TEST(Require, LuauBeatsLua) {
     Fixture f;
     f.writeScript("both.lua", "return 'fromlua'");
@@ -542,23 +529,6 @@ TEST(Require, ModuleFunctionResolvesFromItsOwnFolder) {
         testing::HasSubstr("pcall=util:3")
     );
     EXPECT_THAT(f.error("require('util')"), testing::HasSubstr("not found"));
-}
-
-TEST(Require, CacheIsPerPermissionSet) {
-    Fixture f;
-
-    std::string out = f.run("require('counter') require('counter')");
-
-    luau::Environment withEnv(
-        f.main, luau::kDefaultCapabilities | luau::Capability::eEnv
-    );
-    luau::sandbox(withEnv);
-    withEnv.envData->vfs = f.vfs;
-    testing::internal::CaptureStdout();
-    luau::run::runLuau(*withEnv, "require('counter') require('counter')");
-    out += testing::internal::GetCapturedStdout();
-
-    EXPECT_EQ(count(out, "loadingcounter"), 2u);
 }
 
 namespace {

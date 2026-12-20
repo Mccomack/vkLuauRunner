@@ -70,17 +70,8 @@ namespace luau {
           Capability::eNet | Capability::eListen | Capability::eFsRead |
           Capability::eFsWrite);
 
-    // node_modules 아래 스크립트의 상한. 계산과 UI 트리 구성까지만
-    inline constexpr Capability kPackageCapabilities =
-        Capability::eRequire | Capability::eInstance;
-
     export constexpr bool hasAll(Capability held, Capability required) {
         return (held & required) == required;
-    }
-
-    // 하위 스크립트 마스크. 부모에 없는 능력은 얻지 못함
-    export constexpr Capability narrow(Capability parent, Capability requested) {
-        return parent & requested;
     }
 
     export std::optional<Capability> capabilityByName(std::string_view name);
@@ -947,8 +938,7 @@ luau::ContextRef luau::snapshotContext(lua_State* L) {
         return ContextRef(cur);
 
     const environmentContext* last = cur->snapshot.get();
-    if (!last || last->capabilities != cur->capabilities ||
-        last->vfs != cur->vfs)
+    if (!last || last->vfs != cur->vfs)
         cur->snapshot = newFrozenContext(*cur);
     return cur->snapshot;
 }

@@ -351,27 +351,6 @@ end
 declare Enum: Enums
 
 declare function add(v1: number, v2: number): number
-export type Permission =
-    "net"
-    | "listen"
-    | "process"
-    | "env"
-    | "shortcut"
-    | "window"
-    | "clipboard"
-    | "notification"
-    | "dialog"
-    | "tray"
-    | "input"
-    | "worker"
-    | "ipc"
-    | "instance"
-    | "engine"
-    | "require"
-    | "storage"
-    | "fs-read"
-    | "fs-write"
-    | "audio"
 declare function warn(...: any): ()
 declare function printError(...: any): ()
 declare function require(path: string): any
@@ -901,7 +880,7 @@ declare Process: {
     Spawn: (command: { string }, options: SpawnOptions?) -> Child,
 }
 
--- Net (권한: net, listen). Async는 yield. 네트워크 실패는 nil, err
+-- Net. Async는 yield. 네트워크 실패는 nil, err
 type NetBytes = string | buffer
 type NetHeaders = { [string]: string }
 
@@ -988,7 +967,7 @@ declare Net: {
     Serve: (options: ServeOptions, handler: (request: HttpRequest) -> HttpReply) -> (HttpServer?, string?),
 }
 
--- Fs (권한: storage, fs-read, fs-write). Async는 yield.
+-- Fs. Async는 yield.
 -- 실패는 nil 또는 false, 오류, 메시지
 -- Fs는 절대 경로나 app:/, data:/ 경로. Fs.App, Fs.Data는 그 루트 기준 상대 경로
 export type FsEntry = {
@@ -1077,13 +1056,8 @@ export type WorkerHandle = {
     OnExit: Event<number>,
 }
 
-export type WorkerOptions = {
-    -- 호출자 능력과의 교집합. 없으면 호출자 능력 그대로
-    Permissions: { Permission }?,
-}
-
 declare Worker: {
-    new: (path: string, options: WorkerOptions?) -> WorkerHandle,
+    new: (path: string) -> WorkerHandle,
 }
 
 -- 워커 안에서만 값이 있음
@@ -1261,7 +1235,7 @@ export type Dialog = {
         & ((self: any, parent: Window?, callback: (button: number, label: string) -> ()) -> ()),
 }
 
--- 소리 재생 (권한: audio). 형식은 WAV, FLAC, MP3, OGG Vorbis, 모노나 스테레오
+-- 소리 재생. 형식은 WAV, FLAC, MP3, OGG Vorbis, 모노나 스테레오
 -- 위치(Position)는 모노 소리에만 적용. 리스너가 기본 원점이 아니면 SetListener
 
 export type SoundId = number

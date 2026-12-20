@@ -15,18 +15,7 @@ export namespace luau::global {
         // 찾을 때 기준이 된 VFS: 호출한 모듈 폴더, 없으면 스레드 기본
         VFS vfs;
         std::string path;
-        // node_modules 아래 파일: 능력 상한 kPackageCapabilities
-        bool package = false;
     };
-
-    // 스크립트가 받을 능력. 패키지는 호출자 능력 중 상한 안쪽만
-    luau::Capability capabilitiesFor(
-        const ScriptLocation& location, luau::Capability caller
-    ) {
-        return location.package
-                   ? luau::narrow(caller, luau::kPackageCapabilities)
-                   : caller;
-    }
 
     // name에 suffixes를 차례로 붙여 첫 파일. require와 Worker.new가 공유
     // "@author/pkg", "@pkg/*"는 위로 올라가며 찾은 node_modules 안의 패키지
@@ -225,16 +214,9 @@ namespace {
         }
         const VFS& vfs = location->vfs;
         const std::string* found = &location->path;
-        const luau::Capability capabilities =
-            luau::global::capabilitiesFor(*location, ctx->capabilities);
 
-        // 능력, backend가 다르면 따로 실행
-        const std::string key = std::format(
-            "{}|{}|{}",
-            std::to_underlying(capabilities),
-            vfs.backendId(),
-            *found
-        );
+        // backend가 다르면 따로 실행
+        const std::string key = std::format("{}|{}", vfs.backendId(), *found);
 
         pushRegistryTable(L, kModulesKey);
         const int mods = lua_gettop(L);
@@ -281,7 +263,7 @@ namespace {
                 std::filesystem::path(*found).parent_path().generic_string();
             {
                 luau::environmentContext init{
-                    .capabilities = capabilities,
+                    .capabilities = ctx->capabilities,
                     .vfs = std::make_shared<VFS>(vfs),
                 };
                 init.vfs->moveTo(dir);
@@ -369,8 +351,7 @@ std::optional<luau::global::ScriptLocation> luau::global::resolveScript(
                                       : firstFile(vfs, name, suffixes);
     if (!path)
         return std::nullopt;
-    const bool package = path->contains("/node_modules/");
-    return ScriptLocation{vfs, std::move(*path), package};
+    return ScriptLocation{vfs, std::move(*path)};
 }
 
 int luau::global::lrequire(lua_State* L) {

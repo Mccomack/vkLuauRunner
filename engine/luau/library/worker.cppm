@@ -658,49 +658,9 @@ namespace {
         });
     }
 
-    // 옵션이나 Permissions가 없으면 nullopt
-    std::optional<luau::Capability> checkPermissions(lua_State* L, int idx) {
-        if (lua_isnoneornil(L, idx))
-            return std::nullopt;
-        luaL_checktype(L, idx, LUA_TTABLE);
-
-        lua_getfield(L, idx, "Permissions");
-        if (lua_isnil(L, -1)) {
-            lua_pop(L, 1);
-            return std::nullopt;
-        }
-        if (!lua_istable(L, -1))
-            luaL_argerror(L, idx, "Permissions must be an array of strings");
-
-        luau::Capability mask = luau::Capability::eNone;
-        const int n = lua_objlen(L, -1);
-        for (int i = 1; i <= n; i++) {
-            lua_rawgeti(L, -1, i);
-            if (lua_type(L, -1) != LUA_TSTRING)
-                luaL_argerror(
-                    L, idx, "Permissions must be an array of strings"
-                );
-            std::size_t len = 0;
-            const char* perm = lua_tolstring(L, -1, &len);
-            auto cap = luau::capabilityByName({perm, len});
-            if (!cap)
-                luaL_argerror(
-                    L,
-                    idx,
-                    lua_pushfstring(L, "unknown permission '%s'", perm)
-                );
-            mask |= *cap;
-            lua_pop(L, 1);
-        }
-        lua_pop(L, 1);
-        return mask;
-    }
-
     int lNew(lua_State* L) {
         if (lua_type(L, 1) != LUA_TSTRING)
             throw std::invalid_argument("Worker.new: path must be a string");
-        const std::optional<luau::Capability> requested =
-            checkPermissions(L, 2);
         std::string name = lua_tostring(L, 1);
 
         auto* ctx =
@@ -735,10 +695,7 @@ namespace {
         s->source = std::move(*source);
         s->vfs = std::make_shared<VFS>(location->vfs);
         s->vfs->moveTo(file.parent_path().generic_string());
-        const luau::Capability inherited =
-            luau::global::capabilitiesFor(*location, ctx->capabilities);
-        s->capabilities =
-            requested ? luau::narrow(inherited, *requested) : inherited;
+        s->capabilities = ctx->capabilities;
         s->group = group;
         s->parentScheduler = &luau::schedulerOf(L);
         s->parentMain = main;
