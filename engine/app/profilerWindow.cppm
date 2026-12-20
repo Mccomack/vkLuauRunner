@@ -476,8 +476,10 @@ void ProfilerWindow::drawIfDue() {
         bool selectionChanged = lastSelected != followedSelection;
         followedSelection = lastSelected;
         bool live = pause == profiler::PauseReason::None;
-        if (live && wasPaused)
+        if (live && wasPaused) {
             range = view::toEnd(range, frames);
+            range.follow = true;
+        }
         range = view::followFrames(
             range,
             frames,
