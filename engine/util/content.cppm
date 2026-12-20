@@ -19,7 +19,6 @@ export namespace content {
         std::string name;
         std::string version;
         std::string main;
-        std::vector<std::string> permissions;
         // [a-z0-9.-]. 앱 데이터 폴더 이름
         std::optional<std::string> id;
     };
@@ -120,21 +119,6 @@ content::Manifest content::parseManifest(std::string_view json) {
         if (!j.contains("main"))
             throw std::runtime_error("app.json: \"main\" is required");
         m.main = j.at("main").get<std::string>();
-
-        if (j.contains("permissions")) {
-            const nlohmann::json& p = j.at("permissions");
-            if (!p.is_array())
-                throw std::runtime_error(
-                    "app.json: \"permissions\" must be an array of strings"
-                );
-            for (const nlohmann::json& e : p) {
-                if (!e.is_string())
-                    throw std::runtime_error(
-                        "app.json: \"permissions\" must be an array of strings"
-                    );
-                m.permissions.push_back(e.get<std::string>());
-            }
-        }
 
         if (j.contains("id")) {
             if (!j.at("id").is_string())

@@ -84,7 +84,6 @@ TEST(ContentManifest, NameAndVersionAreOptionalAndUnknownKeysIgnored) {
     EXPECT_EQ(m.name, "");
     EXPECT_EQ(m.version, "");
     EXPECT_EQ(m.main, "m.luau");
-    EXPECT_TRUE(m.permissions.empty());
 }
 
 TEST(ContentManifest, RejectsBadInput) {
@@ -105,31 +104,13 @@ TEST(ContentManifest, RejectsBadInput) {
     EXPECT_THROW(content::parseManifest("not json"), std::runtime_error);
 }
 
-TEST(ContentManifest, ParsesPermissionsInOrderWithoutCheckingNames) {
-    auto m = content::parseManifest(
-        R"({"main":"m.luau","permissions":["process","nope","env","process"]})"
-    );
-    EXPECT_EQ(
-        m.permissions,
-        (std::vector<std::string>{"process", "nope", "env", "process"})
-    );
-}
-
-TEST(ContentManifest, RejectsPermissionsThatAreNotStringArrays) {
-    auto err = [](std::string_view json) {
-        return errorOf([&] { content::parseManifest(json); });
-    };
-
-    for (std::string_view bad : {
+TEST(ContentManifest, OldPermissionsKeyIsIgnored) {
+    for (std::string_view json : {
+             R"({"main":"m","permissions":["process","nope"]})",
              R"({"main":"m","permissions":"process"})",
-             R"({"main":"m","permissions":{"process":true}})",
              R"({"main":"m","permissions":["env",1]})",
-             R"({"main":"m","permissions":[null]})",
          })
-        EXPECT_THAT(
-            err(bad),
-            testing::HasSubstr("\"permissions\" must be an array of strings")
-        ) << bad;
+        EXPECT_EQ(content::parseManifest(json).main, "m") << json;
 }
 
 TEST(ContentManifest, IdIsOptional) {

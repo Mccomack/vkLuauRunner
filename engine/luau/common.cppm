@@ -74,13 +74,6 @@ namespace luau {
         return (held & required) == required;
     }
 
-    export std::optional<Capability> capabilityByName(std::string_view name);
-
-    export Capability capabilitiesFromNames(
-        std::span<const std::string> names,
-        std::vector<std::string>& unknown
-    );
-
     export namespace object {
         class WindowObject;
         struct WindowSpec;
@@ -350,27 +343,6 @@ namespace {
         }
         return out;
     }
-}
-
-std::optional<luau::Capability> luau::capabilityByName(std::string_view name) {
-    for (const CapabilityEntry& e : kCapabilities)
-        if (e.name == name)
-            return e.cap;
-    return std::nullopt;
-}
-
-luau::Capability luau::capabilitiesFromNames(
-    std::span<const std::string> names,
-    std::vector<std::string>& unknown
-) {
-    Capability mask = Capability::eNone;
-    for (const std::string& n : names) {
-        if (auto cap = capabilityByName(n))
-            mask |= *cap;
-        else
-            unknown.push_back(n);
-    }
-    return mask;
 }
 
 bool luau::canAccess(lua_State* L, Capability required) {
