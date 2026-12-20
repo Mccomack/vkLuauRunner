@@ -422,7 +422,14 @@ void app::app::renderFrames(WindowList::FrameCaller caller) {
     if (!pause.running())
         pausedDraw.emplace();
 
-    profilerControl.endTick(windows.drawFrames(caller));
+    // 렌더러가 다음 프레임에 복구: 앱 종료 대신 기록만
+    bool drew = false;
+    try {
+        drew = windows.drawFrames(caller);
+    } catch (const std::exception& ex) {
+        Logger::Log(ex.what(), "Error");
+    }
+    profilerControl.endTick(drew);
 }
 
 // 이벤트 폴링과 창 정리는 정상 루프로 미룸. Lua 핸들러는 drain에서 실행
