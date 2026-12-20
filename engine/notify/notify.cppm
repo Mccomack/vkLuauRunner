@@ -76,8 +76,6 @@ export namespace notify {
 
         bool supported() const { return backend->supported(); }
 
-        // 잘못된 값은 std::invalid_argument,
-        // 미지원과 빈도 초과는 std::runtime_error
         int show(const Notice& notice);
 
         // 열려 있던 알림이면 true

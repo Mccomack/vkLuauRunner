@@ -63,10 +63,9 @@ export namespace globalshortcut {
         Registry(const Registry&) = delete;
         Registry& operator=(const Registry&) = delete;
 
-        // 형식 오류는 std::invalid_argument, 개수 초과는 std::length_error.
         // 이미 등록됐거나 OS가 거부하면 false
         bool add(std::string_view text);
-        // 형식 오류는 std::invalid_argument. 등록돼 있지 않으면 false
+        // 등록돼 있지 않으면 false
         bool remove(std::string_view text);
         bool contains(std::string_view text) const;
         void clear();

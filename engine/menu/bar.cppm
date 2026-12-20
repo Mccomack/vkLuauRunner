@@ -128,7 +128,6 @@ export namespace menu {
         Result keyDown(const SDL_KeyboardEvent& e);
 
         void mouseLeft();
-        // 포커스를 잃으면 열린 메뉴를 닫음
         void close();
 
         void draw(
@@ -395,7 +394,6 @@ menu::Bar::Layout menu::Bar::layout(
             const Rect& row = up.rows[path[k]];
             px = up.rect.x + up.rect.w - 2;
             py = row.y;
-            // 오른쪽에 자리가 없으면 왼쪽으로
             if (px + width > windowWidth)
                 px = up.rect.x - width + 2;
             if (popupMode) {
@@ -460,7 +458,6 @@ menu::Result menu::Bar::mouseMotion(
         return {y < theme.barHeight, 0};
     }
 
-    // 가장 깊은 패널부터 찾음
     for (std::size_t k = l.panels.size(); k-- > 0;) {
         const Panel& panel = l.panels[k];
         for (std::size_t r = 0; r < panel.rows.size(); r++) {

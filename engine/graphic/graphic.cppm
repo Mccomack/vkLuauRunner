@@ -189,7 +189,6 @@ class graphic::app {
             Skipped,
             NeedsRecreate,
             NotAcquired,
-            // 획득 스레드가 아직 이미지를 얻지 못함
             NotReady
         };
         Status status;
@@ -993,7 +992,6 @@ void graphic::app::collectGpuTimes(Target& target, uint32_t slot) {
         if (result != vk::Result::eSuccess)
             return;
     } catch (const std::exception& e) {
-        // 쿼리 실패로 그리기를 막지 않음
         Logger::Debugf("timestamp query failed: {}", e.what());
         return;
     }
@@ -1221,7 +1219,6 @@ graphic::app::TargetId graphic::app::addTarget(Window& targetWindow) {
         );
         pipelineFormat = format;
     } else if (target->swapChainSurfaceFormat.format != pipelineFormat) {
-        // 파이프라인은 첫 창의 형식으로 만들어짐
         throw std::runtime_error("new window has a different surface format");
     }
 

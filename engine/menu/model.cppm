@@ -43,10 +43,8 @@ export namespace menu {
     std::optional<Shortcut> parseShortcut(std::string_view text);
 
     bool validTitle(std::string_view title);
-    // 아니면 std::invalid_argument
     void requireValidTitle(std::string_view title);
 
-    // 잘못된 구조는 std::invalid_argument
     void validate(const Menu& menu);
 
     // 클릭 가능한 항목(Item, Check)을 깊이 우선 순서로 나열. 태그 = 인덱스 + 1

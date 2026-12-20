@@ -98,7 +98,6 @@ namespace resolver {
             };
         }
 
-        // 다음 UTF-8 글자 시작
         std::size_t nextChar(std::string_view s, std::size_t i) {
             i++;
             while (i < s.size() &&

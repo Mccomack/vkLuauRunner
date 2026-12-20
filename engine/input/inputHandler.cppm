@@ -66,7 +66,6 @@ class input::handler {
     // 한 프레임의 첫 처리 전에 호출: 이번 프레임에만 true인 상태를 지움
     void beginFrame();
 
-    // 관련 없는 이벤트는 무시
     void process(const SDL_Event& e);
 
     // ePress: 이번 프레임에 눌림, eRepeat: 눌린 채 유지, eRelease: 이번
@@ -89,7 +88,6 @@ class input::handler {
     // 모르는 펜은 기본값
     penState pen(SDL_PenID pen) const;
 
-    // 닫힌 창의 상태를 버림
     void forgetWindow(SDL_WindowID window);
 };
 

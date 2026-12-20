@@ -12,7 +12,6 @@ typedef void* VkCocoaSubmenu;
 
 typedef void (*VkCocoaClickFn)(void* user, int tag);
 
-// 수정자 비트
 enum {
     VK_COCOA_MOD_CTRL = 1,
     VK_COCOA_MOD_SHIFT = 2,

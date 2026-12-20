@@ -33,7 +33,6 @@ export class DirBackend final : public VFSBackend {
     std::optional<std::filesystem::path> locate(const std::string& virt) const;
 
    public:
-    // 루트가 폴더가 아니면 std::runtime_error
     // hidden: 없는 것처럼 다룰 루트 기준 하위 경로 (fsio::Place::hidden)
     explicit DirBackend(
         const std::filesystem::path& rootDir,
@@ -61,13 +60,11 @@ export class VFS {
     static std::string join(const std::vector<std::string>& parts);
 
    public:
-    // 폴더 없으면 std::runtime_error
     explicit VFS(
         const std::filesystem::path& rootDir,
         std::vector<std::string> hidden = {}
     );
 
-    // nullptr이면 std::invalid_argument
     explicit VFS(std::shared_ptr<const VFSBackend> backend);
 
     std::string currentPath() const { return join(cwd); }

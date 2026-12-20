@@ -79,7 +79,6 @@ export namespace luau::object {
 
         objRegInfo regInfo;
 
-        // 백엔드가 없으면 std::runtime_error
         LuauEngine& app() const;
 
         static EngineObject& self(lua_State* L) {
@@ -102,9 +101,9 @@ export namespace luau::object {
 
         const objRegInfo& info() const { return regInfo; }
 
-        // 모르는 이름은 std::invalid_argument. info는 State보다 오래 살아야 함
+        // info는 State보다 오래 살아야 함
         void addService(const objRegInfo& info);
-        // 처음 허용된 GetService에서 부름. 모르는 이름은 std::invalid_argument
+        // 처음 허용된 GetService에서 부름
         void addService(std::string_view name, service::Factory factory) {
             services.add(name, std::move(factory));
         }

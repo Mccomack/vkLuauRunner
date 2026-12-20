@@ -34,7 +34,6 @@ export namespace luau::service {
             return *object;
         }
 
-        // 아직 없으면 nullptr
         T* find() const { return object.get(); }
 
         // 이 객체보다 먼저 State가 닫혀야 함
@@ -50,7 +49,6 @@ export namespace luau::service {
         std::array<Factory, std::size(kServices)> factories;
 
        public:
-        // 모르는 이름은 std::invalid_argument
         void add(std::string_view name, Factory factory);
 
         // 권한은 캐시보다 먼저, 호출마다 검사. 팩토리 예외는 그대로 전파

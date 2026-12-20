@@ -112,7 +112,7 @@ export namespace luau {
             };
         }
 
-        // 핸들러 수 (실행 전 Wait 포함)
+        // 실행 전 Wait 포함
         std::size_t handlerCount() const;
 
         // 메인 스레드, GC 소멸자 안 금지(lua_unref)

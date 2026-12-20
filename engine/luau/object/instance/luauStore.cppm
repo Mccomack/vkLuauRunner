@@ -74,7 +74,6 @@ namespace luau::instance {
         return InstRef{std::make_shared<Pin>(b, i)};
     }
 
-    // proxy.cppm에 정의
     void pushInst(lua_State* L, Inst& i);
 
     // Event::fire가 ADL로 찾음

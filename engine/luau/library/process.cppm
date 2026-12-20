@@ -687,7 +687,6 @@ std::optional<std::string> luau::library::currentDirectory() {
         return std::nullopt;
     std::string out(u.begin(), u.end());
     std::size_t len = out.size();
-    // 루트("/", "C:\")가 아니면 끝 구분자 제거
     if (len > 1 && (out[len - 1] == '/' || out[len - 1] == '\\') &&
         out[len - 2] != ':')
         out.pop_back();

@@ -576,11 +576,9 @@ void app::app::run() {
                 continue;
             }
 
-            // 직접 그리는 메뉴가 쓴 입력은 스크립트와 입력 상태에 알리지 않음
             if (menus->handleEvent(e))
                 continue;
 
-            // 엔진 단축키: 스크립트에 전달하지 않음
             if (profilerControl.handleEvent(e))
                 continue;
 

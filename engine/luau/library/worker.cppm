@@ -50,7 +50,7 @@ export namespace luau::worker {
     // 이 State가 만든 워커 중 OnExit 전달 전인 수
     std::size_t runningWorkers(lua_State* main);
 
-    // 소멸 전 WorkerHandle 수. 테스트용
+    // 테스트용
     std::size_t liveHandles();
 
     // main이 만든 워커를 모두 멈추고 끝날 때까지 대기. State 닫기 전 종료용

@@ -39,7 +39,6 @@ export namespace menu {
     std::uintptr_t generationOf(const SDL_Event& e);
 
     enum class BackendKind {
-        // 메뉴를 지원하지 않음
         None,
         // OS 메뉴바
         Native,
@@ -193,7 +192,7 @@ export namespace menu {
         std::unordered_map<std::string, float> widthCache;
     };
 
-    // 메뉴를 지원하지 않는 플랫폼용: 설정하려 하면 std::runtime_error
+    // 메뉴를 지원하지 않는 플랫폼용
     class NullBackend : public Backend {
        public:
         BackendKind kind() const override { return BackendKind::None; }

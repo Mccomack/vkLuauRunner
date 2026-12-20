@@ -35,7 +35,6 @@ export namespace luau::object {
         static constexpr std::size_t kMaxText = 256;
         static constexpr std::size_t kMaxIconBytes = 4 << 20;
 
-        // 길이, NUL, UTF-8 확인. 어기면 std::invalid_argument
         static void checkText(std::string_view what, std::string_view text);
 
        private:
@@ -62,7 +61,6 @@ export namespace luau::object {
         void destroy();
 
         const std::string& tooltip() const { return tooltipText; }
-        // 파괴 뒤면 std::runtime_error, 규칙 위반은 std::invalid_argument
         void setTooltip(const std::string& text);
 
         // 아래 둘은 OS 콜백에서 메인 스레드로 호출

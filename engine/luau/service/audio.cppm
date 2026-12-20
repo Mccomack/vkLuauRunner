@@ -50,7 +50,6 @@ export namespace luau::object {
         Vec3 up{0, 1, 0};
     };
 
-    // 규칙에 어긋나면 std::invalid_argument
     float checkVolume(double v);
     // name은 오류 문구용
     float checkGainLimit(double v, std::string_view name);

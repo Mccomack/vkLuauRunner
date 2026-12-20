@@ -66,7 +66,6 @@ namespace luau::instance {
         }
     };
 
-    // store.cppm에 정의
     Inst& newInst(Store& c, Class cls);
     void requestSweep(Store& c);
     GuiTree& detachedOf(Store& c);
@@ -85,7 +84,6 @@ namespace luau::instance {
     Inst* topOf(Inst* i);
     const Inst* firstChildOf(const Inst& p, Class cls);
     void applyModifiers(Inst& p);
-    // 규칙에 어긋나면 std::invalid_argument
     void checkParent(const Inst& i, const Inst* np);
     // checkParent를 통과한 값. np가 Window면 그 창의 트리로 옮김
     void setParent(Inst& i, Inst* np);
@@ -97,7 +95,7 @@ namespace luau::instance {
     bool isDescendantOf(const Inst& i, const Inst& other);
     // 속성 값이 바뀐 뒤 부름. 수식자 반영, 포인터 판정, Changed
     void propertyChanged(Inst& i, std::string_view name);
-    // pointer.cppm에 정의. 눌림은 Up 없이 취소, 호버 중이면 Leave 뒤 다시 판정
+    // 눌림은 Up 없이 취소, 호버 중이면 Leave 뒤 다시 판정
     void interactableChanged(Inst& i);
 }
 

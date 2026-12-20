@@ -14,7 +14,6 @@ export namespace luau::object {
     constexpr int kMaxClipboardImageSide = 16384;
     constexpr std::size_t kMaxClipboardImageBytes = 256u * 1024 * 1024;
 
-    // 규칙에 어긋나면 std::invalid_argument
     void validateClipboardImage(double width, double height, std::size_t bytes);
 
     class ClipboardBackend {
@@ -48,7 +47,6 @@ export namespace luau::object {
         Clipboard(const Clipboard&) = delete;
         Clipboard& operator=(const Clipboard&) = delete;
 
-        // 규칙에 어긋나면 std::invalid_argument
         void setImage(double width, double height, std::string_view pixels);
 
         void notifyChanged() { changed.fire(); }

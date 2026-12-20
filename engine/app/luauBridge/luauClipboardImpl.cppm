@@ -1,7 +1,6 @@
 module;
 #include <SDL3/SDL.h>
 
-// 다른 번역 단위와 심볼이 겹치지 않게 static
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG

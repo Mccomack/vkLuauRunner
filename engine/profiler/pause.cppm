@@ -295,7 +295,6 @@ PauseGate::Turn PauseGate::atLoop(Seat& seat, const Stop& stop) {
         return {takeShift(seat), false, false};
 
     std::unique_lock lock(mutex);
-    // 이 좌석의 한 바퀴가 끝남
     owed.erase(&seat);
     if (owed.empty())
         stepDone.notify_all();

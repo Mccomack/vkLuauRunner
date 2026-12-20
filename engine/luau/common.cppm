@@ -85,7 +85,6 @@ namespace luau {
 
     export std::optional<Capability> capabilityByName(std::string_view name);
 
-    // 모르는 이름은 unknown에 모으고 무시
     export Capability capabilitiesFromNames(
         std::span<const std::string> names,
         std::vector<std::string>& unknown
@@ -219,16 +218,14 @@ namespace luau {
         std::vector<eventProp> events;
     };
 
-    // 소유자가 내용을 바꿀 수 있는 context
     ContextRef newContext(const environmentContext& init);
-    // 내용이 바뀌지 않는 context
     ContextRef newFrozenContext(const environmentContext& init);
     // L의 현재 내용. Lua 할당 없음: userthread 콜백에서 호출 가능
     ContextRef snapshotContext(lua_State* L);
     // lua_setthreaddata 직접 호출 금지: refcount가 어긋남
     void setContext(lua_State* th, ContextRef context);
 
-    // 살아 있는 context 수. 테스트용
+    // 테스트용
     export std::size_t liveContexts();
 
     // from: 동기 중첩 재개 시 C 호출 깊이를 이어받을 호출 쪽
@@ -287,9 +284,7 @@ namespace luau {
 
     // env 없는 스레드는 eNone만
     bool canAccess(lua_State* L, Capability required);
-    // 예: Cannot access. permission: "window"
     [[noreturn]] void accessDenied(lua_State* L, Capability required);
-    // 예: Cannot get service 'Tray'. permission: "tray"
     [[noreturn]] void accessDenied(
         lua_State* L,
         Capability required,
@@ -351,7 +346,6 @@ namespace {
         {"audio", luau::Capability::eAudio},
     };
 
-    // 예: "window", "tray"
     std::string capabilityNames(luau::Capability caps) {
         std::string out;
         for (const CapabilityEntry& e : kCapabilities) {
@@ -854,7 +848,6 @@ void luau::resumeThread(lua_State* th, int nargs, lua_State* from) {
     // 인자보다 위에서 push, pop
     clearWait(th);
 
-    // 오류로 빠져도 닫힘
     ResumeSpan span(th, nargs);
 
     int status;

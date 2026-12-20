@@ -4,7 +4,6 @@ import std;
 export namespace utf8 {
     std::u32string decode(std::string_view str);
     std::string index(std::string_view str, std::size_t& i);
-    // 잘못된 바이트가 없으면 true
     bool valid(std::string_view str);
 }
 

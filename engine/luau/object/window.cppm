@@ -77,7 +77,6 @@ export namespace luau::object {
 
         // 창 맨 위에서 메뉴바가 덮는 높이(논리). 메뉴 없음, 네이티브 메뉴는 0
         virtual float menuBarHeight() const = 0;
-        // Virtual은 창 안에 직접 그림, None은 메뉴 미지원
         virtual MenuBarKind menuBarKind() const = 0;
 
         // 미지원 플랫폼은 std::runtime_error. 구조는 menu::validate 통과 후
@@ -259,9 +258,7 @@ export namespace luau::object {
 
         void setCloseTimeout(Clock::duration d) { closeTimeout = d; }
 
-        // L의 호스트에 팩토리가 없거나 실패하면 예외
         static WindowObject& create(lua_State* L, const Spec& spec);
-        // Size 규칙. 0 이하, 비유한, int 범위 밖은 std::invalid_argument
         static std::pair<int, int> checkSize(const ui::Vec2& size);
 
         // 체크, 사용 여부 등 지금 상태 포함. 컨텍스트 메뉴는 제외
@@ -365,7 +362,6 @@ export namespace luau::object {
 using luau::object::WindowObject;
 
 namespace {
-    // 비유한, int 범위 밖은 std::invalid_argument
     std::pair<int, int> pixels(const ui::Vec2& v) {
         auto round = [](float f) {
             double d = std::round(static_cast<double>(f));

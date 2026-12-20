@@ -65,7 +65,6 @@ export class ProfilerWindow {
     ProfilerWindow(const ProfilerWindow&) = delete;
     ProfilerWindow& operator=(const ProfilerWindow&) = delete;
 
-    // 이 창의 이벤트면 처리하고 true
     bool handleEvent(const SDL_Event& e);
     bool wantsClose() const { return closeRequested; }
 

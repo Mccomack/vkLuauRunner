@@ -1373,7 +1373,6 @@ void graphic::text::GlyphAtlas::layout(
     glm::vec4 color
 ) {
     const int bakeSize = bakeSizeFor(pixelSize);
-    // 구운 크기와 그릴 크기가 같으면 1
     const float glyphScale = pixelSize / static_cast<float>(bakeSize);
     const float metricScale = pixelSize / BAKE_PIXEL_SIZE;
 

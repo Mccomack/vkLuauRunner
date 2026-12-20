@@ -24,10 +24,8 @@ export namespace content {
         std::optional<std::string> id;
     };
 
-    // 형식 오류 시 std::runtime_error
     Manifest parseManifest(std::string_view json);
 
-    // 없거나 틀리면 std::runtime_error
     Manifest loadManifest(const VFS& vfs);
 
     bool isValidId(std::string_view id);
@@ -80,7 +78,6 @@ export namespace content {
         fs::path fallback;
     };
 
-    // cli, env 폴더 없으면 std::runtime_error
     fs::path locate(const Sources& sources);
 
     struct Launch {
@@ -89,7 +86,6 @@ export namespace content {
         std::vector<std::string> args;
     };
 
-    // --content 값이 비거나 cli, env 폴더 없으면 std::runtime_error
     Launch init(int argc, char** argv);
 }
 
