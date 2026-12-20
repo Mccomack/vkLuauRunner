@@ -389,6 +389,35 @@ TEST(MenuBar, NamedAndFunctionKeyShortcuts) {
     EXPECT_EQ(bar.keyDown(key(SDLK_PLUS, SDL_KMOD_LCTRL)).clickedTag, 3);
 }
 
+TEST(MenuBar, ShortcutKeyTypedWithShiftMatches) {
+    Menu m{{sub("A", {leaf("plus", "Plus"), leaf("ask", "Ask")})}};
+    menu::find(m, "plus")->shortcut = "Ctrl++";
+    menu::find(m, "ask")->shortcut = "Ctrl+Shift+?";
+    Bar bar(m);
+    auto typed = [](SDL_Scancode sc, SDL_Keycode k, SDL_Keymod mod) {
+        SDL_KeyboardEvent e = key(k, mod);
+        e.scancode = sc;
+        return e;
+    };
+
+    EXPECT_EQ(
+        bar.keyDown(typed(
+            SDL_SCANCODE_EQUALS, SDLK_EQUALS, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT
+        )).clickedTag,
+        1
+    );
+    EXPECT_EQ(
+        bar.keyDown(typed(
+            SDL_SCANCODE_SLASH, SDLK_SLASH, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT
+        )).clickedTag,
+        2
+    );
+    EXPECT_FALSE(
+        bar.keyDown(typed(SDL_SCANCODE_EQUALS, SDLK_EQUALS, SDL_KMOD_LCTRL))
+            .consumed
+    );
+}
+
 TEST(MenuBar, CloseAndMouseLeftReset) {
     Bar bar(sample());
     click(bar, FILE_X, TITLE_Y);

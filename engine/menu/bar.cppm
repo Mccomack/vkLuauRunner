@@ -288,18 +288,26 @@ bool menu::Bar::matches(
     bool primaryIsMeta
 ) {
     SDL_Keycode code = keycodeOf(s.key);
-    if (code == SDLK_UNKNOWN || e.key != code)
+    if (code == SDLK_UNKNOWN)
         return false;
-
-    bool ctrl = s.ctrl || (s.primary && !primaryIsMeta);
-    bool meta = s.meta || (s.primary && primaryIsMeta);
 
     bool haveCtrl = (e.mod & SDL_KMOD_CTRL) != 0;
     bool haveAlt = (e.mod & SDL_KMOD_ALT) != 0;
     bool haveShift = (e.mod & SDL_KMOD_SHIFT) != 0;
     bool haveMeta = (e.mod & SDL_KMOD_GUI) != 0;
 
-    return ctrl == haveCtrl && s.alt == haveAlt && s.shift == haveShift &&
+    // 키 이벤트의 keycode는 Shift 미반영: "+", "?"는 Shift로 만든 글자
+    bool shiftMade =
+        haveShift && e.key != code &&
+        SDL_GetKeyFromScancode(e.scancode, SDL_KMOD_SHIFT, false) == code;
+    if (e.key != code && !shiftMade)
+        return false;
+
+    bool ctrl = s.ctrl || (s.primary && !primaryIsMeta);
+    bool meta = s.meta || (s.primary && primaryIsMeta);
+    bool shift = s.shift || shiftMade;
+
+    return ctrl == haveCtrl && s.alt == haveAlt && shift == haveShift &&
            meta == haveMeta;
 }
 

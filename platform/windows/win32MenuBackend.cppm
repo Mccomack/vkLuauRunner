@@ -32,6 +32,13 @@ namespace {
         return out;
     }
 
+    bool typedWithShift(const std::string& key) {
+        if (key.size() != 1)
+            return false;
+        SHORT scan = VkKeyScanA(key[0]);
+        return scan != -1 && (scan & 0x100) != 0;
+    }
+
     // 모르는 키는 0
     UINT virtualKey(const std::string& key) {
         if (key.size() == 1) {
@@ -210,7 +217,7 @@ export class Win32MenuBackend : public menu::Backend {
                                 entry.shortcuts.push_back(Shortcut{
                                     vk,
                                     s->ctrl || s->primary,
-                                    s->shift,
+                                    s->shift || typedWithShift(s->key),
                                     s->alt,
                                     tag
                                 });
