@@ -217,12 +217,6 @@ TEST(Ipc, ChannelNameAndCountLimits) {
     EXPECT_EQ(f.error("Ipc.Channel('c2')"), "");
 }
 
-TEST(Ipc, RequiresIpcCapability) {
-    Fixture f(Capability::eNone);
-    EXPECT_NE(f.error("Ipc.Channel('x')").find("Cannot access"), std::string::npos);
-    EXPECT_EQ(luau::ipc::channelCount(**f.main), 0u);
-}
-
 TEST(Ipc, ChannelsArePerStateAndFreedOnClose) {
     auto a = std::make_unique<Fixture>();
     Fixture b;

@@ -13,9 +13,7 @@ export namespace luau::global {
         {.name = "warn", .func = luau::global::lwarn},
         {.name = "printError", .func = luau::global::lprintError},
         {.name = "add", .func = luau::global::laddTest},
-        {.name = "require",
-        .cap = luau::Capability::eRequire,
-        .func = luau::global::lrequire}
+        {.name = "require", .func = luau::global::lrequire}
     };
 
     constexpr void registerDefaultFunctions(lua_State* L);

@@ -31,7 +31,7 @@ import std;
 export namespace luau::worker {
     inline constexpr std::size_t kMaxWorkers = 256;
     inline constexpr std::size_t kMaxQueuedBytes = std::size_t{1} << 30;
-    inline constexpr Capability kCap = Capability::eWorker;
+    inline constexpr Capability kCap = Capability::eNone;
     inline constexpr value::Limits kLimits{
         .who = "Worker",
         .maxDepth = 32,
@@ -419,7 +419,7 @@ namespace {
             {"print", luau::Capability::eNone, luau::global::lprint},
             {"warn", luau::Capability::eNone, luau::global::lwarn},
             {"printError", luau::Capability::eNone, luau::global::lprintError},
-            {"require", luau::Capability::eRequire, luau::global::lrequire},
+            {"require", luau::Capability::eNone, luau::global::lrequire},
         };
         for (const luau::funcRegInfo& f : kGlobals)
             luau::registerFunction(L, f.name, f.func, f.cap);

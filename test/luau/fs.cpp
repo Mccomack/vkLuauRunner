@@ -410,59 +410,6 @@ TEST(Fs, NotYieldableThrowsBeforeStarting) {
     EXPECT_FALSE(fs::exists(f.dataRoot / "never.txt"));
 }
 
-TEST(Fs, DefaultBundleHasStorageButNotRawAccess) {
-    Fixture f(luau::kDefaultCapabilities);
-    f.outside.write("x", "x");
-    EXPECT_EQ(
-        f.run(spawned(R"(print(Fs.Data:WriteAsync("ok", "1"), Fs.App:Path("a")))")),
-        "true app:/a\n"
-    );
-    for (const char* call :
-         {"Fs:ReadAsync('$OUT/x')",
-          "Fs:ListAsync('$OUT')",
-          "Fs:StatAsync('$OUT/x')",
-          "local _ = Fs.HomePath",
-          "local _ = Fs.TempPath"})
-        EXPECT_THAT(f.run(spawned(call)), HasSubstr("permission: \"fs-read\""))
-            << call;
-    for (const char* call :
-         {"Fs:WriteAsync('$OUT/x', 'y')",
-          "Fs:AppendAsync('$OUT/x', 'y')",
-          "Fs:MakeDirAsync('$OUT/d')",
-          "Fs:RemoveAsync('$OUT/x')",
-          "Fs:RenameAsync('data:/ok', '$OUT/y')"})
-        EXPECT_THAT(f.run(spawned(call)), HasSubstr("permission: \"fs-write\""))
-            << call;
-    EXPECT_EQ(f.outside.read("x"), "x");
-    EXPECT_FALSE(fs::exists(f.outside.path / "y"));
-}
-
-TEST(Fs, StorageIsNeededForAppAndData) {
-    Fixture f(kEverything & ~Capability::eStorage);
-    f.app.write("a", "a");
-    for (const char* call :
-         {"Fs.Data:ReadAsync('x')",
-          "Fs.App:ReadAsync('a')",
-          "Fs:ReadAsync('data:/x')",
-          "Fs:ReadAsync('app:/a')",
-          "Fs:RenameAsync('$OUT/a', 'data:/a')"})
-        EXPECT_THAT(f.run(spawned(call)), HasSubstr("permission: \"storage\""))
-            << call;
-}
-
-TEST(Fs, FsReadAloneCannotWrite) {
-    Fixture f(luau::kDefaultCapabilities | Capability::eFsRead);
-    f.outside.write("x", "x");
-    std::string out = f.run(spawned(R"(
-        print(Fs:ReadAsync("$OUT/x"))
-        print(type(Fs.HomePath), type(Fs.TempPath))
-        print(Fs:WriteAsync("$OUT/x", "y"))
-    )"));
-    EXPECT_THAT(out, HasSubstr("x\nstring string\n"));
-    EXPECT_THAT(out, HasSubstr("permission: \"fs-write\""));
-    EXPECT_EQ(f.outside.read("x"), "x");
-}
-
 TEST(Fs, HomeAndTempPathsAreAbsolute) {
     Fixture f;
     EXPECT_EQ(
@@ -471,39 +418,16 @@ TEST(Fs, HomeAndTempPathsAreAbsolute) {
     );
 }
 
-TEST(Fs, HandleInNarrowerWorkerIsBlocked) {
+TEST(Fs, WorkerUsesStorage) {
     Fixture f;
-    f.app.write(
-        "w.luau",
-        "local ok, e = pcall(function() return Fs.Data:ReadAsync('x') end) "
-        "Parent:Send(tostring(e))"
-    );
     f.app.write(
         "ok.luau",
         "Fs.Data:WriteAsync('from-worker', 'w') "
         "Parent:Send(Fs.Data:ReadAsync('from-worker') .. ' ' .. Path.Name('a/b'))"
     );
-    f.start(
-        "Worker.new('w', { Permissions = { 'worker' } }).OnMessage:Connect(record)"
-    );
-    ASSERT_TRUE(f.waitLog(1));
-    EXPECT_THAT(f.log[0], HasSubstr("permission: \"storage\""));
     f.start("Worker.new('ok').OnMessage:Connect(record)");
-    ASSERT_TRUE(f.waitLog(2));
-    EXPECT_EQ(f.log[1], "w b");
-}
-
-TEST(Fs, PackageCannotUseStorage) {
-    Fixture f;
-    f.app.write(
-        "node_modules/@me/pkg/init.luau",
-        "local ok, e = pcall(function() return Fs.Data:ReadAsync('x') end) "
-        "return tostring(e)"
-    );
-    EXPECT_THAT(
-        f.run(spawned("print(require('@me/pkg'))")),
-        HasSubstr("permission: \"storage\"")
-    );
+    ASSERT_TRUE(f.waitLog(1));
+    EXPECT_EQ(f.log[0], "w b");
 }
 
 TEST(Fs, MissingIdExplainsHowToFixIt) {

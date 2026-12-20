@@ -465,13 +465,6 @@ TEST(Worker, LiveWorkerCountIsLimited) {
     EXPECT_EQ(luau::worker::runningWorkers(*f.main), 256u);
 }
 
-TEST(Worker, CannotCreateWorkersWithoutWorkerPermission) {
-    Fixture f(luau::kDefaultCapabilities & ~Capability::eWorker);
-    f.write("echo.luau", kEcho);
-    EXPECT_THAT(f.run("Worker.new('echo')"), HasSubstr("Cannot access"));
-    EXPECT_EQ(luau::worker::runningWorkers(*f.main), 0u);
-}
-
 TEST(Worker, NestedWorkersRelayAndStopWithParent) {
     Fixture f;
     f.write("inner.luau", "Parent:Send('hi')");

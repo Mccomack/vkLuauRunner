@@ -60,7 +60,6 @@ export namespace luau::library {
 }
 
 namespace {
-    using luau::Capability;
     using luau::TaskScheduler;
     namespace pd = luau::library::pathdetail;
 
@@ -266,12 +265,6 @@ namespace {
         if (self == Scope::Raw && path.empty())
             invalid(relativeHint(path));
         return targetOf(path, self, op);
-    }
-
-    Capability requiredFor(Scope scope, Op op) {
-        if (scope != Scope::Raw)
-            return Capability::eStorage;
-        return modifies(op) ? Capability::eFsWrite : Capability::eFsRead;
     }
 
     fsio::Place placeOf(const Target& t) {
@@ -630,8 +623,7 @@ namespace {
         return {pathArg(L, 2, self, op)};
     }
 
-    // 능력이 없으면 그 능력을 반환하고 아무것도 시작하지 않음
-    Capability start(lua_State* L, Op op) {
+    void start(lua_State* L, Op op) {
         Scope self = selfOf(L, op);
         Job job{op};
         std::vector<Target> targets = targetsOf(L, self, op);
@@ -641,11 +633,6 @@ namespace {
         if (op == Op::Remove)
             job.recursive = recursiveOption(L, 3);
 
-        for (const Target& t : targets) {
-            Capability need = requiredFor(t.scope, op);
-            if (!luau::canAccess(L, need))
-                return need;
-        }
         if (!lua_isyieldable(L))
             throw std::runtime_error(std::format(
                 "{}:{}: cannot yield from here", scopeName(self), opName(op)
@@ -664,15 +651,12 @@ namespace {
         if (!job.refused)
             job.data = std::string(data);
         submit(L, s, std::move(job));
-        return Capability::eNone;
     }
 
-    // lua_yield, accessDenied는 start의 지역 객체가 모두 소멸한 뒤에
+    // lua_yield는 start의 지역 객체가 모두 소멸한 뒤에
     template <Op op>
     int lAsync(lua_State* L) {
-        Capability missing = start(L, op);
-        if (missing != Capability::eNone)
-            luau::accessDenied(L, missing);
+        start(L, op);
         return lua_yield(L, 0);
     }
 
@@ -779,8 +763,6 @@ namespace {
             return 1;
         } else if (std::strcmp(key, "HomePath") == 0 ||
                    std::strcmp(key, "TempPath") == 0) {
-            if (!luau::canAccess(L, Capability::eFsRead))
-                luau::accessDenied(L, Capability::eFsRead);
             return key[0] == 'H' ? pushHomePath(L) : pushTempPath(L);
         }
         luaL_error(L, "'%s' is not a valid member of %s", key, scopeName(self));

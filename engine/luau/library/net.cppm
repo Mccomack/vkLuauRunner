@@ -57,8 +57,8 @@ namespace {
     using luau::library::netdetail::Payload;
     namespace ev = net::event;
 
-    constexpr Capability kNet = Capability::eNet;
-    constexpr Capability kListen = Capability::eListen;
+    constexpr Capability kNet = Capability::eNone;
+    constexpr Capability kListen = Capability::eNone;
     constexpr std::size_t kMaxObjects = 1024;
 
     std::atomic<std::size_t> liveObjects{0};
@@ -86,7 +86,6 @@ namespace {
 
 struct luau::library::netdetail::HandleState {
     Kind kind;
-    Capability cap;
     net::Id id = 0;
     std::weak_ptr<StateNet> state;
 
@@ -101,9 +100,8 @@ struct luau::library::netdetail::HandleState {
     luau::Event closed;
     luau::Event connection;
 
-    HandleState(Kind kind, Capability cap, TaskScheduler& s)
+    HandleState(Kind kind, TaskScheduler& s)
         : kind(kind),
-          cap(cap),
           message(s),
           data(s),
           closed(s),
@@ -190,8 +188,8 @@ namespace {
             return h ? *h : nullptr;
         }
 
-        std::shared_ptr<HandleState> makeHandle(Kind kind, Capability cap) {
-            auto h = std::make_shared<HandleState>(kind, cap, *scheduler);
+        std::shared_ptr<HandleState> makeHandle(Kind kind) {
+            auto h = std::make_shared<HandleState>(kind, *scheduler);
             h->state = weak_from_this();
             return h;
         }
@@ -643,7 +641,7 @@ namespace {
             session->close(e.id);
             return;
         }
-        auto h = makeHandle(Kind::Connection, kListen);
+        auto h = makeHandle(Kind::Connection);
         h->id = e.id;
         h->remoteHost = std::move(e.host);
         h->port = e.port;
@@ -668,7 +666,7 @@ namespace {
             return;
         }
         Callback callback = *it->second.served->webSocket;
-        auto h = makeHandle(Kind::WebSocket, kListen);
+        auto h = makeHandle(Kind::WebSocket);
         h->id = e.id;
         h->url = e.request.path;
         add(e.id, Entry{h, {}});
@@ -786,7 +784,7 @@ namespace {
 
         StateNet& s = stateOf(L);
         checkCapacity(s);
-        auto h = s.makeHandle(Kind::WebSocket, kNet);
+        auto h = s.makeHandle(Kind::WebSocket);
         h->url = url;
         net::Id id = s.session->webSocket(std::move(url), std::move(headers), timeout);
         beginWait(L, s, id, std::move(h));
@@ -815,7 +813,7 @@ namespace {
 
         StateNet& s = stateOf(L);
         checkCapacity(s);
-        auto h = s.makeHandle(Kind::Connection, kNet);
+        auto h = s.makeHandle(Kind::Connection);
         beginWait(L, s, s.session->connect(std::move(host), port, tls, timeout), std::move(h));
     }
 
@@ -874,7 +872,6 @@ namespace {
         lua_State* L,
         StateNet& s,
         Kind kind,
-        Capability cap,
         const std::expected<net::Bound, std::string>& bound,
         std::optional<Served> served
     ) {
@@ -888,7 +885,7 @@ namespace {
             pushString(L, bound.error());
             return 2;
         }
-        auto h = s.makeHandle(kind, cap);
+        auto h = s.makeHandle(kind);
         h->id = bound->id;
         h->port = bound->port;
         s.add(bound->id, Entry{h, std::move(served)});
@@ -903,7 +900,7 @@ namespace {
         StateNet& s = stateOf(L);
         checkCapacity(s);
         return pushBound(
-            L, s, Kind::Listener, kListen, s.session->listen(o.host, o.port), {}
+            L, s, Kind::Listener, s.session->listen(o.host, o.port), {}
         );
     }
 
@@ -924,24 +921,19 @@ namespace {
                 Callback{lua_ref(L, o.webSocketIdx), luau::snapshotContext(L)};
         auto bound = s.session->serve(o.host, o.port, o.webSocketIdx != 0);
         return pushBound(
-            L, s, Kind::HttpServer, kListen, bound, std::move(served)
+            L, s, Kind::HttpServer, bound, std::move(served)
         );
     }
 
     int lUdp(lua_State* L) {
         BindOptions o = bindOptions(L, 1, false);
         bool listens = o.hasPort || o.hasHost;
-        Capability required = listens ? kListen : kNet;
-        if (!luau::canAccess(L, required))
-            luau::accessDenied(L, required);
         if (!listens)
             o.host = "0.0.0.0";
         StateNet& s = stateOf(L);
         checkCapacity(s);
         auto bound = s.session->udp(o.host, o.port);
-        int results = pushBound(
-            L, s, Kind::Udp, listens ? kListen : kNet, bound, {}
-        );
+        int results = pushBound(L, s, Kind::Udp, bound, {});
         if (bound) {
             s.scheduler->post(
                 [weak = s.weak_from_this(), id = bound->id] {
@@ -980,8 +972,6 @@ namespace {
         auto* h = static_cast<Handle*>(luaL_checkudata(L, 1, kHandleMeta));
         if (h->state->kind != kind)
             luaL_typeerror(L, 1, kindName(kind));
-        if (!luau::canAccess(L, h->state->cap))
-            luau::accessDenied(L, h->state->cap);
         return *h->state;
     }
 
@@ -1085,13 +1075,13 @@ namespace {
                  (k == Kind::Listener || k == Kind::Udp || k == Kind::HttpServer))
             lua_pushinteger(L, h.port);
         else if (key == "Message" && (k == Kind::WebSocket || k == Kind::Udp))
-            h.message.pushLuau(L, "Message", h.cap);
+            h.message.pushLuau(L, "Message");
         else if (key == "Data" && k == Kind::Connection)
-            h.data.pushLuau(L, "Data", h.cap);
+            h.data.pushLuau(L, "Data");
         else if (key == "Closed" && (k == Kind::WebSocket || k == Kind::Connection))
-            h.closed.pushLuau(L, "Closed", h.cap);
+            h.closed.pushLuau(L, "Closed");
         else if (key == "Connection" && k == Kind::Listener)
-            h.connection.pushLuau(L, "Connection", h.cap);
+            h.connection.pushLuau(L, "Connection");
         else
             return false;
         return true;

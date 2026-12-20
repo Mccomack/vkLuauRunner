@@ -97,26 +97,6 @@ namespace {
     }
 }
 
-TEST_F(NetTest, OutboundNeedsNetPermission) {
-    Fixture f(luau::kDefaultCapabilities | Capability::eListen);
-    for (const char* call :
-         {R"(Net.FetchAsync("http://127.0.0.1:1/"))",
-          R"(Net.WebSocketAsync("ws://127.0.0.1:1/"))",
-          R"(Net.ConnectAsync("127.0.0.1", 1))",
-          R"(Net.Udp())"})
-        EXPECT_TRUE(contains(f.error(call), "permission: \"net\"")) << call;
-}
-
-TEST_F(NetTest, InboundNeedsListenPermission) {
-    Fixture f(luau::kDefaultCapabilities | Capability::eNet);
-    for (const char* call :
-         {"Net.Listen({ Port = 0 })",
-          "Net.Serve({ Port = 0 }, function() end)",
-          "Net.Udp({ Port = 0 })",
-          "Net.Udp({ Host = '127.0.0.1' })"})
-        EXPECT_TRUE(contains(f.error(call), "permission: \"listen\"")) << call;
-}
-
 TEST_F(NetTest, FetchFromServe) {
     Fixture f;
     EXPECT_EQ(

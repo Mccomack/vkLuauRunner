@@ -508,25 +508,18 @@ TEST(Require, ModuleGlobalsDoNotLeak) {
     EXPECT_THAT(out, testing::HasSubstr("leaked=nil"));
 }
 
-TEST(Require, FailsWithoutVfsOrRequirePermission) {
-    const std::pair<luau::Capability, std::string> cases[] = {
-        {luau::kDefaultCapabilities, "not available"},
-        {luau::kDefaultCapabilities & ~luau::Capability::eRequire,
-         "Cannot access. permission: \"require\""},
-    };
-    for (const auto& [caps, expected] : cases) {
-        luau::State main(caps);
-        luau::global::registerDefaultFunctions(*main);
-        luau::sandbox(main);
-        luau::Environment env(main);
-        luau::sandbox(env);
+TEST(Require, FailsWithoutVfs) {
+    luau::State main(luau::kDefaultCapabilities);
+    luau::global::registerDefaultFunctions(*main);
+    luau::sandbox(main);
+    luau::Environment env(main);
+    luau::sandbox(env);
 
-        try {
-            luau::run::runLuau(*env, "require('x')");
-            ADD_FAILURE() << "expected throw: " << expected;
-        } catch (const std::exception& e) {
-            EXPECT_THAT(std::string(e.what()), testing::HasSubstr(expected));
-        }
+    try {
+        luau::run::runLuau(*env, "require('x')");
+        ADD_FAILURE() << "expected throw";
+    } catch (const std::exception& e) {
+        EXPECT_THAT(std::string(e.what()), testing::HasSubstr("not available"));
     }
 }
 

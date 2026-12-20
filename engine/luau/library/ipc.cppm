@@ -17,7 +17,7 @@ export namespace luau::ipc {
     inline constexpr int kMaxDepth = 32;
     inline constexpr std::size_t kMaxEntries = 65536;
     inline constexpr std::size_t kMaxBytes = 8 * 1024 * 1024;
-    inline constexpr Capability kCap = Capability::eIpc;
+    inline constexpr Capability kCap = Capability::eNone;
 
     inline constexpr value::Limits kLimits{
         .who = "Ipc",

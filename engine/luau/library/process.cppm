@@ -73,8 +73,8 @@ export namespace luau::library {
         inline constexpr std::size_t kMaxStdinBytes = 8 * 1024 * 1024;
         inline constexpr std::size_t kMaxChildren = 64;
         inline constexpr std::size_t kMaxArgs = 4096;
-        inline constexpr Capability kEnvCap = Capability::eEnv;
-        inline constexpr Capability kSpawnCap = Capability::eProcess;
+        inline constexpr Capability kEnvCap = Capability::eNone;
+        inline constexpr Capability kSpawnCap = Capability::eNone;
     }
 }
 

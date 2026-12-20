@@ -77,31 +77,6 @@ namespace {
     }
 }
 
-TEST(Process, SpawnRequiresProcessPermission) {
-    Fixture f(luau::kAllCapabilities & ~Capability::eProcess);
-    EXPECT_NE(
-        f.error(R"(Process.Spawn({"/bin/echo", "x"}))")
-            .find("Cannot access. permission: \"process\""),
-        std::string::npos
-    );
-    EXPECT_EQ(luau::library::processLiveChildren(), 0u);
-}
-
-TEST(Process, EnvRequiresEnvPermission) {
-    Fixture low(luau::kDefaultCapabilities);
-    EXPECT_NE(
-        low.error(R"(Process.GetEnv("PATH"))").find("permission: \"env\""),
-        std::string::npos
-    );
-    EXPECT_NE(
-        low.error(R"(Process.SetEnv("A", "b"))").find("permission: \"env\""),
-        std::string::npos
-    );
-
-    Fixture withEnv(Capability::eEnv);
-    EXPECT_EQ(withEnv.run(R"(print(type(Process.GetEnv("PATH"))))"), "string\n");
-}
-
 TEST(Process, PidAndCwdReadableWithoutPermissions) {
     luau::library::setProcessId(4321);
     Fixture f(Capability::eNone);
