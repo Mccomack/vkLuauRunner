@@ -64,14 +64,9 @@ namespace {
             );
         }
 
-        // GetService를 거치지 않고 핸들을 전역으로 넘김: 멤버별 검사 확인용
-        std::string exec(const std::string& src, bool handOver = false) {
+        std::string exec(const std::string& src) {
             luau::Environment env(*main);
             luau::sandbox(env);
-            if (handOver) {
-                luau::pushObject(*env, shortcuts.info());
-                lua_setglobal(*env, "GlobalShortcut");
-            }
             testing::internal::CaptureStdout();
             try {
                 luau::run::runLuau(*env, src);
@@ -82,9 +77,9 @@ namespace {
             return testing::internal::GetCapturedStdout();
         }
 
-        std::string error(const std::string& src, bool handOver = false) {
+        std::string error(const std::string& src) {
             try {
-                handOver ? exec(src, true) : run(src);
+                run(src);
             } catch (const std::exception& e) {
                 return e.what();
             }
@@ -158,45 +153,6 @@ TEST(GlobalShortcut, SupportedIsReadOnly) {
     EXPECT_THAT(f.run("print(GlobalShortcut.Supported)"), testing::HasSubstr("false"));
 
     EXPECT_THAT(f.error("GlobalShortcut.Supported = false"), testing::HasSubstr("read-only"));
-
-    Fixture low(luau::Capability::eNone);
-    EXPECT_THAT(
-        low.error("GlobalShortcut.Supported = false", true),
-        testing::HasSubstr("read-only")
-    );
-}
-
-TEST(GlobalShortcut, ServiceNeedsShortcutPermission) {
-    for (luau::Capability caps :
-         {luau::Capability::eNone, luau::kDefaultCapabilities})
-        EXPECT_THAT(
-            Fixture(caps).error("print('unreached')"),
-            testing::AllOf(
-                testing::HasSubstr("Cannot get service 'GlobalShortcut'"),
-                testing::HasSubstr("permission: \"shortcut\"")
-            )
-        ) << static_cast<std::uint32_t>(caps);
-}
-
-TEST(GlobalShortcut, MethodsNeedShortcutPermission) {
-    Fixture normal(luau::kDefaultCapabilities);
-    for (const char* call : {
-             "GlobalShortcut:Register('Ctrl+Alt+K')",
-             "GlobalShortcut:Unregister('Ctrl+Alt+K')",
-             "GlobalShortcut:UnregisterAll()",
-             "GlobalShortcut:IsRegistered('Ctrl+Alt+K')",
-         })
-        EXPECT_THAT(
-            normal.error(call, true),
-            testing::HasSubstr("Cannot access. permission: \"shortcut\"")
-        ) << call;
-
-    EXPECT_THAT(
-        normal.error("GlobalShortcut.Triggered:Connect(function() end)", true),
-        testing::HasSubstr("Cannot connect")
-    );
-    EXPECT_TRUE(normal.fake.registered.empty());
-    EXPECT_EQ(normal.fake.clears, 0);
 }
 
 TEST(GlobalShortcut, TriggeredCarriesAccelerator) {

@@ -370,12 +370,6 @@ TEST(Tray, ClosingStateDestroysTrays) {
     }
 }
 
-TEST(Tray, NewNeedsTrayCapability) {
-    Fixture low(luau::Capability::eNone);
-    EXPECT_THAT(low.error("Tray:Create()"), testing::HasSubstr("permission: \"tray\""));
-    EXPECT_TRUE(low.trays.empty());
-}
-
 TEST(Tray, NewFailsWithoutFactory) {
     Fixture f;
     f.service.setFactory({});

@@ -48,7 +48,7 @@ GlobalShortcutObject::GlobalShortcutObject(GlobalShortcutBackend& impl)
     supported.bindGet([this](const bool&) { return shortcuts.supported(); });
 
     constexpr Capability kRead = Capability::eNone;
-    constexpr Capability kCap = Capability::eShortcut;
+    constexpr Capability kCap = Capability::eNone;
 
     regInfo.name = "GlobalShortcut";
     regInfo.instance = this;

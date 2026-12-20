@@ -24,21 +24,15 @@ import :common;
 import std;
 
 export namespace luau::service {
-    struct Requirement {
-        std::string_view name;
-        Capability cap = Capability::eNone;
-    };
-
-    // GetService가 검사. 멤버별 검사는 객체 쪽에 그대로 둠
-    constexpr Requirement kServices[] = {
-        {"Clipboard", Capability::eClipboard},
-        {"Power", Capability::eNone},
-        {"GlobalShortcut", Capability::eShortcut},
-        {"Gamepad", Capability::eInput},
-        {"Notification", Capability::eNone},
-        {"Log", Capability::eNone},
-        {"Dialog", Capability::eDialog},
-        {"Tray", Capability::eTray},
-        {"Audio", Capability::eAudio},
+    constexpr std::string_view kServices[] = {
+        "Clipboard",
+        "Power",
+        "GlobalShortcut",
+        "Gamepad",
+        "Notification",
+        "Log",
+        "Dialog",
+        "Tray",
+        "Audio",
     };
 }

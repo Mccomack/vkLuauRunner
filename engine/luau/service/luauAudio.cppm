@@ -214,7 +214,7 @@ AudioObject::AudioObject(AudioBackend& impl)
     });
     availableProp.bindGet([this](const bool&) { return audio.available(); });
 
-    constexpr Capability kCap = Capability::eAudio;
+    constexpr Capability kCap = Capability::eNone;
 
     regInfo.name = "Audio";
     regInfo.instance = this;

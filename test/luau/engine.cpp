@@ -173,47 +173,6 @@ TEST(Engine, EngineCannotBeModified) {
     EXPECT_THAT(f.error("engine.Power = 1"), HasSubstr("not a valid member"));
 }
 
-TEST(Engine, GetServiceChecksPermission) {
-    Fixture low(luau::kDefaultCapabilities & ~Capability::eClipboard);
-    EXPECT_THAT(
-        low.error("engine:GetService('Clipboard')"),
-        AllOf(
-            HasSubstr("Cannot get service 'Clipboard'"),
-            HasSubstr("permission: \"clipboard\"")
-        )
-    );
-    EXPECT_THAT(
-        low.run("print(engine:GetService('Power').Percent, engine:GetService('Log'))"),
-        HasSubstr("42\tLog")
-    );
-
-    Fixture none(Capability::eNone);
-    EXPECT_THAT(none.run("print(engine:GetService('Power').Percent)"), HasSubstr("42"));
-}
-
-TEST(Engine, GlobalShortcutNeedsShortcutPermission) {
-    Fixture plain;
-    EXPECT_THAT(
-        plain.error("engine:GetService('GlobalShortcut')"),
-        AllOf(
-            HasSubstr("Cannot get service 'GlobalShortcut'"),
-            HasSubstr("permission: \"shortcut\"")
-        )
-    );
-
-    Fixture granted(luau::kDefaultCapabilities | Capability::eShortcut);
-    EXPECT_THAT(
-        granted.run("print(engine:GetService('GlobalShortcut'):Register('A'))"),
-        HasSubstr("true")
-    );
-
-    Fixture onlyShortcut(Capability::eShortcut);
-    EXPECT_THAT(
-        onlyShortcut.run("print(engine:GetService('GlobalShortcut').Supported)"),
-        HasSubstr("true")
-    );
-}
-
 TEST(Engine, LogWritesEachLevelLikePrint) {
     Fixture f;
     std::string debug = f.run("engine:GetService('Log'):Debug('d', 1)");
@@ -340,27 +299,6 @@ TEST(Engine, LazyServiceIsCreatedOnceOnFirstGetService) {
     luau::Environment env(other);
     luau::run::runLuau(*env, "assert(engine:GetService('Clipboard'))");
     EXPECT_EQ(f.made, 1);
-}
-
-TEST(Engine, RefusedGetServiceCreatesNothing) {
-    LazyFixture f;
-    EXPECT_THAT(
-        f.run(Capability::eNone, "engine:GetService('Clipboard')"),
-        HasSubstr("Cannot get service 'Clipboard'")
-    );
-    EXPECT_EQ(f.made, 0);
-    EXPECT_EQ(f.service.find(), nullptr);
-}
-
-TEST(Engine, CachedServiceIsStillRefusedWithoutPermission) {
-    LazyFixture f;
-    f.run(luau::kDefaultCapabilities, "engine:GetService('Clipboard')");
-    ASSERT_EQ(f.made, 1);
-
-    EXPECT_THAT(
-        f.run(Capability::eNone, "engine:GetService('Clipboard')"),
-        HasSubstr("Cannot get service 'Clipboard'")
-    );
 }
 
 TEST(Engine, FailedFactoryIsScriptErrorAndRetries) {

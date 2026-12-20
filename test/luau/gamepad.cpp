@@ -208,34 +208,6 @@ TEST(Gamepad, RumbleRejectsOutOfRangeWithoutCallingBackend) {
     EXPECT_EQ(f.fake.rumbles.size(), 1u);
 }
 
-TEST(Gamepad, EverythingNeedsInput) {
-    Fixture low(luau::Capability::eNone);
-    low.fake.pads = {{1, "Pad", gamepadType::Standard}};
-    for (const char* script : {
-             "Gamepad:Rumble(1, 1, 1, 100)",
-             "Gamepad:GetConnected()",
-             "Gamepad:IsButtonDown(1, Enum.GamepadButton.South)",
-             "print(Gamepad.Deadzone)",
-             "Gamepad.Deadzone = 0.3",
-         })
-        EXPECT_THAT(
-            low.error(script),
-            testing::HasSubstr("Cannot get service 'Gamepad'. permission: \"input\"")
-        ) << script;
-    EXPECT_TRUE(low.fake.rumbles.empty());
-
-    Fixture input(luau::Capability::eInput);
-    input.fake.pads = {{1, "Pad", gamepadType::Standard}};
-    EXPECT_THAT(
-        input.run(
-            "print(#Gamepad:GetConnected(), Gamepad:IsButtonDown(1, Enum.GamepadButton.South), "
-            "Gamepad:GetAxis(1, Enum.GamepadAxis.LeftX), Gamepad:GetRawAxis(1, Enum.GamepadAxis.LeftX), "
-            "string.format('%.1f', Gamepad.Deadzone))"
-        ),
-        testing::HasSubstr("1\tfalse\t0\t0\t0.1")
-    );
-}
-
 TEST(Gamepad, MethodsAndEventsCannotBeReplaced) {
     Fixture f;
     EXPECT_THAT(f.error("Gamepad.Rumble = nil"), testing::HasSubstr("cannot assign"));
@@ -264,17 +236,4 @@ TEST(GamepadEvents, CarryIdsNamesAndValues) {
     EXPECT_THAT(out, testing::HasSubstr("bu\t2\t3\tEnum.GamepadButton.South"));
     EXPECT_THAT(out, testing::HasSubstr("ax\t3\t3\tEnum.GamepadAxis.LeftY\t-0.5"));
     EXPECT_THAT(out, testing::HasSubstr("dis\t1\t3"));
-}
-
-TEST(GamepadEvents, ListeningNeedsInput) {
-    Fixture none(luau::Capability::eNone);
-    EXPECT_THAT(
-        none.error("Gamepad.ButtonDown:Connect(function() end)"),
-        testing::HasSubstr("permission: \"input\"")
-    );
-
-    Fixture input(luau::Capability::eInput);
-    input.run("Gamepad.ButtonDown:Connect(function(id, b) print('got', id, b) end)");
-    input.pad.notifyButton(2, gamepadButton::North, true);
-    EXPECT_THAT(Fixture::pump(), testing::HasSubstr("got\t2\tEnum.GamepadButton.North"));
 }

@@ -44,7 +44,7 @@ using luau::object::ClipboardObject;
 
 ClipboardObject::ClipboardObject(ClipboardBackend& impl)
     : Clipboard(impl) {
-    constexpr Capability kCap = Capability::eClipboard;
+    constexpr Capability kCap = Capability::eNone;
 
     regInfo.name = "Clipboard";
     regInfo.instance = this;

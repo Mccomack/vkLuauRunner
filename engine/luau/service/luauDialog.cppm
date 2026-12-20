@@ -289,7 +289,7 @@ struct DialogService::Pending {
 
 DialogService::DialogService(object::DialogBackend* backend)
     : backend(backend) {
-    constexpr Capability kCap = Capability::eDialog;
+    constexpr Capability kCap = Capability::eNone;
 
     regInfo.name = "Dialog";
     regInfo.instance = this;

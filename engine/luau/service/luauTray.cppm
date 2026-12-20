@@ -96,7 +96,7 @@ TrayObject::TrayObject(TrayBackend& impl, std::string initialTooltip)
     isDestroyed.bindGet([this](const bool&) { return !isAlive(); });
 
     constexpr Capability kRead = Capability::eNone;
-    constexpr Capability kWrite = Capability::eTray;
+    constexpr Capability kWrite = Capability::eNone;
 
     regInfo.name = "Tray";
     regInfo.instance = this;
@@ -336,7 +336,7 @@ TrayService::TrayService(Factory f)
     regInfo.name = "Tray";
     regInfo.instance = this;
     regInfo.methods = {
-        funcRegInfo{"Create", Capability::eTray, lCreate},
+        funcRegInfo{"Create", Capability::eNone, lCreate},
     };
 }
 

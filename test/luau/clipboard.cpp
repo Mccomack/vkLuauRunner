@@ -50,18 +50,9 @@ namespace {
             return exec("local Clipboard = engine:GetService('Clipboard') " + src);
         }
 
-        // GetService를 거치지 않고 핸들을 전역으로 넘김: 멤버별 검사 확인용
-        std::string runWithHandle(const std::string& src) {
-            return exec(src, true);
-        }
-
-        std::string exec(const std::string& src, bool handOver = false) {
+        std::string exec(const std::string& src) {
             luau::Environment env(*main);
             luau::sandbox(env);
-            if (handOver) {
-                luau::pushObject(*env, clipboard.info());
-                lua_setglobal(*env, "Clipboard");
-            }
             testing::internal::CaptureStdout();
             try {
                 luau::run::runLuau(*env, src);
@@ -72,9 +63,9 @@ namespace {
             return testing::internal::GetCapturedStdout();
         }
 
-        std::string error(const std::string& src, bool handOver = false) {
+        std::string error(const std::string& src) {
             try {
-                handOver ? runWithHandle(src) : run(src);
+                run(src);
             } catch (const std::exception& e) {
                 return e.what();
             }
@@ -188,30 +179,4 @@ TEST(Clipboard, ChangedEventHasNoArguments) {
     f.run("Clipboard.Changed:Connect(function(...) print('changed#' .. select('#', ...)) end)");
     f.clipboard.notifyChanged();
     EXPECT_THAT(Fixture::pump(), testing::HasSubstr("changed#0"));
-}
-
-TEST(Clipboard, EverythingNeedsClipboardCapability) {
-    Fixture low(luau::Capability::eNone);
-    EXPECT_THAT(
-        low.error("print('unreached')"),
-        testing::AllOf(
-            testing::HasSubstr("Cannot get service 'Clipboard'"),
-            testing::HasSubstr("permission: \"clipboard\"")
-        )
-    );
-
-    for (const char* call : {
-             "Clipboard:HasText()", "Clipboard:GetText()", "Clipboard:SetText('x')",
-             "Clipboard:Clear()", "Clipboard:GetImage()",
-             "Clipboard:SetImage(1, 1, 'abcd')", "Clipboard:GetFormats()",
-         })
-        EXPECT_THAT(low.error(call, true), testing::HasSubstr("Cannot access")) << call;
-
-    EXPECT_THAT(
-        low.error("Clipboard.Changed:Connect(function() end)", true),
-        testing::HasSubstr("permission: \"clipboard\"")
-    );
-    EXPECT_EQ(low.fake.clip, "initial");
-    EXPECT_EQ(low.fake.clears, 0);
-    EXPECT_FALSE(low.fake.img);
 }

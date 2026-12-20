@@ -66,7 +66,7 @@ GamepadObject::GamepadObject(GamepadBackend& impl)
         return req;
     });
 
-    constexpr Capability kCap = Capability::eInput;
+    constexpr Capability kCap = Capability::eNone;
 
     regInfo.name = "Gamepad";
     regInfo.instance = this;

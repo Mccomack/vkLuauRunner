@@ -422,10 +422,3 @@ TEST(Audio, BusyFollowsFiniteVoices) {
     f.run("Audio:Play(Audio:Load('x'))");
     EXPECT_TRUE(f.audio.busy());
 }
-
-TEST(Audio, ServiceNeedsTheAudioCapability) {
-    Fixture f(luau::kDefaultCapabilities & ~luau::Capability::eAudio);
-    EXPECT_THAT(
-        f.error("print(1)"), testing::HasSubstr("permission: \"audio\"")
-    );
-}

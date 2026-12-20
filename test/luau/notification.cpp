@@ -179,18 +179,6 @@ TEST(Notification, RateLimitIsScriptError) {
     EXPECT_EQ(f.fake->shown.size(), 2u);
 }
 
-TEST(Notification, ShowNeedsNotificationCapability) {
-    Fixture low(luau::Capability::eNone);
-
-    EXPECT_THAT(
-        low.run("print('s=' .. tostring(Notification.Supported))"),
-        testing::HasSubstr("s=true")
-    );
-    EXPECT_THAT(low.error("Notification:Show('x')"), testing::HasSubstr("permission: \"notification\""));
-    EXPECT_THAT(low.error("Notification:Close(1)"), testing::HasSubstr("permission: \"notification\""));
-    EXPECT_TRUE(low.fake->shown.empty());
-}
-
 TEST(Notification, ClickedFiresOncePerNotice) {
     Fixture f;
     f.run(

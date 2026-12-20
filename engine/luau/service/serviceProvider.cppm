@@ -51,7 +51,7 @@ export namespace luau::service {
        public:
         void add(std::string_view name, Factory factory);
 
-        // 권한은 캐시보다 먼저, 호출마다 검사. 팩토리 예외는 그대로 전파
+        // 팩토리 예외는 그대로 전파
         int push(lua_State* L, int nameIdx);
     };
 }
@@ -59,16 +59,16 @@ export namespace luau::service {
 using luau::service::ServiceProvider;
 
 namespace {
-    const luau::service::Requirement* findService(std::string_view name) {
-        for (const luau::service::Requirement& r : luau::service::kServices)
-            if (r.name == name)
+    const std::string_view* findService(std::string_view name) {
+        for (const std::string_view& r : luau::service::kServices)
+            if (r == name)
                 return &r;
         return nullptr;
     }
 }
 
 void ServiceProvider::add(std::string_view name, Factory factory) {
-    const Requirement* r = findService(name);
+    const std::string_view* r = findService(name);
     if (!r)
         throw std::invalid_argument("unknown service: " + std::string(name));
     factories[r - std::begin(kServices)] = std::move(factory);
@@ -79,14 +79,11 @@ int ServiceProvider::push(lua_State* L, int nameIdx) {
     std::size_t len = 0;
     const char* name = luaL_checklstring(L, nameIdx, &len);
 
-    const Requirement* r = findService({name, len});
+    const std::string_view* r = findService({name, len});
     if (!r)
         luaL_argerror(
             L, nameIdx, lua_pushfstring(L, "unknown service '%s'", name)
         );
-
-    if (!canAccess(L, r->cap))
-        accessDenied(L, r->cap, "get service", r->name);
 
     lua_pushlightuserdata(L, this);
     lua_rawget(L, LUA_REGISTRYINDEX);

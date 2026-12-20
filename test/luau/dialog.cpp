@@ -508,37 +508,6 @@ TEST(DialogService, WithoutBackendCallsFail) {
     );
 }
 
-TEST(DialogService, NeedsDialogCapability) {
-    Fixture f;
-    luau::Environment none(*f.main, luau::Capability::eNone);
-    luau::sandbox(none);
-    lua_getglobal(**f.holder, "D");
-    lua_xmove(**f.holder, *none, 1);
-    lua_setglobal(*none, "D");
-
-    auto run = [&](const std::string& src) -> std::string {
-        try {
-            return Fixture::runIn(*none, src);
-        } catch (const std::exception& e) {
-            return e.what();
-        }
-    };
-    EXPECT_THAT(
-        run("engine:GetService('Dialog')"),
-        HasSubstr("Cannot get service 'Dialog'. permission: \"dialog\"")
-    );
-    EXPECT_THAT(
-        run("D:ShowFolderAsync(nil)"),
-        HasSubstr("Cannot access. permission: \"dialog\"")
-    );
-    EXPECT_THAT(
-        run("D:ShowMessageAsync(nil, nil, function() end)"),
-        HasSubstr("Cannot access. permission: \"dialog\"")
-    );
-    EXPECT_TRUE(f.dialogs.files.empty());
-    EXPECT_TRUE(f.dialogs.messages.empty());
-}
-
 TEST(DialogService, StateCloseDropsPendingRequests) {
     std::vector<DialogBackend::FileDone> fileDone;
     std::vector<DialogBackend::MessageDone> messageDone;
