@@ -110,6 +110,10 @@ export namespace graphic {
     vk::Rect2D newScissor(vk::Extent2D swapchainExtent);
 }
 
+static_assert(alignof(graphic::UniformBufferObject) == 16);
+static_assert(offsetof(graphic::UniformBufferObject, view) % 16 == 0);
+static_assert(offsetof(graphic::UniformBufferObject, proj) % 16 == 0);
+
 graphic::QueueFamilyIndices graphic::findQueueFamilies(
     const vk::raii::PhysicalDevice& physicalDevice,
     const vk::raii::SurfaceKHR& surface

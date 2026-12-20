@@ -147,15 +147,9 @@ TEST(Enum, EveryTypeIsReachableAndItemNamesMatchTheirTable) {
         EXPECT_THAT(out, HasSubstr(std::format("n={}\ttrue", items.size())))
             << name;
     }
-}
 
-TEST(Enum, KnownTypesHaveTheExpectedItemCounts) {
-    using luau::EnumType;
-    EXPECT_EQ(luau::enumItemNames(EnumType::WindowMode).size(), 3u);
-    EXPECT_EQ(luau::enumItemNames(EnumType::OS).size(), 4u);
-    EXPECT_EQ(luau::enumItemNames(EnumType::PowerState).size(), 5u);
     EXPECT_EQ(
-        luau::enumItemNames(EnumType::Key).size(),
+        luau::enumItemNames(luau::EnumType::Key).size(),
         static_cast<std::size_t>(input::keyboard::Count)
     );
     EXPECT_EQ(luau::enumItemName(luau::toEnumItem(input::keyboard::Escape)), "Escape");

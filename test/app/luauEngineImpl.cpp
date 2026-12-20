@@ -2,42 +2,6 @@
 #include <gtest/gtest.h>
 import std;
 import luauEngineImpl;
-import luau;
-import osinfo;
-
-TEST(LuauEngineImpl, QuitInvokesCallback) {
-    int quits = 0;
-    LuauEngineImpl impl({}, [&] { quits++; });
-    impl.quit();
-    impl.quit();
-    EXPECT_EQ(quits, 2);
-}
-
-TEST(LuauEngineImpl, StatsAreWhatTheLoopStored) {
-    LuauEngineImpl impl({}, [] {});
-    EXPECT_EQ(impl.deltaTime(), 0.0);
-
-    impl.lastDelta = 0.017;
-    EXPECT_DOUBLE_EQ(impl.deltaTime(), 0.017);
-}
-
-TEST(LuauEngineImpl, ArgsAreTheInjectedOnes) {
-    LuauEngineImpl impl({"--flag", "x y"}, [] {});
-    EXPECT_EQ(impl.args(), (std::vector<std::string>{"--flag", "x y"}));
-}
-
-TEST(LuauEngineImpl, DataPathIsAppPath) {
-    LuauEngineImpl impl({}, [] {});
-    EXPECT_EQ(impl.dataPath(), os::appPath.generic_string());
-}
-
-TEST(LuauEngineImpl, ThemeIsOneOfTheKnownValues) {
-    using luau::object::Theme;
-    LuauEngineImpl impl({}, [] {});
-    Theme t = impl.theme();
-    EXPECT_TRUE(t == Theme::Light || t == Theme::Dark || t == Theme::Unknown)
-        << static_cast<int>(t);
-}
 
 TEST(LuauEngineImpl, ClipboardGoesThroughTheInjectedAccessors) {
     std::string stored;

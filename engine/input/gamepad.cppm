@@ -1,7 +1,6 @@
 module;
 #include <SDL3/SDL.h>
 
-// SDL_GamepadButton 순서와 같아야 함
 #define GAMEPAD_BUTTONS                                    \
     X(South, SDL_GAMEPAD_BUTTON_SOUTH)                     \
     X(East, SDL_GAMEPAD_BUTTON_EAST)                       \

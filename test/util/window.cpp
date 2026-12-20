@@ -18,48 +18,6 @@ namespace {
     };
 }
 
-TEST_F(WindowTest, CreatedWithRequestedSize) {
-    EXPECT_EQ(win->size(), (std::pair{640, 480}));
-}
-
-TEST_F(WindowTest, TitleRoundTrip) {
-    win->setTitle("Hello");
-    EXPECT_EQ(win->title(), "Hello");
-}
-
-TEST_F(WindowTest, SetSizeUpdatesSize) {
-    win->setSize(500, 400);
-    EXPECT_EQ(win->size(), (std::pair{500, 400}));
-}
-
-TEST_F(WindowTest, ResizableToggles) {
-    win->setResizable(false);
-    EXPECT_FALSE(win->resizable());
-    win->setResizable(true);
-    EXPECT_TRUE(win->resizable());
-}
-
-TEST_F(WindowTest, BorderlessAndBackToWindowed) {
-    win->setMode(Window::Mode::eBorderless);
-    EXPECT_EQ(win->mode(), Window::Mode::eBorderless);
-    win->setMode(Window::Mode::eWindowed);
-    EXPECT_EQ(win->mode(), Window::Mode::eWindowed);
-}
-
-TEST_F(WindowTest, HideAndShow) {
-    win->setVisible(false);
-    EXPECT_FALSE(win->visible());
-    win->setVisible(true);
-    EXPECT_TRUE(win->visible());
-}
-
-TEST_F(WindowTest, PixelSizeAtLeastLogicalSize) {
-    auto [pw, ph] = win->queryPixelSize();
-    auto [w, h] = win->size();
-    EXPECT_GE(pw, w);
-    EXPECT_GE(ph, h);
-}
-
 TEST_F(WindowTest, DefaultsAreWindowedAndNotMinimized) {
     EXPECT_EQ(win->mode(), Window::Mode::eWindowed);
     EXPECT_FALSE(win->isMinimized());

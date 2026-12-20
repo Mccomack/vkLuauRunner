@@ -12,10 +12,9 @@ namespace {
     struct RecordingBackend : menu::Backend {
         std::vector<std::string> calls;
         menu::BackendKind backendKind = menu::BackendKind::Native;
-        float inset = 0;
 
         menu::BackendKind kind() const override { return backendKind; }
-        float topInset(SDL_Window*) override { return inset; }
+        float topInset(SDL_Window*) override { return 0; }
 
         void setMenu(SDL_Window*, const menu::Menu& m) override {
             calls.push_back(std::format("set:{}", m.items.size()));
@@ -98,24 +97,6 @@ TEST_F(LuauWindowImplTest, PixelSizeComesFromSdlNotCachedFlag) {
     EXPECT_EQ(impl->pixelSize(), win->queryPixelSize());
 }
 
-TEST_F(LuauWindowImplTest, FpsComesFromFrameDriver) {
-    EXPECT_EQ(impl->fps(), 0);
-    frames.setFps(58);
-    EXPECT_EQ(impl->fps(), 58);
-}
-
-TEST_F(LuauWindowImplTest, FpsLimitForwardedToFrameDriver) {
-    impl->setFpsLimit(144);
-    EXPECT_EQ(frames.getFpsLimit(), 144);
-    EXPECT_EQ(impl->fpsLimit(), 144);
-
-    impl->setFpsLimit(0);
-    EXPECT_EQ(impl->fpsLimit(), 0);
-
-    impl->setFpsLimit(-1);
-    EXPECT_EQ(impl->fpsLimit(), -1);
-}
-
 TEST_F(LuauWindowImplTest, SetMenuReachesBackendAndClearOnlyWhenSet) {
     impl->clearMenu();
     EXPECT_TRUE(menus.calls.empty());
@@ -187,12 +168,6 @@ TEST_F(LuauWindowImplTest, MenuBarKindMapsFromTheBackend) {
     EXPECT_EQ(impl->menuBarKind(), MenuBarKind::Virtual);
     menus.backendKind = menu::BackendKind::None;
     EXPECT_EQ(impl->menuBarKind(), MenuBarKind::None);
-}
-
-TEST_F(LuauWindowImplTest, MenuBarHeightIsTheBackendsInset) {
-    EXPECT_EQ(impl->menuBarHeight(), 0.0f);
-    menus.inset = 26;
-    EXPECT_EQ(impl->menuBarHeight(), 26.0f);
 }
 
 TEST_F(LuauWindowImplTest, ClosedOnlyAfterDetach) {

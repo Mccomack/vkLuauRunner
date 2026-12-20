@@ -17,9 +17,3 @@ TEST(GraphicCommon, QueueFamilyCompleteOnlyWithBoth) {
     indices.graphicsFamily = 0;
     EXPECT_TRUE(indices.isComplete());
 }
-
-TEST(GraphicCommon, UniformBufferObjectIsStd140Aligned) {
-    EXPECT_EQ(alignof(graphic::UniformBufferObject), 16u);
-    EXPECT_EQ(offsetof(graphic::UniformBufferObject, view) % 16, 0u);
-    EXPECT_EQ(offsetof(graphic::UniformBufferObject, proj) % 16, 0u);
-}

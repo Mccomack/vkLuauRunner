@@ -58,10 +58,6 @@ TEST(AudioDecode, RejectsUnknownFormat) {
     EXPECT_THAT(pcm.error(), testing::HasSubstr("unsupported"));
 }
 
-TEST(AudioDecode, RejectsEmptyInput) {
-    EXPECT_FALSE(audio::decode(""));
-}
-
 TEST(AudioDecode, RejectsTruncatedWav) {
     std::string bytes = wav(1, 8000, {1, 2, 3, 4});
     EXPECT_FALSE(audio::decode(bytes.substr(0, 20)));
@@ -80,15 +76,15 @@ TEST(AudioDecode, RejectsResultLargerThanLimit) {
     EXPECT_TRUE(audio::decode(wav(1, 8000, samples), 2000));
 }
 
-TEST(AudioDecode, RejectsGarbageWithOggMagic) {
-    auto pcm = audio::decode("OggS garbage that is not a vorbis stream");
-    ASSERT_FALSE(pcm);
-}
-
-TEST(AudioDecode, RejectsGarbageWithFlacMagic) {
-    EXPECT_FALSE(audio::decode("fLaC garbage"));
-}
-
-TEST(AudioDecode, RejectsGarbageWithMp3Magic) {
-    EXPECT_FALSE(audio::decode("ID3 garbage"));
+TEST(AudioDecode, RejectsEmptyOrGarbageBehindKnownMagic) {
+    const std::pair<const char*, std::string> inputs[] = {
+        {"empty", ""},
+        {"ogg", "OggS garbage that is not a vorbis stream"},
+        {"flac", "fLaC garbage"},
+        {"mp3", "ID3 garbage"},
+    };
+    for (const auto& [name, bytes] : inputs) {
+        SCOPED_TRACE(name);
+        EXPECT_FALSE(audio::decode(bytes));
+    }
 }

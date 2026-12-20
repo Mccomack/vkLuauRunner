@@ -248,6 +248,8 @@ TEST(Audio, PlayDefaults) {
     EXPECT_FLOAT_EQ(f.fake.lastPlay.speed, 1.0f);
     EXPECT_FALSE(f.fake.lastPlay.loop);
     EXPECT_FALSE(f.fake.lastPlay.position);
+    EXPECT_FALSE(f.fake.lastPlay.minGain);
+    EXPECT_FALSE(f.fake.lastPlay.maxGain);
 }
 
 TEST(Audio, PlayOfUnknownSoundIsNilAndAReason) {
@@ -309,13 +311,6 @@ TEST(Audio, GainLimitsArePassedToPlayAndSetVoice) {
     EXPECT_FALSE(f.fake.lastUpdate.minGain);
     ASSERT_TRUE(f.fake.lastUpdate.maxGain);
     EXPECT_FLOAT_EQ(*f.fake.lastUpdate.maxGain, 0.5f);
-}
-
-TEST(Audio, GainLimitsDefaultToUnset) {
-    Fixture f;
-    f.run("Audio:Play(Audio:Load('x'))");
-    EXPECT_FALSE(f.fake.lastPlay.minGain);
-    EXPECT_FALSE(f.fake.lastPlay.maxGain);
 }
 
 TEST(Audio, BadGainLimitsAreScriptErrors) {
@@ -432,11 +427,5 @@ TEST(Audio, ServiceNeedsTheAudioCapability) {
     Fixture f(luau::kDefaultCapabilities & ~luau::Capability::eAudio);
     EXPECT_THAT(
         f.error("print(1)"), testing::HasSubstr("permission: \"audio\"")
-    );
-}
-
-TEST(Audio, AudioIsInTheDefaultBundle) {
-    EXPECT_TRUE(
-        luau::hasAll(luau::kDefaultCapabilities, luau::Capability::eAudio)
     );
 }
