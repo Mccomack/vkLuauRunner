@@ -53,12 +53,15 @@ namespace {
                 .input = inputs,
             },
             {
-                .gamepadImpl = gamepadImpl,
-                .gamepad = gamepad,
-                .clipboard = clipboard,
-                .power = power,
-                .shortcutImpl = shortcutImpl,
-                .shortcut = shortcut,
+                .targets =
+                    {
+                        .gamepadImpl = gamepadImpl,
+                        .gamepad = gamepad,
+                        .clipboard = clipboard,
+                        .power = power,
+                        .shortcutImpl = shortcutImpl,
+                        .shortcut = shortcut,
+                    },
                 .desktop = desktop,
                 .themeChanged = [this] { calls.push_back("theme"); },
                 .menuSignal =

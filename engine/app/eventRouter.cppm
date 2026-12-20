@@ -66,13 +66,17 @@ export namespace app {
         };
 
         // Lazy 서비스는 스크립트가 아직 만들지 않았으면 알림을 건너뜀
-        struct Services {
+        struct ServiceTargets {
             LuauGamepadImpl& gamepadImpl;
             luau::service::Lazy<luau::object::GamepadObject>& gamepad;
             luau::service::Lazy<luau::object::ClipboardObject>& clipboard;
             luau::service::Lazy<luau::object::PowerObject>& power;
             LuauGlobalShortcutImpl& shortcutImpl;
             luau::service::Lazy<luau::object::GlobalShortcutObject>& shortcut;
+        };
+
+        struct Services {
+            ServiceTargets targets;
             DesktopServices& desktop;
             std::function<void()> themeChanged;
             std::function<void(const SDL_Event&)> menuSignal;
@@ -259,10 +263,10 @@ export namespace app {
                 case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
                 case SDL_EVENT_GAMEPAD_BUTTON_UP:
                 case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-                    services.gamepadImpl.process(e, services.gamepad.find());
+                    services.targets.gamepadImpl.process(e, services.targets.gamepad.find());
                     return true;
                 case SDL_EVENT_CLIPBOARD_UPDATE:
-                    if (auto* c = services.clipboard.find())
+                    if (auto* c = services.targets.clipboard.find())
                         c->notifyChanged();
                     return true;
                 case SDL_EVENT_SYSTEM_THEME_CHANGED:
@@ -280,14 +284,14 @@ export namespace app {
                 return true;
             }
             if (e.type == globalshortcut::eventType()) {
-                auto* s = services.shortcut.find();
-                auto a = services.shortcutImpl.acceleratorFor(e.user.code);
+                auto* s = services.targets.shortcut.find();
+                auto a = services.targets.shortcutImpl.acceleratorFor(e.user.code);
                 if (s && a)
                     s->notifyTriggered(*a);
                 return true;
             }
             if (e.type == power::eventType()) {
-                if (auto* p = services.power.find()) {
+                if (auto* p = services.targets.power.find()) {
                     if (e.user.code == power::kSuspend)
                         p->notifySuspend();
                     else

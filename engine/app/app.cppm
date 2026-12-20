@@ -185,8 +185,7 @@ class app::app {
               pause,
               [this] { exitPolicy.windowOpened(); },
               [this](Window& window) {
-                  SdlDialogBackend* sdl = services.sdlDialogs();
-                  return !sdl || sdl->release(window);
+                  return services.windowReleased(window);
               },
               [this](const std::function<void()>& notify) {
                   postFromLoop(notify);
@@ -530,12 +529,7 @@ void app::app::run() {
             .input = inputHandler,
         },
         {
-            .gamepadImpl = services.gamepadImpl(),
-            .gamepad = services.gamepadLazy(),
-            .clipboard = services.clipboardLazy(),
-            .power = services.powerLazy(),
-            .shortcutImpl = services.shortcutImpl(),
-            .shortcut = services.shortcutLazy(),
+            .targets = services.eventTargets(),
             .desktop = desktop,
             .themeChanged =
                 [this] {
@@ -600,7 +594,7 @@ void app::app::run() {
 
         eventsScope.reset();
 
-        services.pollPower(std::chrono::steady_clock::now());
+        services.tick(std::chrono::steady_clock::now());
         if (pause.running())
             stepFrame();
 
@@ -610,11 +604,10 @@ void app::app::run() {
         }
 
         windows.reapClosed();
-        services.armAudioSweep();
 
         if (exitPolicy.update(
                 windows.hasLiveWindow(),
-                tasks.hasPending() || services.audioBusy()
+                tasks.hasPending() || services.busy()
             ))
             quit = true;
 
@@ -626,9 +619,7 @@ void app::app::run() {
         waitForWork();
     }
 
-    // 창이 다 닫힌 뒤의 대화상자 표시 방지
-    if (SdlDialogBackend* sdl = services.sdlDialogs())
-        tasks.cancelOwner(sdl);
+    services.cancelDialogs();
 
     // 대화상자를 끝내는 중인 창. 끝낼 수 없는 OS에서도 상한까지만 기다림
     constexpr auto kQuitWait = std::chrono::seconds(5);

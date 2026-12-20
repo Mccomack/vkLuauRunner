@@ -11,6 +11,8 @@ import luauAudioImpl;
 import luauPowerImpl;
 import sdlDialogBackend;
 import osinfo;
+import eventRouter;
+import window;
 
 import std;
 
@@ -74,6 +76,29 @@ export class AppServices {
     std::chrono::steady_clock::time_point lastPowerPoll =
         std::chrono::steady_clock::now();
 
+    void armAudioSweep() {
+        if (audioSweepArmed || !busy())
+            return;
+        audioSweepArmed = true;
+        tasks.postDelayed(
+            kAudioSweepInterval,
+            [this] {
+                audioSweepArmed = false;
+                if (auto* a = audioService.find())
+                    a->poll();
+            },
+            &audio
+        );
+    }
+
+    void pollPower(std::chrono::steady_clock::time_point now) {
+        if (now - lastPowerPoll < luau::object::kPowerPollInterval)
+            return;
+        lastPowerPoll = now;
+        if (auto* p = powerService.find())
+            p->poll();
+    }
+
    public:
     // dialogs가 비면 SDL 구현, shortcuts가 비면 Null 구현
     AppServices(
@@ -119,40 +144,32 @@ export class AppServices {
         tasks.cancelOwner(&audio);
     }
 
-    void armAudioSweep() {
-        if (audioSweepArmed || !audioBusy())
-            return;
-        audioSweepArmed = true;
-        tasks.postDelayed(
-            kAudioSweepInterval,
-            [this] {
-                audioSweepArmed = false;
-                if (auto* a = audioService.find())
-                    a->poll();
-            },
-            &audio
-        );
+    void tick(std::chrono::steady_clock::time_point now) {
+        pollPower(now);
+        armAudioSweep();
     }
 
-    bool audioBusy() const {
+    bool busy() const {
         auto* a = audioService.find();
         return a && a->busy();
     }
 
-    void pollPower(std::chrono::steady_clock::time_point now) {
-        if (now - lastPowerPoll < luau::object::kPowerPollInterval)
-            return;
-        lastPowerPoll = now;
-        if (auto* p = powerService.find())
-            p->poll();
+    // 창이 다 닫힌 뒤의 대화상자 표시 방지
+    void cancelDialogs() {
+        if (sdl)
+            tasks.cancelOwner(sdl);
     }
 
-    SdlDialogBackend* sdlDialogs() const { return sdl; }
+    bool windowReleased(Window& window) { return !sdl || sdl->release(window); }
 
-    LuauGamepadImpl& gamepadImpl() { return gamepad; }
-    LuauGlobalShortcutImpl& shortcutImpl() { return shortcut; }
-    auto& gamepadLazy() { return gamepadService; }
-    auto& shortcutLazy() { return shortcutService; }
-    auto& clipboardLazy() { return clipboardService; }
-    auto& powerLazy() { return powerService; }
+    app::EventRouter::ServiceTargets eventTargets() {
+        return {
+            .gamepadImpl = gamepad,
+            .gamepad = gamepadService,
+            .clipboard = clipboardService,
+            .power = powerService,
+            .shortcutImpl = shortcut,
+            .shortcut = shortcutService,
+        };
+    }
 };
