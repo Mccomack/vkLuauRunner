@@ -254,6 +254,23 @@ TEST(Fsio, HiddenSubpathsAreDeniedAndUnlisted) {
     EXPECT_FALSE(fs::exists(d.path / "apps/new"));
 }
 
+#ifdef _WIN32
+TEST(Fsio, TrailingDotOrSpaceDoesNotBypassHidden) {
+    TempDir d;
+    d.write("logs/l.txt", "l");
+    d.write("config.json", "{}");
+    auto hide = [&](std::string_view rel) {
+        fsio::Place p = inside(d, rel);
+        p.hidden = {"config.json", "logs"};
+        return p;
+    };
+    EXPECT_EQ(errorOf(fsio::read(hide("logs./l.txt"))), Error::Denied);
+    EXPECT_EQ(errorOf(fsio::read(hide("logs /l.txt"))), Error::Denied);
+    EXPECT_EQ(errorOf(fsio::read(hide("config.json."))), Error::Denied);
+    EXPECT_EQ(errorOf(fsio::read(hide("config.json "))), Error::Denied);
+}
+#endif
+
 TEST(Fsio, ReadLimitIsAParameter) {
     TempDir d;
     d.write("big", "");

@@ -986,8 +986,10 @@ namespace {
                     return fail(p, ec);
                 continue;
             }
+            // Win32는 끝의 점, 공백을 뗌: 숨긴 이름 우회 방지
             if (p.contained && kWindows &&
-                (fsio::isWindowsReservedName(name) || name.contains(':')))
+                (fsio::isWindowsReservedName(name) || name.contains(':') ||
+                 name.ends_with('.') || name.ends_with(' ')))
                 return fail(p, Error::Denied, "reserved name");
 
             const bool last = pending.empty();
