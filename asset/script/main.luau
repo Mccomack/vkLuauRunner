@@ -1,14 +1,6 @@
 local main = Instance.new("Window", { Title = "thisistitle", Size = Vector2.new(600, 400) })
-main.FpsLimit = -1
-main.Visible = false
-
-task.spawn(function()
-    task.wait(3)
-    main.Visible = true
-    main.CursorVisible = false
-    task.wait(3)
-    main.CursorVisible = true
-end)
+main.FpsLimit = 60
+main.VSync = true
 
 local f = Instance.new("ScreenGui", { Parent = main })
 local ff = Instance.new("Frame", { Parent = f })
@@ -22,6 +14,14 @@ txt.Size = ff.Size
 txt.MouseButton1Click:Connect(function()
     local new = Instance.new("Window", { Title = "helo wld", Size = Vector2.new(50, 50) })
     new.FpsLimit = -1
+    new.VSync = false
+
+    local smth; smth = function()
+        new.VSync = not new.VSync
+        task.delay(3, smth)
+    end
+
+    task.delay(3, smth)
 end)
 
 main.Opacity = 0.5
