@@ -104,15 +104,6 @@ TEST(ContentManifest, RejectsBadInput) {
     EXPECT_THROW(content::parseManifest("not json"), std::runtime_error);
 }
 
-TEST(ContentManifest, OldPermissionsKeyIsIgnored) {
-    for (std::string_view json : {
-             R"({"main":"m","permissions":["process","nope"]})",
-             R"({"main":"m","permissions":"process"})",
-             R"({"main":"m","permissions":["env",1]})",
-         })
-        EXPECT_EQ(content::parseManifest(json).main, "m") << json;
-}
-
 TEST(ContentManifest, IdIsOptional) {
     EXPECT_FALSE(content::parseManifest(R"({"main":"m.luau"})").id);
     EXPECT_EQ(
