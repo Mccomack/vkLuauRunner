@@ -1856,11 +1856,15 @@ namespace {
         std::promise<Result> promise;
         auto future = promise.get_future();
         loop.post([&promise, fn = std::move(fn)]() mutable {
-            if constexpr (std::is_void_v<Result>) {
-                fn();
-                promise.set_value();
-            } else {
-                promise.set_value(fn());
+            try {
+                if constexpr (std::is_void_v<Result>) {
+                    fn();
+                    promise.set_value();
+                } else {
+                    promise.set_value(fn());
+                }
+            } catch (...) {
+                promise.set_exception(std::current_exception());
             }
         });
         return future.get();
@@ -1874,6 +1878,22 @@ struct net::Session::Impl {
     template <class T>
     std::shared_ptr<T> make(Id id) {
         return std::make_shared<T>(id, owner, *loop);
+    }
+
+    // open 중 예외면 Failed 없이 id가 끝나지 않음
+    template <class T, class Fn>
+    void open(std::shared_ptr<T> object, Fn fn) {
+        loop->post([l = loop.get(),
+                    object = std::move(object),
+                    fn = std::move(fn)]() mutable {
+            l->objects.emplace(object->id, object);
+            try {
+                fn(*object);
+            } catch (const std::exception& e) {
+                object->close(1006, {});
+                object->owner->emit(object->id, event::Failed{e.what()});
+            }
+        });
     }
 
     template <class Fn>
@@ -1937,12 +1957,12 @@ net::Session::~Session() {
 
 net::Id net::Session::fetch(FetchSpec spec) {
     Id id = nextId++;
-    impl->loop->post([l = impl->loop.get(),
-                      op = impl->make<FetchOperation>(id),
-                      spec = std::move(spec)]() mutable {
-        l->objects.emplace(op->id, op);
-        op->open(std::move(spec));
-    });
+    impl->open(
+        impl->make<FetchOperation>(id),
+        [spec = std::move(spec)](FetchOperation& op) mutable {
+            op.open(std::move(spec));
+        }
+    );
     return id;
 }
 
@@ -1950,14 +1970,12 @@ net::Id net::Session::webSocket(std::string url, Headers headers, Millis timeout
     Id id = nextId++;
     auto ws = impl->make<WebSocket>(id);
     ws->attachBuffer(impl->owner->open(id));
-    impl->loop->post([l = impl->loop.get(),
-                      ws = std::move(ws),
-                      url = std::move(url),
-                      headers = std::move(headers),
-                      timeout]() mutable {
-        l->objects.emplace(ws->id, ws);
-        ws->open(url, std::move(headers), timeout);
-    });
+    impl->open(
+        std::move(ws),
+        [url = std::move(url), headers = std::move(headers), timeout](
+            WebSocket& ws
+        ) mutable { ws.open(url, std::move(headers), timeout); }
+    );
     return id;
 }
 
@@ -1966,15 +1984,12 @@ net::Session::connect(std::string host, int port, bool tls, Millis timeout) {
     Id id = nextId++;
     auto c = impl->make<TcpConnection>(id);
     c->attachBuffer(impl->owner->open(id));
-    impl->loop->post([l = impl->loop.get(),
-                      c = std::move(c),
-                      host = std::move(host),
-                      port,
-                      tls,
-                      timeout] {
-        l->objects.emplace(c->id, c);
-        c->open(host, port, tls, timeout);
-    });
+    impl->open(
+        std::move(c),
+        [host = std::move(host), port, tls, timeout](TcpConnection& c) {
+            c.open(host, port, tls, timeout);
+        }
+    );
     return id;
 }
 
