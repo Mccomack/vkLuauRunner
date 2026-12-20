@@ -240,7 +240,8 @@ vk::raii::SurfaceKHR Window::createSurface(
 ) const {
     vk::SurfaceKHR::CType surface{};
 
-    SDL_Vulkan_CreateSurface(window, *instance, nullptr, &surface);
+    if (!SDL_Vulkan_CreateSurface(window, *instance, nullptr, &surface))
+        throw std::runtime_error(SDL_GetError());
 
     return vk::raii::SurfaceKHR(instance, surface);
 }
@@ -264,8 +265,10 @@ void VideoSystem::quitVideo() {
 }
 
 std::span<const char*> Window::getRequiredInstanceExtensions() {
-    uint32_t count;
+    uint32_t count = 0;
     const char* const* extensions = SDL_Vulkan_GetInstanceExtensions(&count);
+    if (!extensions)
+        throw std::runtime_error(SDL_GetError());
 
     return std::span{const_cast<const char**>(extensions), count};
 }
