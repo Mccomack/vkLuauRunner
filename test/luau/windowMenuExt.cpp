@@ -291,15 +291,6 @@ TEST(WindowContextMenu, UnsupportedBackendIsAScriptError) {
     );
 }
 
-TEST(WindowContextMenu, NeedsCapability) {
-    Fixture low(luau::Capability::eNone);
-    EXPECT_THAT(
-        low.error("Window:ShowContextMenu({ { Id = 'a', Title = 'A' } }, Vector2.new())"),
-        testing::HasSubstr("Cannot access")
-    );
-    EXPECT_FALSE(low.fake.contextShown);
-}
-
 TEST(WindowContextMenu, ClickAndCloseEventsReachScripts) {
     Fixture f;
     f.run(R"(

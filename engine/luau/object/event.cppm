@@ -383,9 +383,6 @@ namespace {
     }
 
     std::shared_ptr<luau::Event::Impl> lockEvent(lua_State* L, EventHandle& h) {
-        if (!luau::canAccess(L, h.connectCap))
-            luau::accessDenied(L, h.connectCap, "connect to", h.name);
-
         auto impl = h.impl.lock();
         if (!impl || impl->closed)
             luaL_error(L, "event '%s' is no longer valid", h.name.c_str());

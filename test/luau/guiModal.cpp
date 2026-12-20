@@ -170,34 +170,6 @@ TEST(GuiModal, CheckedValues) {
     EXPECT_EQ(f.error("gui.DisplayOrder = -5"), "");
 }
 
-TEST(GuiModal, WithoutCapabilitiesReadsButCannotWrite) {
-    Fixture f;
-    f.run("gui = Instance.new('ScreenGui') frame = Instance.new('Frame')");
-
-    luau::Environment low(*f.main, luau::Capability::eNone);
-    luau::sandbox(low);
-    for (const char* name : {"gui", "frame"}) {
-        lua_getglobal(**f.holder, name);
-        lua_xmove(**f.holder, *low, 1);
-        lua_setglobal(*low, name);
-    }
-    auto run = [&](const std::string& src) -> std::string {
-        try {
-            return Fixture::runIn(*low, src);
-        } catch (const std::exception& e) {
-            return e.what();
-        }
-    };
-    EXPECT_THAT(run("frame.Active = true"),
-                HasSubstr("Cannot write property 'Active'"));
-    EXPECT_THAT(run("gui.DisplayOrder = 1"),
-                HasSubstr("Cannot write property 'DisplayOrder'"));
-    EXPECT_THAT(run("gui.IgnoreGuiInset = false"),
-                HasSubstr("Cannot write property 'IgnoreGuiInset'"));
-    EXPECT_THAT(run("print(frame.Active, gui.DisplayOrder, gui.IgnoreGuiInset)"),
-                HasSubstr("false\t0\ttrue"));
-}
-
 TEST(GuiModal, CloneKeepsModalProperties) {
     Fixture f;
     std::string out = f.run(R"(

@@ -60,16 +60,6 @@ namespace {
         return *h;
     }
 
-    void requireCapability(
-        lua_State* L,
-        luau::Capability required,
-        const char* what,
-        const char* key
-    ) {
-        if (!luau::canAccess(L, required))
-            luau::accessDenied(L, required, what, key);
-    }
-
     template <typename T>
     void pushValue(lua_State* L, const T& v) {
         if constexpr (std::is_same_v<T, std::string>)
@@ -172,7 +162,6 @@ namespace {
         std::string_view key(k, len);
 
         bool isProp = withProperty(*h.info, key, [&](const auto& p) {
-            requireCapability(L, p.readCap, "read property", k);
             if (!p.value)
                 luaL_error(L, "property '%s' is not bound", k);
 
@@ -208,7 +197,6 @@ namespace {
         bool isProp = withProperty(*h.info, key, [&](const auto& p) {
             if (p.readOnly)
                 luaL_error(L, "property '%s' is read-only", k);
-            requireCapability(L, p.writeCap, "write property", k);
             if (!p.value)
                 luaL_error(L, "property '%s' is not bound", k);
 

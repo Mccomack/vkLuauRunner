@@ -117,12 +117,6 @@ TEST(AppAboutMenu, BadTitlesAreScriptErrors) {
     EXPECT_TRUE(f.fake.aboutCalls.empty());
 }
 
-TEST(AppAboutMenu, NeedsCapability) {
-    Fixture<AboutBackend> low(luau::Capability::eNone);
-    EXPECT_THAT(low.error("engine:SetAboutMenuItem('About')"), testing::HasSubstr("Cannot access"));
-    EXPECT_TRUE(low.fake.aboutCalls.empty());
-}
-
 TEST(AppAboutMenu, ClickEventReachesScripts) {
     Fixture<AboutBackend> f;
     f.run("engine.AboutMenuClicked:Connect(function() print('about clicked') end)");

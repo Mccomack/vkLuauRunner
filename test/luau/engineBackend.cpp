@@ -129,15 +129,6 @@ TEST(EngineBackend, ClipboardReadsAndWrites) {
     EXPECT_EQ(f.fake.clip, "copied");
 }
 
-TEST(EngineBackend, QuitAndClipboardNeedCapability) {
-    Fixture low(luau::Capability::eNone);
-    EXPECT_THAT(low.error("engine:Quit()"), testing::HasSubstr("Cannot access"));
-    EXPECT_THAT(low.error("print(engine.Clipboard)"), testing::HasSubstr("Cannot read property"));
-    EXPECT_THAT(low.error("engine.Clipboard = 'x'"), testing::HasSubstr("Cannot write property"));
-    EXPECT_EQ(low.fake.quits, 0);
-    EXPECT_EQ(low.fake.clip, "initial");
-}
-
 TEST(EngineBackend, GetDisplaysBuildsTables) {
     Fixture f;
     DisplayInfo d;

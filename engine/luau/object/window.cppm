@@ -489,8 +489,8 @@ WindowObject::WindowObject(LuauWindow& window)
         return req;
     });
 
-    constexpr Capability kWindow = Capability::eWindow;
-    constexpr Capability kInput = Capability::eInput;
+    constexpr Capability kWindow = Capability::eNone;
+    constexpr Capability kInput = Capability::eNone;
 
     regInfo.name = "Window";
     regInfo.instance = this;

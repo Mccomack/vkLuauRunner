@@ -338,20 +338,6 @@ TEST(Event, CancelledWaitIsSkipped) {
     EXPECT_EQ(f.fired->handlerCount(), 0u);
 }
 
-TEST(Event, ConnectPermissionIsEnforced) {
-    Fixture low(luau::kDefaultCapabilities);
-    EXPECT_THAT(
-        low.error("Thing.Guarded:Connect(function() end)"),
-        testing::HasSubstr("Cannot connect to 'Guarded'. permission: \"env\"")
-    );
-    EXPECT_THAT(low.error("Thing.Guarded:Once(function() end)"), testing::HasSubstr("Cannot connect"));
-    EXPECT_THAT(low.error("Thing.Guarded:Wait()"), testing::HasSubstr("Cannot connect"));
-
-    Fixture granted(luau::kDefaultCapabilities | luau::Capability::eEnv);
-    EXPECT_NO_THROW(granted.run("Thing.Guarded:Connect(function() end)"));
-    EXPECT_EQ(granted.guarded.handlerCount(), 1u);
-}
-
 TEST(Event, FireFromAnotherThread) {
     Fixture f;
 

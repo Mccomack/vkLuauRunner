@@ -183,9 +183,6 @@ namespace {
         Inst& i = checkInst(L, 1);
         std::string_view key = checkKey(L);
 
-        constexpr luau::Capability kWrite = luau::Capability::eInstance;
-        if (!luau::canAccess(L, kWrite))
-            luau::accessDenied(L, kWrite, "write property", key);
         bool window = i.cls == Class::Window;
         checkLive(L, 1);
 
@@ -240,19 +237,10 @@ namespace {
         return 1;
     }
 
-    // 창 클래스는 Instance 능력 위에 창 능력도 필요
-    void requireWindowCapability(lua_State* L) {
-        constexpr luau::Capability kWindow = luau::Capability::eWindow;
-        if (!luau::canAccess(L, kWindow))
-            luau::accessDenied(L, kWindow);
-    }
-
     int lDestroy(lua_State* L) {
         Inst& i = checkInst(L, 1);
-        if (i.cls == Class::Window) {
-            requireWindowCapability(L);
+        if (i.cls == Class::Window)
             destroyWindow(i);
-        }
         else
             destroyInst(checkLive(L, 1));
         return 0;
@@ -260,10 +248,8 @@ namespace {
 
     int lClone(lua_State* L) {
         Inst& src = checkLive(L, 1);
-        if (src.cls == Class::Window) {
-            requireWindowCapability(L);
+        if (src.cls == Class::Window)
             return cloneWindow(L, src);
-        }
         Inst& copy = cloneInto(src, nullptr);
         pushInst(L, copy);
         return 1;
@@ -314,8 +300,8 @@ namespace {
     }
 
     constexpr luau::funcRegInfo kMethods[] = {
-        {"Destroy", luau::Capability::eInstance, lDestroy},
-        {"Clone", luau::Capability::eInstance, lClone},
+        {"Destroy", luau::Capability::eNone, lDestroy},
+        {"Clone", luau::Capability::eNone, lClone},
         {"GetChildren", luau::Capability::eNone, lGetChildren},
         {"FindFirstChild", luau::Capability::eNone, lFindFirstChild},
         {"IsA", luau::Capability::eNone, lIsA},
@@ -398,7 +384,6 @@ namespace {
 
         Inst* i = nullptr;
         if (*cls == Class::Window) {
-            requireWindowCapability(L);
             i = &createWindow(L, hasProperties ? 2 : 0);
         } else {
             i = &newInst(bindingFor(L).store, *cls);
@@ -427,7 +412,7 @@ void luau::object::registerInstanceLibrary(lua_State* L) {
     luau::setObjectResolver(resolveWindow);
 
     static constexpr funcRegInfo kLib[] = {
-        {"new", Capability::eInstance, lNew},
+        {"new", Capability::eNone, lNew},
     };
     luau::registerLibrary(L, libRegInfo{"Instance", kLib});
 }

@@ -328,26 +328,6 @@ TEST(Object, FloatPropertySaturatesOutOfRange) {
     );
 }
 
-TEST(Object, ReadAndWritePermissionsAreEnforced) {
-    Fixture f(luau::kDefaultCapabilities);
-
-    EXPECT_THAT(
-        f.error("print(Thing.secretRead)"),
-        testing::AllOf(
-            testing::HasSubstr("Cannot read"),
-            testing::HasSubstr("permission: \"env\"")
-        )
-    );
-    EXPECT_THAT(
-        f.error("Thing.guardedWrite = 1"),
-        testing::AllOf(
-            testing::HasSubstr("Cannot write"),
-            testing::HasSubstr("permission: \"env\"")
-        )
-    );
-    EXPECT_EQ(static_cast<int>(f.thing.guardedWrite), 9);
-}
-
 TEST(Object, GrantedPermissionCanAccess) {
     Fixture f(luau::kDefaultCapabilities | luau::Capability::eEnv);
 
@@ -492,16 +472,11 @@ TEST(Object, ReregisteringSameNameWithNewInfoDoesNotMixInfos) {
     EXPECT_EQ(moved.handlerCount(), 1u);
 }
 
-TEST(Object, WorksInsideCoroutinesAndKeepsPermissions) {
+TEST(Object, WorksInsideCoroutines) {
     Fixture f(luau::kDefaultCapabilities);
 
     std::string out = f.run(
         "task.spawn(function() Thing.count = 8 print('v=' .. Thing.count) end)"
     );
     EXPECT_THAT(out, testing::HasSubstr("v=8"));
-
-    EXPECT_THAT(
-        f.run("task.spawn(function() print(pcall(function() return Thing.secretRead end)) end)"),
-        testing::HasSubstr("false")
-    );
 }

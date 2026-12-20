@@ -89,28 +89,6 @@ namespace {
         void layout() { resolver::layout(tree(), {800.0f, 600.0f}, nullptr); }
     };
 
-    struct LowEnv {
-        luau::Environment env;
-
-        LowEnv(Fixture& f, std::initializer_list<const char*> globals)
-            : env(*f.main, luau::Capability::eNone) {
-            luau::sandbox(env);
-            for (const char* name : globals) {
-                lua_getglobal(**f.holder, name);
-                lua_xmove(**f.holder, *env, 1);
-                lua_setglobal(*env, name);
-            }
-        }
-
-        std::string run(const std::string& src) {
-            try {
-                return Fixture::runIn(*env, src);
-            } catch (const std::exception& e) {
-                return e.what();
-            }
-        }
-    };
-
     std::size_t occurrences(const std::string& s, const std::string& sub) {
         std::size_t n = 0;
         for (std::size_t at = s.find(sub); at != std::string::npos;
@@ -452,19 +430,6 @@ TEST(Instance, CloneCopiesSubtree) {
     EXPECT_EQ(f.tree().node(f.tree().children(copy)[0]).text, "Go");
 }
 
-TEST(Instance, WithoutCapabilitiesReadsButCannotWriteOrCreate) {
-    Fixture f;
-    f.run(kSample);
-
-    LowEnv low(f, {"panel"});
-    EXPECT_THAT(low.run("Instance.new('Frame')"), HasSubstr("Cannot access"));
-    EXPECT_THAT(low.run("panel.Name = 'x'"), HasSubstr("Cannot write property 'Name'"));
-    EXPECT_THAT(low.run("panel:Destroy()"), HasSubstr("Cannot access"));
-    EXPECT_THAT(low.run("panel.Changed:Connect(function() end)"), testing::Not(HasSubstr("Cannot")));
-    EXPECT_THAT(low.run("print(panel.Name, #panel:GetChildren(), tostring(panel.Size))"),
-                HasSubstr("Panel\t1\t{0, 240}, {0, 120}"));
-}
-
 TEST(Instance, UnreferencedDetachedInstancesAreCollected) {
     Fixture f;
     f.run(R"(
@@ -764,18 +729,6 @@ TEST(UiModifiers, ValidationErrors) {
     EXPECT_THAT(f.error("Instance.new('UIStroke').Parent = Window"), HasSubstr("only a ScreenGui"));
 }
 
-TEST(UiModifiers, WithoutCapabilitiesCannotWriteModifierOrNewProperties) {
-    Fixture f;
-    f.run(kSample);
-    f.run("stroke = Instance.new('UIStroke', { Parent = panel })");
-
-    LowEnv low(f, {"panel", "stroke"});
-    EXPECT_THAT(low.run("stroke.Thickness = 4"), HasSubstr("Cannot write property 'Thickness'"));
-    EXPECT_THAT(low.run("panel.ClipsDescendants = true"), HasSubstr("Cannot write property"));
-    EXPECT_THAT(low.run("Instance.new('UIListLayout')"), HasSubstr("Cannot access"));
-    EXPECT_THAT(low.run("print(stroke.Thickness, panel.LayoutOrder)"), HasSubstr("1\t0"));
-}
-
 TEST(UiModifiers, DestroyedModifierIsLocked) {
     Fixture f;
     f.run(kSample);
@@ -905,7 +858,7 @@ TEST(GuiButtonState, PropertiesDefaultsChangedAndClone) {
     EXPECT_FALSE(b.interactable);
 }
 
-TEST(GuiButtonState, MembersAndSecurity) {
+TEST(GuiButtonState, Members) {
     Fixture f;
     f.run(kSample);
     EXPECT_THAT(f.error("print(panel.AutoButtonColor)"), HasSubstr("not a valid member of Frame"));
@@ -914,11 +867,6 @@ TEST(GuiButtonState, MembersAndSecurity) {
     EXPECT_THAT(f.error("print(Instance.new('UICorner').Interactable)"), HasSubstr("not a valid member of UICorner"));
     EXPECT_THAT(f.error("button.Interactable = 1"), HasSubstr("boolean"));
     EXPECT_THAT(f.error("button.AutoButtonColor = 'yes'"), HasSubstr("boolean"));
-
-    LowEnv low(f, {"button"});
-    EXPECT_THAT(low.run("button.Interactable = false"), HasSubstr("Cannot write property 'Interactable'"));
-    EXPECT_THAT(low.run("button.AutoButtonColor = false"), HasSubstr("Cannot write property 'AutoButtonColor'"));
-    EXPECT_THAT(low.run("print(button.Interactable, button.AutoButtonColor)"), HasSubstr("true\ttrue"));
 }
 
 namespace {

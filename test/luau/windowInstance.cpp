@@ -359,33 +359,6 @@ TEST(WindowInstance, ClosingTheStateLeavesWindowsOpen) {
     EXPECT_FALSE(f.at(0).object.guiClosed());
 }
 
-TEST(WindowInstance, NewNeedsWindowCapabilityBesidesInstance) {
-    Fixture f(luau::kDefaultCapabilities & ~luau::Capability::eWindow);
-
-    EXPECT_THAT(
-        f.error("Instance.new('Window')"),
-        HasSubstr("permission: \"window\"")
-    );
-    EXPECT_TRUE(f.spawned.empty());
-    EXPECT_EQ(f.error("Instance.new('Frame')"), "");
-}
-
-TEST(WindowInstance, DestroyAndCloneNeedWindowCapabilityBesidesInstance) {
-    Fixture f;
-    f.run("win = Instance.new('Window') gui = Instance.new('ScreenGui')");
-
-    f.holder->envData->capabilities =
-        luau::kDefaultCapabilities & ~luau::Capability::eWindow;
-    EXPECT_THAT(f.error("win:Destroy()"), HasSubstr("permission: \"window\""));
-    EXPECT_THAT(f.error("win:Clone()"), HasSubstr("permission: \"window\""));
-    EXPECT_EQ(f.spawned.size(), 1u);
-    EXPECT_EQ(f.at(0).closes, 0);
-    EXPECT_EQ(f.error("gui:Destroy()"), "");
-
-    f.holder->envData->capabilities = luau::kDefaultCapabilities;
-    EXPECT_EQ(f.error("win:Destroy()"), "");
-}
-
 TEST(WindowInstance, CloneCopiesPropertiesAndDescendants) {
     Fixture f;
     std::string out = f.run(R"(
@@ -474,12 +447,6 @@ TEST(WindowInstance, FailedCloneLeavesNoWindow) {
     EXPECT_EQ(f.at(1).closes, 1);
     EXPECT_EQ(f.at(0).closes, 0);
     EXPECT_EQ(f.pump(), "");
-}
-
-TEST(WindowInstance, WithoutInstanceCapabilityCannotCreate) {
-    Fixture f(luau::Capability::eNone);
-    EXPECT_THAT(f.error("Instance.new('Window')"), HasSubstr("permission: \"instance\""));
-    EXPECT_TRUE(f.spawned.empty());
 }
 
 TEST(InstanceClone, DoesNotCopyConnections) {
