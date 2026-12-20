@@ -731,10 +731,6 @@ namespace {
 
         lua_State* main = lua_mainthread(L);
         std::shared_ptr<Group> group = groupOf(main);
-        if (group->live.fetch_add(1) >= worker::kMaxWorkers) {
-            group->live--;
-            throw std::runtime_error("Worker.new: too many workers");
-        }
 
         std::filesystem::path file(location->path);
         auto s = std::make_shared<Shared>();
@@ -753,11 +749,15 @@ namespace {
 
         auto handle = std::make_shared<Handle>(s, luau::schedulerOf(L));
         s->handle = handle;
-        {
-            std::scoped_lock lock(workersMutex);
-            workers()[main].handles.push_back(handle);
+        if (group->live.fetch_add(1) >= worker::kMaxWorkers) {
+            group->live--;
+            throw std::runtime_error("Worker.new: too many workers");
         }
         try {
+            {
+                std::scoped_lock lock(workersMutex);
+                workers()[main].handles.push_back(handle);
+            }
             handle->thread = std::thread(runWorker, s);
         } catch (...) {
             group->live--;
