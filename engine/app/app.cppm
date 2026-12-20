@@ -83,6 +83,7 @@ class app::app {
     bool quit = false;
     static void beforeRender(app& obj);
     static void afterRender(app& obj);
+    static inline std::atomic<app*> current{nullptr};
 
     VideoSystem video;
     // services보다 나중에 해제
@@ -289,9 +290,15 @@ class app::app {
         constexpr auto kPumpInterval = std::chrono::milliseconds(4);
         if (trackingTimer)
             trackingTimer->start(kPumpInterval, [this] { pumpFrame(); });
+
+        app* none = nullptr;
+        current.compare_exchange_strong(none, this);
     };
 
     ~app() {
+        app* self = this;
+        current.compare_exchange_strong(self, nullptr);
+
         trackingTimer.reset();
 
         services.closeAudio();
@@ -307,6 +314,15 @@ class app::app {
 
     app(const app&) = delete;
     app& operator=(const app&) = delete;
+
+    // 가장 먼저 만들어진 살아 있는 app. 소유는 호출한 쪽: 생성 전과 소멸 후는
+    // std::logic_error. 서비스는 이것 대신 생성자 인자로 받을 것
+    static app& getInstance() {
+        app* a = current.load();
+        if (a == nullptr)
+            throw std::logic_error("app::app does not exist");
+        return *a;
+    }
 
     void run();
 };
