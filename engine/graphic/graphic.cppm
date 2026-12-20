@@ -1090,7 +1090,9 @@ void graphic::app::initFrameResources(Target& target, bool withText) {
                 images->layout()
             );
         } catch (const std::exception& e) {
-            Logger::Debug(std::format("text rendering disabled: {}", e.what()));
+            Logger::Logf(
+                Logger::Level::Error, "text rendering disabled: {}", e.what()
+            );
         }
     }
 
