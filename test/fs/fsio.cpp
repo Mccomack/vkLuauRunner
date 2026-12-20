@@ -298,7 +298,15 @@ TEST(Fsio, CreatedFoldersAreDepthBounded) {
     EXPECT_TRUE(fsio::remove(inside(d, "a"), true));
 }
 
+namespace {
+    // closed는 프로세스 전역: 실패해도 다음 테스트가 거부당하지 않게 복구
+    struct ReopenOnExit {
+        ~ReopenOnExit() { fsio::reopen(); }
+    };
+}
+
 TEST(Fsio, ShutdownStopsWaitingAndRejectsLaterJobs) {
+    ReopenOnExit reopenAtEnd;
     std::atomic<bool> release = false;
     ASSERT_TRUE(fsio::submit(fsio::Queue::Raw, [&] {
         while (!release)
@@ -317,7 +325,6 @@ TEST(Fsio, ShutdownStopsWaitingAndRejectsLaterJobs) {
     fsio::drain();
     EXPECT_TRUE(ran);
     EXPECT_EQ(fsio::shutdown(std::chrono::seconds(5)), 0u);
-    fsio::reopen();
 }
 
 #ifndef _WIN32

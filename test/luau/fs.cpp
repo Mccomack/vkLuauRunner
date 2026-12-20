@@ -762,7 +762,15 @@ TEST(Fs, QueuedBytesAndSinglePayloadAreCapped) {
     EXPECT_FALSE(fs::exists(f.dataRoot / "huge"));
 }
 
+namespace {
+    // closed는 프로세스 전역: 실패해도 다음 테스트가 거부당하지 않게 복구
+    struct ReopenOnExit {
+        ~ReopenOnExit() { fsio::reopen(); }
+    };
+}
+
 TEST(Fs, QuitStopsWorkerFloodWithinTheDeadline) {
+    ReopenOnExit reopenAtEnd;
     Fixture f;
     f.app.write(
         "flood.luau",
@@ -786,7 +794,6 @@ TEST(Fs, QuitStopsWorkerFloodWithinTheDeadline) {
         f.run(spawned(R"(print(Fs.Data:WriteAsync("late", "x")))")),
         "false Enum.FsError.Io file system is shutting down\n"
     );
-    fsio::reopen();
 }
 
 TEST(Fs, MakeDirTooDeepIsTooLarge) {
