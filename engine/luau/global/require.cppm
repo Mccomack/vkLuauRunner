@@ -256,84 +256,97 @@ namespace {
 
         lua_State* th = nullptr;
 
-        auto fail = [&](std::string message) {
+        auto unmark = [&] {
             lua_pushlstring(L, key.data(), key.size());
             lua_pushnil(L);
             lua_rawset(L, mods);
+            if (!th)
+                return;
             luau::setContext(th, {});
             lua_resetthread(th);
+        };
+        auto fail = [&](std::string message) {
+            unmark();
             err = std::move(message);
             return false;
         };
 
-        // 읽기는 State 전역, 쓰기는 자기 전역 테이블
-        th = lua_newthread(L);
-        inheritStateGlobals(th);
+        // 예외로 빠져도 표식을 지움: 남으면 이후 require가 순환으로 실패
+        try {
+            // 읽기는 State 전역, 쓰기는 자기 전역 테이블
+            th = lua_newthread(L);
+            inheritStateGlobals(th);
 
-        const std::string dir =
-            std::filesystem::path(*found).parent_path().generic_string();
-        {
-            luau::environmentContext init{
-                .capabilities = capabilities,
-                .vfs = std::make_shared<VFS>(vfs),
-            };
-            init.vfs->moveTo(dir);
-            luau::setContext(th, luau::newFrozenContext(init));
+            const std::string dir =
+                std::filesystem::path(*found).parent_path().generic_string();
+            {
+                luau::environmentContext init{
+                    .capabilities = capabilities,
+                    .vfs = std::make_shared<VFS>(vfs),
+                };
+                init.vfs->moveTo(dir);
+                luau::setContext(th, luau::newFrozenContext(init));
+            }
+
+            const std::string chunkName = "@" + found->substr(1);
+            pushRegistryTable(L, kDirsKey);
+            const std::string dirKey =
+                std::format("{}|{}", vfs.backendId(), chunkName);
+            lua_pushlstring(L, dirKey.data(), dirKey.size());
+            lua_pushlstring(L, dir.data(), dir.size());
+            lua_rawset(L, -3);
+            lua_pop(L, 1);
+
+            auto source = vfs.readFile(*found);
+            if (!source)
+                return fail("cannot read module '" + name + "'");
+
+            std::string loadErr;
+            if (!luau::run::loadLuau(th, *source, chunkName, loadErr))
+                return fail("cannot load module '" + name + "': " + loadErr);
+
+            luau::ResumeSpan span(th, 0);
+            int status = lua_resume(th, L, 0);
+
+            if (status == LUA_YIELD)
+                return fail(
+                    "module '" + name +
+                    "' yielded; yielding while loading a module is not "
+                    "supported"
+                );
+
+            if (status != LUA_OK) {
+                const char* msg = lua_tostring(th, -1);
+                return fail(
+                    "error loading module '" + name +
+                    "': " + (msg ? msg : "unknown error")
+                );
+            }
+
+            int nresults = lua_gettop(th);
+            if (nresults != 1)
+                return fail(
+                    "module '" + name +
+                    "' must return exactly one value (returned " +
+                    std::to_string(nresults) + ")"
+                );
+            if (lua_isnil(th, 1))
+                return fail("module '" + name + "' returned nil");
+
+            lua_xmove(th, L, 1);
+
+            lua_pushlstring(L, key.data(), key.size());
+            if (resumeWasStopped(L))
+                lua_pushnil(L);
+            else
+                lua_pushvalue(L, -2);
+            lua_rawset(L, mods);
+
+            return true;
+        } catch (...) {
+            unmark();
+            throw;
         }
-
-        const std::string chunkName = "@" + found->substr(1);
-        pushRegistryTable(L, kDirsKey);
-        const std::string dirKey =
-            std::format("{}|{}", vfs.backendId(), chunkName);
-        lua_pushlstring(L, dirKey.data(), dirKey.size());
-        lua_pushlstring(L, dir.data(), dir.size());
-        lua_rawset(L, -3);
-        lua_pop(L, 1);
-
-        auto source = vfs.readFile(*found);
-        if (!source)
-            return fail("cannot read module '" + name + "'");
-
-        std::string loadErr;
-        if (!luau::run::loadLuau(th, *source, chunkName, loadErr))
-            return fail("cannot load module '" + name + "': " + loadErr);
-
-        luau::ResumeSpan span(th, 0);
-        int status = lua_resume(th, L, 0);
-
-        if (status == LUA_YIELD)
-            return fail(
-                "module '" + name +
-                "' yielded; yielding while loading a module is not supported"
-            );
-
-        if (status != LUA_OK) {
-            const char* msg = lua_tostring(th, -1);
-            return fail(
-                "error loading module '" + name +
-                "': " + (msg ? msg : "unknown error")
-            );
-        }
-
-        int nresults = lua_gettop(th);
-        if (nresults != 1)
-            return fail(
-                "module '" + name + "' must return exactly one value (returned " +
-                std::to_string(nresults) + ")"
-            );
-        if (lua_isnil(th, 1))
-            return fail("module '" + name + "' returned nil");
-
-        lua_xmove(th, L, 1);
-
-        lua_pushlstring(L, key.data(), key.size());
-        if (resumeWasStopped(L))
-            lua_pushnil(L);
-        else
-            lua_pushvalue(L, -2);
-        lua_rawset(L, mods);
-
-        return true;
     }
 }
 

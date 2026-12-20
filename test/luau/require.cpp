@@ -182,6 +182,41 @@ TEST(Require, FailedModuleIsNotCachedAndRetries) {
     EXPECT_EQ(count(out, "badmodule"), 2u);
 }
 
+TEST(Require, ThrowingReadDoesNotLeaveModuleLoading) {
+    struct FlakyBackend final : VFSBackend {
+        mutable bool failed = false;
+        bool contains(const std::string&) const override { return true; }
+        bool exists(const std::string& v) const override {
+            return v == "/" || isFile(v);
+        }
+        bool isFile(const std::string& v) const override {
+            return v == "/m.luau";
+        }
+        bool isDirectory(const std::string& v) const override {
+            return v == "/";
+        }
+        std::optional<std::string> readFile(const std::string& v
+        ) const override {
+            if (!isFile(v))
+                return std::nullopt;
+            if (!std::exchange(failed, true))
+                throw std::runtime_error("flaky read");
+            return "return 'loaded'";
+        }
+    };
+    Fixture f;
+    f.vfs = std::make_shared<VFS>(std::make_shared<FlakyBackend>());
+
+    std::string out = f.run(
+        "print('first=' .. tostring(select(2, pcall(require, 'm')))) "
+        "print('second=' .. tostring(select(2, pcall(require, 'm'))))"
+    );
+
+    EXPECT_THAT(out, testing::HasSubstr("first="));
+    EXPECT_THAT(out, testing::HasSubstr("flaky read"));
+    EXPECT_THAT(out, testing::HasSubstr("second=loaded"));
+}
+
 TEST(Require, DirectoryInit) {
     Fixture f;
 
