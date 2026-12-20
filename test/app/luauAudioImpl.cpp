@@ -242,6 +242,20 @@ TEST_F(LuauAudioImplTest, PausedVoiceStaysUntilResumed) {
     EXPECT_EQ(waitEnded(impl, 1), std::vector<int>{*voice});
 }
 
+TEST_F(LuauAudioImplTest, PausingAnEndedVoiceBeforeCollectStillReportsIt) {
+    LuauAudioImpl impl;
+    auto sound = impl.load(wav(1, 8000, 160), kLimit);
+    ASSERT_TRUE(sound);
+    auto voice = impl.play(*sound, {});
+    ASSERT_TRUE(voice);
+
+    std::this_thread::sleep_for(200ms);
+    EXPECT_FALSE(impl.pause(*voice));
+    EXPECT_EQ(impl.finiteVoices(), 1u);
+    EXPECT_EQ(impl.collectEnded(), std::vector<int>{*voice});
+    EXPECT_TRUE(impl.collectEnded().empty());
+}
+
 TEST_F(LuauAudioImplTest, UnloadStopsVoicesUsingTheSound) {
     LuauAudioImpl impl;
     auto sound = impl.load(wav(1, 8000, 80000), kLimit);

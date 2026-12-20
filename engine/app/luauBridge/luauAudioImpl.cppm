@@ -287,6 +287,11 @@ export class LuauAudioImpl : public luau::object::AudioBackend {
         auto it = voices.find(id);
         if (it == voices.end())
             return false;
+        // 멈춘 소스의 alSourcePause는 무시됨: paused를 세우면 정리에서 빠짐
+        ALint state = AL_STOPPED;
+        alGetSourcei(it->second.source, AL_SOURCE_STATE, &state);
+        if (state == AL_STOPPED)
+            return false;
         alSourcePause(it->second.source);
         it->second.paused = true;
         return true;
