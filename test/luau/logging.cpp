@@ -83,18 +83,3 @@ TEST(Logging, ScriptsWithoutCapabilitiesKeepTheirLevels) {
     EXPECT_THAT(out, testing::HasSubstr("uw"));
     EXPECT_THAT(out, testing::HasSubstr("ue"));
 }
-
-TEST(Permission, CoroutinesSeeTheSamePermissions) {
-    const std::pair<luau::Capability, std::string> cases[] = {
-        {luau::kDefaultCapabilities, "co=true"},
-        {luau::Capability::eNone, "co=false"},
-    };
-    for (const auto& [caps, expected] : cases) {
-        EXPECT_THAT(
-            run("print('co=' .. tostring(coroutine.wrap(function() "
-                "return hasPermission('worker') end)()))",
-                caps),
-            testing::HasSubstr(expected)
-        );
-    }
-}

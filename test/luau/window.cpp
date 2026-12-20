@@ -633,16 +633,15 @@ TEST(Window, HandlerNotReturningFalseAllows) {
     }
 }
 
-TEST(Window, HandlerReceivesNoArgumentsAndKeepsCapabilities) {
-    Fixture f(luau::kDefaultCapabilities);
+TEST(Window, HandlerReceivesNoArguments) {
+    Fixture f;
 
     f.run(
         "Window:BindOnClose(function(...) print('n=' .. select('#', ...)) "
-        "print('window=' .. tostring(hasPermission('window'))) return false end)"
+        "return false end)"
     );
     std::string out = f.request() + Fixture::pump();
     EXPECT_THAT(out, testing::HasSubstr("n=0"));
-    EXPECT_THAT(out, testing::HasSubstr("window=true"));
 }
 
 TEST(Window, HandlerCanWaitBeforeAnswering) {
@@ -680,13 +679,13 @@ TEST(Window, HandlerSurvivesBinderEnvironmentDestroyed) {
     f.holder.emplace(f.main, luau::kDefaultCapabilities | luau::Capability::eEnv);
     luau::sandbox(*f.holder);
     f.runHere(
-        "Window:BindOnClose(function() print('env=' .. tostring(hasPermission('env'))) return false end)"
+        "Window:BindOnClose(function() print('handled') return false end)"
     );
     f.holder.reset();
     f.freshEnv();
 
     std::string out = f.request() + Fixture::pump();
-    EXPECT_THAT(out, testing::HasSubstr("env=true"));
+    EXPECT_THAT(out, testing::HasSubstr("handled"));
     EXPECT_EQ(f.closeCalls, 0);
     EXPECT_FALSE(f.window.closePending());
 }

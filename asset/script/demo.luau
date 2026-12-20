@@ -3,10 +3,7 @@ print(
     "asf"
 )
 
-print(security())
 print("im not gonna die")
-
-print(hasPermission("window"))
 
 print("adadfafs")
 
@@ -82,7 +79,5 @@ print(test.toMoneyFace(12134))
 -- print(_G)
 
 -- printTable(_G, false, "_G", 0)
-
-print(hasPermission("process"))
 
 return true

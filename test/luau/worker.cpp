@@ -472,34 +472,6 @@ TEST(Worker, CannotCreateWorkersWithoutWorkerPermission) {
     EXPECT_EQ(luau::worker::runningWorkers(*f.main), 0u);
 }
 
-TEST(Worker, InheritsCallerPermissions) {
-    Fixture f(luau::kDefaultCapabilities | Capability::eEnv);
-    f.write(
-        "perm.luau",
-        "Parent:Send(tostring(hasPermission('env')) .. ' ' .. "
-        "tostring(hasPermission('process')))"
-    );
-    ASSERT_EQ(f.run(R"(
-        Worker.new("perm").OnMessage:Connect(function(v) record(v) end)
-    )"), "");
-    ASSERT_TRUE(f.waitLog(1));
-    EXPECT_EQ(f.log[0], "true false");
-}
-
-TEST(Worker, PackageWorkerIsLimitedToThePackageCapabilities) {
-    Fixture f;
-    f.write(
-        "node_modules/@me/job/init.luau",
-        "Parent:Send(tostring(hasPermission('instance')) .. ' ' .. "
-        "tostring(hasPermission('window')))"
-    );
-    ASSERT_EQ(f.run(R"(
-        Worker.new("@me/job").OnMessage:Connect(function(v) record(v) end)
-    )"), "");
-    ASSERT_TRUE(f.waitLog(1));
-    EXPECT_EQ(f.log[0], "true false");
-}
-
 TEST(Worker, NestedWorkersRelayAndStopWithParent) {
     Fixture f;
     f.write("inner.luau", "Parent:Send('hi')");

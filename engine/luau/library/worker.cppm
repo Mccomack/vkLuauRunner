@@ -19,7 +19,6 @@ import :library.fs;
 import :library.path;
 import :library.ipc;
 import :global.print;
-import :global.permission;
 import :global.require;
 import profiler;
 import profilerPause;
@@ -420,9 +419,6 @@ namespace {
             {"print", luau::Capability::eNone, luau::global::lprint},
             {"warn", luau::Capability::eNone, luau::global::lwarn},
             {"printError", luau::Capability::eNone, luau::global::lprintError},
-            {"hasPermission",
-             luau::Capability::eNone,
-             luau::global::lhasPermission},
             {"require", luau::Capability::eRequire, luau::global::lrequire},
         };
         for (const luau::funcRegInfo& f : kGlobals)

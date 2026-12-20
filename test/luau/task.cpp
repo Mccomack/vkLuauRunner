@@ -5,6 +5,7 @@
 #include <lualib.h>
 import std;
 import luau;
+import vfs;
 
 using namespace std::chrono_literals;
 
@@ -40,6 +41,31 @@ namespace {
                 s.drain();
                 std::this_thread::sleep_for(1ms);
             }
+        }
+    };
+
+    struct ScriptDir {
+        std::filesystem::path root;
+        std::shared_ptr<VFS> vfs;
+
+        ScriptDir() {
+            static std::atomic<int> counter = 0;
+            root = std::filesystem::temp_directory_path() /
+                   std::format(
+                       "task_test_{}_{}",
+                       std::chrono::steady_clock::now()
+                           .time_since_epoch()
+                           .count(),
+                       counter++
+                   );
+            std::filesystem::create_directories(root);
+            std::ofstream(root / "mod.luau") << "return 'loaded'";
+            vfs = std::make_shared<VFS>(root);
+        }
+
+        ~ScriptDir() {
+            std::error_code ec;
+            std::filesystem::remove_all(root, ec);
         }
     };
 
@@ -203,20 +229,20 @@ TEST(Task, TopLevelErrorThrows) {
     EXPECT_THROW(luau::run::runLuau(**f.env, "error('x')"), std::runtime_error);
 }
 
-TEST(Task, InheritsPermissionsAfterWait) {
+TEST(Task, RequireWorksAfterWait) {
     Fixture f;
+    ScriptDir dir;
+    f.env->envData->vfs = dir.vfs;
 
     luau::run::runLuau(
-        **f.env,
-        "task.wait(0.005) print('perm=' .. tostring(hasPermission('worker')) "
-        ".. ',' .. tostring(hasPermission('env')))"
+        **f.env, "task.wait(0.005) print('mod=' .. require('mod'))"
     );
 
     testing::internal::CaptureStdout();
     f.pump();
     std::string out = testing::internal::GetCapturedStdout();
 
-    EXPECT_THAT(out, testing::HasSubstr("perm=true,false"));
+    EXPECT_THAT(out, testing::HasSubstr("mod=loaded"));
 }
 
 TEST(Task, DeferRunsAfterCurrentCode) {
@@ -335,13 +361,15 @@ TEST(Task, CancelRunningThreadErrors) {
     EXPECT_THAT(out, testing::HasSubstr("cannot cancel a running thread"));
 }
 
-TEST(Task, CoroutineOutlivesEnvironmentKeepsItsPermissions) {
+TEST(Task, CoroutineOutlivesEnvironmentKeepsItsVfs) {
     Fixture f;
+    ScriptDir dir;
+    f.env->envData->vfs = dir.vfs;
 
     luau::run::runLuau(
         **f.env,
         "local co = coroutine.create(function() "
-        "print('coalive;' .. tostring(hasPermission('worker'))) end) "
+        "print('coalive;' .. require('mod')) end) "
         "task.delay(0.02, co)"
     );
     f.holder.reset();
@@ -350,7 +378,7 @@ TEST(Task, CoroutineOutlivesEnvironmentKeepsItsPermissions) {
     testing::internal::CaptureStdout();
     f.pump();
     std::string out = testing::internal::GetCapturedStdout();
-    EXPECT_THAT(out, testing::HasSubstr("coalive;true"));
+    EXPECT_THAT(out, testing::HasSubstr("coalive;loaded"));
 }
 
 TEST(Task, ScheduledThreadSurvivesGC) {
@@ -752,7 +780,7 @@ TEST(Task, WaitingThreadOutlivesItsEnvironment) {
 
     luau::run::runLuau(
         **f.env,
-        "task.wait(0.01) print('alive=' .. tostring(hasPermission('worker')))"
+        "task.wait(0.01) print('alive=true')"
     );
     f.env = nullptr;
     f.holder.reset();

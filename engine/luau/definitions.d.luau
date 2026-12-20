@@ -351,7 +351,6 @@ end
 declare Enum: Enums
 
 declare function add(v1: number, v2: number): number
-declare function security(): string
 export type Permission =
     "net"
     | "listen"
@@ -373,7 +372,6 @@ export type Permission =
     | "fs-read"
     | "fs-write"
     | "audio"
-declare function hasPermission(name: Permission): boolean
 declare function warn(...: any): ()
 declare function printError(...: any): ()
 declare function require(path: string): any
